@@ -57,6 +57,21 @@ class InitCheckTests(unittest.TestCase):
         self.init()
         self.assertCheck(0)
 
+    def test_check_wants_the_code_rabbit_auto_review_off_when_there_is_a_config(self):
+        self.init()
+        self.assertCheck(0)  # no config file: nothing to check
+        path = self.repo / ".coderabbit.yaml"
+        path.write_text('language: "ko-KR"\nreviews:\n  auto_review:\n    enabled: false  # POLICY §3\n', encoding="utf-8")
+        self.assertCheck(0)
+        path.write_text("reviews:\n", encoding="utf-8")
+        self.assertCheck(1, "reviews.auto_review.enabled가 false가 아니다")
+        for text in ('language: "ko-KR"\n', 'reviews:\n  auto_review:\n    enabled: true\n',
+                     'reviews:\n  path_filters:\n    - "!x"\nauto_review:\n  enabled: false\n'):
+            path.write_text(text, encoding="utf-8")
+            self.assertCheck(1, ".coderabbit.yaml")
+        path.write_text("reviews:\n  auto_review: {enabled: false}\n  path_filters:\n    - \"!.baseline/**\"\n", encoding="utf-8")
+        self.assertCheck(0)
+
     def test_init_links_agents_skills_to_the_copies(self):
         self.init()
         link = self.repo / ".agents/skills"
@@ -2313,6 +2328,109 @@ class EnqueueTests(unittest.TestCase):
             gh = self.gh()
             gh.extra["repos/o/r/issues/7/comments"] = [dict(comment, id=3, created_at=late)]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
+
+
+    def test_open_threads_are_listed_by_comment_id_with_the_review_report_command(self):
+        gh = self.gh()
+        gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}},
+                      {"id": "T2", "isResolved": True, "comments": {"nodes": [{"databaseId": 6}]}},
+                      {"id": "T3", "isResolved": False, "comments": {"nodes": [{"databaseId": 7}]}}]
+        code, out = self.enqueue(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("해결하지 않은 리뷰 스레드 2개(스레드 첫 댓글 id: 5, 7)", out)
+        self.assertIn("review-report <PR> --file <파일> --thread 5=<판정>", out)
+        self.assertNotIn("6", out.split("스레드 첫 댓글 id:")[1].split(")")[0])
+
+    def test_a_missing_or_stale_review_field_points_at_review_report(self):
+        for gh, reason in ((self.gh(grade=None), "「등급」이 없다"), (self.gh(reviewed="a" * 40), "「리뷰한 head」가")):
+            code, out = self.enqueue(gh)
+            self.assertEqual(code, 1, out)
+            self.assertIn(reason, out)
+            self.assertIn("손으로 쓰지 않고 `review-report`로 쓴다", out)
+
+    def test_a_running_code_rabbit_review_is_a_note_not_a_refusal(self):
+        gh = self.gh()
+        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "in_progress", "conclusion": None, "app": {"id": 1}})
+        self.assertQueued(gh)
+        code, out = self.enqueue(self.gh())
+        self.assertNotIn("알림", out)
+        gh = self.gh()
+        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "in_progress", "conclusion": None, "app": {"id": 1}})
+        code, out = self.enqueue(gh)
+        self.assertIn("enqueue: 알림: CodeRabbit이 아직 리뷰 중이다(CodeRabbit)", out)
+
+    def test_a_finished_code_rabbit_review_and_a_pending_status_are_told_apart(self):
+        gh = self.gh()
+        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "completed", "conclusion": "success", "app": {"id": 1}})
+        code, out = self.enqueue(gh)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("알림", out)
+        gh = self.gh()
+        gh.extra[f"repos/o/r/commits/{HEAD}/status"] = {"statuses": [{"context": "CodeRabbit", "state": "pending"}]}
+        code, out = self.enqueue(gh)
+        self.assertEqual(code, 0, out)
+        self.assertIn("알림: CodeRabbit이 아직 리뷰 중이다(CodeRabbit)", out)
+
+
+class ReviewStatusTests(unittest.TestCase):
+    def gh(self, reviewed=HEAD):
+        tree = core_tree()
+        gh = EnqueueGitHub(tree, dict(tree, **{"src/app.py": b"x\n"}), body=REPORT.format(head=reviewed, grade="쉬움", left="없음"))
+        gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}},
+                      {"id": "T2", "isResolved": True, "comments": {"nodes": [{"databaseId": 6}]}}]
+        bot = {"login": "coderabbitai[bot]", "type": "Bot"}
+        gh.extra["repos/o/r/pulls/7/comments"] = [
+            {"id": 5, "user": bot, "path": "src/app.py", "line": 3, "body": "첫 줄 지적\n둘째 줄"},
+            {"id": 9, "user": bot, "in_reply_to_id": 5, "path": "src/app.py", "line": 3, "body": "답"},
+            {"id": 6, "user": bot, "path": "src/app.py", "line": 8, "body": "닫힌 지적"}]
+        return gh
+
+    def status(self, gh, remote="false"):
+        import baseline as b
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        out = StringIO()
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
+                redirect_stdout(out), redirect_stderr(out):
+            code = b.main(["review-status", PR_URL])
+        return code, out.getvalue()
+
+    def test_shows_each_open_thread_once_by_its_first_comment_and_is_not_ready(self):
+        gh = self.gh()
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("열린 리뷰 스레드: 1개", out)
+        self.assertIn("댓글 5 src/app.py:3 coderabbitai[bot]: 첫 줄 지적", out)
+        self.assertNotIn("닫힌 지적", out)
+        self.assertIn("Review 칸의 리뷰한 head: 일치", out)
+        self.assertIn("병합 준비: 아니요", out)
+        self.assertIn("--thread 5=<판정>", out)
+        self.assertEqual(gh.writes, [])  # reads only
+
+    def test_cloud_reads_threads_from_the_proxy_route(self):
+        code, out = self.status(self.gh(), remote="true")
+        self.assertEqual(code, 1, out)
+        self.assertIn("댓글 5 src/app.py:3", out)
+
+    def test_is_ready_with_no_open_thread_and_the_reviewed_head(self):
+        gh = self.gh()
+        gh.threads[0]["isResolved"] = True
+        code, out = self.status(gh)
+        self.assertEqual(code, 0, out)
+        self.assertIn("병합 준비: 예", out)
+        self.assertIn("CodeRabbit: 이 head에 check가 없다", out)
+
+    def test_a_running_review_or_another_reviewed_head_is_not_ready(self):
+        gh = self.gh(reviewed="b" * 40)
+        gh.threads[0]["isResolved"] = True
+        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "queued", "conclusion": None, "app": {"id": 1}})
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("CodeRabbit: CodeRabbit 진행 중", out)
+        self.assertIn("Review 칸의 리뷰한 head: 다름", out)
+        self.assertIn("10~15분 뒤에 다시 본다", out)
+        self.assertIn("손으로 쓰지 않고 `review-report`로 쓴다", out)
 
 
 class ReviewReportTests(unittest.TestCase):

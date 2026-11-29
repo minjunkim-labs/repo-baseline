@@ -12,8 +12,16 @@
 # - reviews.auto_review.enabled: 기본값 true. false면 PR을 자동으로 리뷰하지 않는다. https://docs.coderabbit.ai/reference/configuration
 #   리뷰 봇은 어려움 PR에서만 쓴다(POLICY §3). PR을 연 세션이 PR 댓글 `@coderabbitai review` 한 줄로 요청한다.
 #   이 명령은 자동 리뷰를 꺼도 동작한다. https://docs.coderabbit.ai/reference/review-commands
+# 근거(2026-11-29 확인):
+# - reviews.path_filters: glob 목록이다. `!`로 시작하면 그 경로를 뺀다. https://docs.coderabbit.ai/reference/configuration
+#   관리 사본(스킬, `.baseline/`)은 소비 레포가 고칠 수 없어서 지적이 달려도 스레드만 남는다(mobile-runtime#425).
+#   뺀 파일이 리뷰에서 완전히 빠지는지는 그 페이지에 없어 확인하지 못했다.
 language: "ko-KR"
 inheritance: true
 reviews:
   auto_review:
     enabled: false
+  path_filters:
+    - "!.claude/skills/**"
+    - "!.agents/skills/**"
+    - "!.baseline/**"
