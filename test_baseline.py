@@ -2470,7 +2470,7 @@ class ReviewStatusTests(unittest.TestCase):
         gh.checks.append(self.bot("in_progress", stamp(timedelta(minutes=40))))
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
-        self.assertIn("알림: CodeRabbit이 15분 넘게 끝나지 않았다. 기다리지 않는다", out)
+        self.assertIn("알림: CodeRabbit이 15분 넘게 끝나지 않았거나 시작 시각을 알 수 없다. 기다리지 않는다", out)
 
     def test_a_failed_bot_review_never_holds_the_pr(self):
         for state in ("failure", "timed_out", "cancelled"):  # a free plan's limit or an error
@@ -2489,6 +2489,41 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(self.resolved(self.gh(left="- [Spec] 남음")))
         self.assertEqual(code, 1, out)
         self.assertIn("「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다", out)
+
+    def test_a_running_bot_review_without_a_start_time_is_not_waited_for(self):
+        gh = self.resolved(self.gh())
+        run = self.bot("in_progress", None)
+        run.pop("started_at")
+        gh.checks.append(run)
+        code, out = self.status(gh)
+        self.assertEqual(code, 0, out)
+        self.assertIn("시작 시각을 알 수 없다. 기다리지 않는다", out)
+
+    def test_an_easy_pr_needs_the_grade_line_and_a_findings_line_like_enqueue(self):
+        for old, new, reason in (("등급: 쉬움\n", "", "「등급」이 없다"), ("남은 지적: 없음\n", "", "「남은 지적」이"),
+                                 ("남은 지적: 없음\n", "남은 지적:\n", "「남은 지적」이"), ("등급: 쉬움\n", "등급: 보통\n", "「등급」이")):
+            gh = self.resolved(self.gh())
+            self.assertIn(old, gh.body)
+            gh.body = gh.body.replace(old, new, 1)
+            code, out = self.status(gh)
+            self.assertEqual(code, 1, (old, new, out))
+            self.assertIn(reason, out)
+
+    def test_a_head_that_moves_while_reading_is_an_error(self):
+        gh = self.resolved(self.gh())
+        reads, answer = [], gh.answer
+
+        def moving(path):
+            result = answer(path)
+            if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
+                reads.append(1)
+                if len(reads) >= 3:  # preflight reads the PR twice; the last read is review-status's own
+                    result = dict(result, head=dict(result["head"], sha="d" * 40))
+            return result
+        gh.answer = moving
+        code, out = self.status(gh)
+        self.assertEqual(code, 2, out)
+        self.assertIn("실행 중에 head가", out)
 
     def test_a_docs_pr_needs_no_review_field(self):
         gh = self.resolved(self.gh(changes={"docs/a.md": b"a\n"}, grade=None))

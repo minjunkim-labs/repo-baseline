@@ -1894,9 +1894,11 @@ def bot_review_runs(repo, sha):
 
 
 def waiting_for_bot(runs, now=None):
-    """The bot reviews that are still worth waiting for: running, and started less than BOT_WAIT ago (no start time: waiting)."""
+    """The bot reviews that are still worth waiting for: running, and started less than BOT_WAIT ago.
+
+    No start time: not waited for, since nothing says when the wait would end."""
     now = now or datetime.now(timezone.utc)
-    return [name for name, state, since in runs if state == "진행 중" and (since is None or now - since < BOT_WAIT)]
+    return [name for name, state, since in runs if state == "진행 중" and since is not None and now - since < BOT_WAIT]
 
 
 def open_review_threads(repo, number):
@@ -1929,11 +1931,13 @@ def cmd_review_status(args):
         if report["env_file_hits"]:
             raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
         head = report["head"]
-        pr = gh_api(f"repos/{repo}/pulls/{number}")
-        fields = review_fields(pr.get("body") or "")
-        grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         runs, threads = bot_review_runs(repo, head), open_review_threads(repo, number)
         ci = ci_problems(repo, head, required_checks(repo, report["base_branch"]))
+        pr = gh_api(f"repos/{repo}/pulls/{number}")  # read last: the head must still be the one everything above was read at
+        if pr["head"]["sha"] != head:
+            raise OSError(f"실행 중에 head가 {pr['head']['sha']}로 바뀌었다. 다시 실행한다")
+        fields = review_fields(pr.get("body") or "")
+        grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, ahead = fields["리뷰한 head"], None
         if grade == "어려움" and reported and reported != head and SHA_RE.fullmatch(reported):
             ahead = gh_api(f"repos/{repo}/compare/{reported}...{head}")["status"] in ("ahead", "identical")
@@ -1950,7 +1954,7 @@ def cmd_review_status(args):
     if waiting_for_bot(runs):
         left.append(f"CodeRabbit이 아직 리뷰 중이다. 시작한 지 {int(BOT_WAIT.total_seconds() // 60)}분 안이면 기다린다. 10분 뒤에 다시 본다")
     elif any(state == "진행 중" for _, state, _ in runs):
-        notes.append("CodeRabbit이 15분 넘게 끝나지 않았다. 기다리지 않는다")
+        notes.append("CodeRabbit이 15분 넘게 끝나지 않았거나 시작 시각을 알 수 없다. 기다리지 않는다")
     if any(state == "실패" for _, state, _ in runs):
         notes.append("CodeRabbit이 실패로 끝났다(무료 계정 한도일 수 있다). 막지 않는다")
     print(f"열린 리뷰 스레드: {len(threads)}개")
@@ -1969,7 +1973,11 @@ def cmd_review_status(args):
                              f"`git diff {reported}..{head}`")
             else:
                 left.append("Review 칸의 「리뷰한 head」가 지금 head가 아니다. 리뷰한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
-        if fields["남은 지적"] not in (None, "없음"):
+        if fields["등급"] is not None and fields["등급"] not in GRADES:
+            left.append(f"Review 칸의 「등급」이 {'·'.join(GRADES)} 중 하나가 아니다" + HAND_WRITTEN)
+        if grade == "쉬움" and fields["등급"] is None:  # the same rules as enqueue: an easy PR needs the field and 「없음」
+            left.append("Review 칸에 「등급」이 없다" + HAND_WRITTEN)
+        if (grade == "쉬움" and fields["남은 지적"] != "없음") or fields["남은 지적"] not in (None, "없음"):
             left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다. 고친 뒤 `review-report`로 다시 쓴다" + HAND_WRITTEN)
     for note in notes:
         print(f"알림: {note}")
