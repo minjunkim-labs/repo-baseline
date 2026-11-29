@@ -945,7 +945,7 @@ def coderabbit_problems(root):
         stack.append((indent, key))
     if enabled != "false":
         return [".coderabbit.yaml: reviews.auto_review.enabled가 false가 아니다. 키가 없으면 CodeRabbit이 모든 PR을 리뷰해 "
-                "문서·쉬움 PR에도 스레드가 남는다(POLICY §3). 줄 바꿈한 블록 형식으로 `reviews:` 아래 `auto_review:` 아래에 따옴표 없는 `enabled: false`를 합친다"]
+                "문서·쉬움 PR에도 스레드가 남는다(POLICY §3). `reviews:`는 줄을 바꿔 쓰고 그 아래 `auto_review:`에 따옴표 없는 `enabled: false`(또는 `{enabled: false}`)를 합친다"]
     return []
 
 
@@ -1913,10 +1913,13 @@ def open_review_threads(repo, number):
         if threads["totalCount"] > len(threads["nodes"]):  # first:100 only: do not call a PR ready on a partial list
             raise OSError(f"리뷰 스레드가 {threads['totalCount']}개라 처음 {len(threads['nodes'])}개만 읽었다. GitHub 화면에서 본다")
         resolved = {c["databaseId"]: t["isResolved"] for t in threads["nodes"] for c in t["comments"]["nodes"]}
+    firsts = [c for c in pages(f"repos/{repo}/pulls/{number}/comments") if not c.get("in_reply_to_id")]
+    unknown = [c["id"] for c in firsts if c["id"] not in resolved]
+    if unknown:  # a cut-off thread list would count these as resolved: do not call the PR ready on it
+        raise OSError(f"스레드 목록에 없는 리뷰 댓글이 {len(unknown)}개다(목록이 잘렸을 수 있다). GitHub 화면에서 본다")
     return [(c["id"], c.get("path"), c.get("line") or c.get("original_line"), (c.get("user") or {}).get("login") or "ghost",
              c.get("html_url") or "")
-            for c in pages(f"repos/{repo}/pulls/{number}/comments")
-            if not c.get("in_reply_to_id") and resolved.get(c["id"]) is False]
+            for c in firsts if resolved[c["id"]] is False]
 
 
 def cmd_review_status(args):
@@ -1936,6 +1939,8 @@ def cmd_review_status(args):
         pr = gh_api(f"repos/{repo}/pulls/{number}")  # read last: the head must still be the one everything above was read at
         if pr["head"]["sha"] != head:
             raise OSError(f"실행 중에 head가 {pr['head']['sha']}로 바뀌었다. 다시 실행한다")
+        if pr["base"]["ref"] != report["base_branch"]:
+            raise OSError(f"실행 중에 base가 {pr['base']['ref']}로 바뀌었다. 다시 실행한다")
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, ahead = fields["리뷰한 head"], None
@@ -1973,12 +1978,13 @@ def cmd_review_status(args):
                              f"`git diff {reported}..{head}`")
             else:
                 left.append("Review 칸의 「리뷰한 head」가 지금 head가 아니다. 리뷰한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
-        if fields["등급"] is not None and fields["등급"] not in GRADES:
-            left.append(f"Review 칸의 「등급」이 {'·'.join(GRADES)} 중 하나가 아니다" + HAND_WRITTEN)
         if grade == "쉬움" and fields["등급"] is None:  # the same rules as enqueue: an easy PR needs the field and 「없음」
             left.append("Review 칸에 「등급」이 없다" + HAND_WRITTEN)
-        if (grade == "쉬움" and fields["남은 지적"] != "없음") or fields["남은 지적"] not in (None, "없음"):
-            left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다. 고친 뒤 `review-report`로 다시 쓴다" + HAND_WRITTEN)
+    # enqueue checks these for every grade, docs included
+    if fields["등급"] is not None and fields["등급"] not in GRADES:
+        left.append(f"Review 칸의 「등급」이 {'·'.join(GRADES)} 중 하나가 아니다" + HAND_WRITTEN)
+    if (grade == "쉬움" and fields["남은 지적"] != "없음") or fields["남은 지적"] not in (None, "없음"):
+        left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다. 고친 뒤 `review-report`로 다시 쓴다" + HAND_WRITTEN)
     for note in notes:
         print(f"알림: {note}")
     print("병합 준비: " + ("예" if not left else "아니요"))

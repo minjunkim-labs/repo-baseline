@@ -2552,6 +2552,36 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("101개라 처음 2개만 읽었다", out)
 
+    def test_a_docs_pr_with_a_wrong_grade_or_remaining_finding_is_not_ready(self):
+        for kwargs, text in (({"grade": "중간"}, "「등급」이"), ({"left": "스레드 하나"}, "「남은 지적」이")):
+            gh = self.resolved(self.gh(changes={"README.md": b"x\n"}, **kwargs))
+            code, out = self.status(gh)
+            self.assertEqual(code, 1, out)
+            self.assertIn(text, out)
+
+    def test_cloud_thread_list_that_misses_a_review_comment_is_an_error(self):
+        gh = self.resolved(self.gh())
+        gh.threads = gh.threads[1:]  # the proxy list was cut: comment 5 has no thread
+        code, out = self.status(gh, remote="true")
+        self.assertEqual(code, 2, out)
+        self.assertIn("스레드 목록에 없는 리뷰 댓글", out)
+
+    def test_a_base_that_moved_during_the_run_is_an_error(self):
+        gh = self.resolved(self.gh())
+        orig, reads = gh.answer, []
+
+        def answer(path):
+            result = orig(path)
+            if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
+                reads.append(1)
+                if len(reads) >= 3:
+                    result = dict(result, base=dict(result["base"], ref="other"))
+            return result
+        gh.answer = answer
+        code, out = self.status(gh)
+        self.assertEqual(code, 2, out)
+        self.assertIn("base가 other로 바뀌었다", out)
+
 
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
