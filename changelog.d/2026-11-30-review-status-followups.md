@@ -1,0 +1,1 @@
+- `review-status`가 건너뛴 CodeRabbit check를 통과로 세지 않고, base에 `.coderabbit.yaml`이 있는 어려움 PR에서 봇이 돌지 않았고(check가 없거나 건너뜀) `@coderabbitai review` 요청 댓글도 없으면 막는다. 봇이 실패했으면 막지 않는다. 사람의 변경 요청, 닫힌·병합된·draft PR, base SHA 변경, Review 칸에 없는 재리뷰 커밋도 막는다. `core/AGENTS.md`의 관리 블록에 어려움 PR의 봇 리뷰 요청 단계가 더해졌으니 소비 레포는 `upgrade`로 받는다.

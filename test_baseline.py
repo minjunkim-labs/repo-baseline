@@ -1132,7 +1132,8 @@ class FakeGitHub:
             later = self.calls_to(route) > 1
             head = "d" * 40 if self.moved == "head" and later else HEAD
             base = "a" * 40 if self.moved == "base" and later else BASE
-            return {"number": 7, "user": {"login": self.author},
+            return {"number": 7, "user": {"login": self.author}, "state": getattr(self, "pr_state", "open"),
+                    "draft": getattr(self, "draft", False),
                     "head": {"sha": head, "ref": "topic", "repo": {"full_name": "x/r" if self.fork else "o/r"}},
                     "base": {"sha": base, "ref": "main", "repo": {"full_name": "o/r"}}}
         if route == "repos/o/r/pulls/7/files":
@@ -2536,14 +2537,117 @@ class ReviewStatusTests(unittest.TestCase):
         hard = {".github/workflows/x.yml": b"x\n"}
         gh = self.resolved(self.gh(reviewed=reviewed, changes=hard, grade="어려움"))
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead"}
+        gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]}\n")
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
-        self.assertIn(f"알림: 리뷰한 head 뒤에 커밋이 있다", out)
+        self.assertIn(f"알림: 리뷰한 head 뒤에 커밋이 있고", out)
         self.assertIn(f"git diff {reviewed}..{HEAD}", out)
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "diverged"}
         code, out = self.status(gh)
         self.assertEqual(code, 1, out)
         self.assertIn("「리뷰한 head」가 지금 head가 아니다", out)
+
+    HARD = {".github/workflows/x.yml": b"x\n"}
+
+    def hard(self, **kwargs):
+        return self.resolved(self.gh(changes=dict(self.HARD, **kwargs.pop("more", {})), grade="어려움", **kwargs))
+
+    def test_a_skipped_bot_check_is_not_a_review(self):
+        gh = self.hard()
+        gh.checks.append(self.bot("skipped", "2026-01-01T00:00:00Z"))
+        code, out = self.status(gh)
+        self.assertIn("CodeRabbit: CodeRabbit 건너뜀", out)
+        self.assertNotIn("CodeRabbit 통과", out)
+        self.assertIn("알림: CodeRabbit이 이 head를 리뷰하지 않았다", out)  # no .coderabbit.yaml: nothing says a request is needed
+        self.assertEqual(code, 0, out)
+
+    def test_a_hard_pr_without_a_review_request_is_blocked_when_auto_review_is_off(self):
+        for requested, ready in ((False, False), (True, True)):
+            gh = self.hard()
+            gh.raw[("o/r", ".coderabbit.yaml", BASE)] = b"reviews:\n  auto_review:\n    enabled: false\n"
+            gh.checks.append(self.bot("skipped", "2026-01-01T00:00:00Z"))
+            if requested:
+                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 1, "user": {"login": "owner"}, "body": "@coderabbitai review",
+                                                            "created_at": "2026-01-01T00:00:00Z"}]
+            code, out = self.status(gh)
+            self.assertEqual(code, 0 if ready else 1, out)
+            self.assertEqual("`@coderabbitai review`" in out and "요청이 없다" in out, not ready, out)
+
+    def test_a_failed_bot_run_or_a_full_review_request_never_holds_a_hard_pr(self):
+        # A failed run means the bot was asked, by comment or by the checkbox on its own comment (which leaves no comment).
+        for conclusion, comment, ready in (("failure", None, True), ("skipped", "@coderabbitai full review", True),
+                                           ("skipped", "@coderabbitai review 부탁합니다", False)):
+            gh = self.hard()
+            gh.raw[("o/r", ".coderabbit.yaml", BASE)] = b"reviews:\n  auto_review:\n    enabled: false\n"
+            gh.checks.append(self.bot(conclusion, "2026-01-01T00:00:00Z"))
+            if comment:
+                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 1, "user": {"login": "owner"}, "body": comment,
+                                                            "created_at": "2026-01-01T00:00:00Z"}]
+            code, out = self.status(gh)
+            self.assertEqual(code, 0 if ready else 1, (conclusion, comment, out))
+            self.assertEqual("요청이 없다" in out, not ready, out)
+
+    def test_a_person_s_change_request_closed_merged_and_draft_prs_are_not_ready(self):
+        gh = self.resolved(self.gh())
+        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 1, "user": {"login": "owner"}, "state": "CHANGES_REQUESTED",
+                                                  "submitted_at": "2026-01-01T00:00:00Z", "body": ""}]
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("사람의 변경 요청이 남아 있다: owner", out)
+        for attr, value, reason in (("pr_state", "closed", "열려 있지 않다"), ("draft", True, "draft PR이다")):
+            gh = self.resolved(self.gh())
+            setattr(gh, attr, value)
+            code, out = self.status(gh)
+            self.assertEqual(code, 1, out)
+            self.assertIn(reason, out)
+
+    def test_a_base_that_moved_to_another_commit_of_the_same_branch_is_an_error(self):
+        gh = self.resolved(self.gh())
+        reads, answer = [], gh.answer
+
+        def moving(path):
+            result = answer(path)
+            if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
+                reads.append(1)
+                if len(reads) >= 3:  # same branch name, other commit: only the last read sees it
+                    result = dict(result, base=dict(result["base"], sha="e" * 40))
+            return result
+        gh.answer = moving
+        code, out = self.status(gh)
+        self.assertEqual(code, 2, out)
+        self.assertIn("실행 중에 base가", out)
+
+    def test_a_push_during_the_last_reads_is_an_error(self):
+        gh = self.hard()
+        gh.raw[("o/r", ".coderabbit.yaml", BASE)] = b"reviews:\n  auto_review:\n    enabled: false\n"
+        seen, answer = [], gh.answer
+
+        def moving(path):
+            result = answer(path)
+            if path.startswith("repos/o/r/issues/7/comments"):
+                seen.append(1)  # the last read before the final PR read
+            elif seen and path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
+                result = dict(result, head=dict(result["head"], sha="d" * 40))
+            return result
+        gh.answer = moving
+        code, out = self.status(gh)
+        self.assertTrue(seen, out)
+        self.assertEqual(code, 2, out)
+        self.assertIn("실행 중에 head가", out)
+
+    def test_a_commit_after_the_reviewed_head_must_be_written_in_the_review_field(self):
+        reviewed = "b" * 40
+        for written, ready in ((None, False), ("outside", False), ("inside", True)):
+            gh = self.hard(reviewed=reviewed)
+            gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": [{"sha": HEAD}]}
+            line = f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n"
+            if written == "outside":  # in another section (Summary, a bot's summary): not the Review field
+                gh.body += "\n" + line
+            elif written == "inside":
+                gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", "외부 리뷰 판정: 없음\n" + line)
+            code, out = self.status(gh)
+            self.assertEqual(code, 0 if ready else 1, out)
+            self.assertEqual("Review 칸에 없다" in out, not ready, out)
 
     def test_more_threads_than_one_page_is_an_error_not_ready(self):
         gh = self.resolved(self.gh())
