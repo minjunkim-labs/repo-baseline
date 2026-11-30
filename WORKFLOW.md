@@ -81,7 +81,7 @@ workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_di
 
 ## 실행 위치마다 적용되는 것
 
-도구는 고르지 않는다. 흐름은 어느 도구로 해도 막히지 않아야 하고, 실행 위치의 종류로 규칙을 정한다. 종류는 두 축으로 나눈다. 어디서 도는가(내 기기, 클라우드)와 세션이 몇 개인가(하나, 여럿)다. 폰이나 웹에서 지시해도 실행이 내 기기에서 되면(원격 연결) 내 기기다. 모든 단계는 클라우드 없이 내 기기만으로 끝낼 수 있어야 한다. 리뷰처럼 구현과 다른 컨텍스트가 필요한 단계는 내 기기에서 세션을 나눈다(로컬 다중). 클라우드 칸은 같은 단계를 다른 곳에서 하는 선택이다. 도구에 어떤 칸이 없으면 그 단계를 내 기기에서 한다.
+도구는 고르지 않는다. 흐름은 어느 도구로 해도 막히지 않아야 하고, 실행 위치의 종류로 규칙을 정한다. 종류는 두 축으로 나눈다. 어디서 도는가(내 기기, 클라우드)와 세션이 몇 개인가(하나, 여럿)다. 폰이나 웹에서 지시해도 실행이 내 기기에서 되면(원격 연결) 내 기기다. 기본 실행 위치는 클라우드다. 클라우드에서 안 되는 단계(아래 「v2에 주는 뜻」)와 아래 표에서 칸이 `?`인 단계만 내 기기에서 하고, 밖에서 지시할 때는 원격 연결로 붙는다. 모든 단계는 내 기기로도 끝낼 수 있어야 한다. 클라우드 장애나 사용량 한도 때의 대체 경로다. 리뷰처럼 구현과 다른 컨텍스트가 필요한 단계는 세션을 나눈다(클라우드 다중 또는 로컬 다중).
 
 | | 세션 하나 | 세션 여럿 |
 | --- | --- | --- |
@@ -102,14 +102,14 @@ workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_di
 | Codex 로컬 | `AGENTS.md`(`CLAUDE.md`는 fallback 설정 때만) | `.agents/skills/` | `.codex/`(신뢰한 프로젝트만) | 로컬 | 내 기기 |
 | Codex 클라우드 단독 | `AGENTS.md` | `.agents/skills/` | ? | push·PR 됨, `gh`·GraphQL ? | network secret은 자리표시자만 보임 |
 | Cursor 로컬 | `AGENTS.md`, `.cursor/rules/`(CLI는 `CLAUDE.md`도) | `.agents/`·`.cursor/`·`.claude/`·`.codex/`의 `skills/` | `.cursor/hooks.json`, `.cursor/cli.json` deny, `.cursor/sandbox.json` | 로컬 | 내 기기 |
-| Cursor 로컬(Remote Control, 자체 워커) | 로컬과 같음 | ? | 프로젝트 훅 실행 | 로컬 | 기기 인증 |
-| Cursor 클라우드 | `AGENTS.md` | 저장소 폴더는 ?, 내 기기의 `~/.agents/skills/`·동기화하지 않은 스킬은 안 감 | `.cursor/hooks.json`의 command 훅만, deny ? | push·PR 됨(좁은 토큰), GraphQL ? | 대시보드 Secrets. Environment Variable은 에이전트에 보임 |
+| Cursor 로컬(Remote Control, 자체 워커) | 로컬과 같음 | `.cursor/`·`.agents/`의 `skills/` | 프로젝트 훅 실행 | 로컬 | 기기 인증 |
+| Cursor 클라우드 | `AGENTS.md` | `.cursor/skills/`(`.agents/`·`.claude/`는 ?), 내 기기의 `~/.agents/skills/`·동기화하지 않은 스킬은 안 감 | `.cursor/hooks.json`의 command 훅만, deny ? | push·PR·`gh` 됨(좁은 토큰, workflow 실행 불가), GraphQL ? | 대시보드 Secrets. Environment Variable은 에이전트에 보임 |
 | Grok CLI 로컬 | `AGENTS.md`·`CLAUDE.md` 등 모두 | `.grok/`·`.agents/`·`.claude/`·`.cursor/`의 `skills/` | `.grok/` 설정·훅과 `.claude/settings.json` deny·훅(신뢰 폴더) | 로컬 | 환경 변수를 모두 물려받는 것이 기본 |
-| Grok 클라우드(Grok Bot) | ? | ? | 저장소 설정 없음(앱 설정의 규칙) | ?(코딩은 Cursor Cloud Agents에 넘김) | Vault·secret 카드, 모델에 안 보임 |
-| Antigravity 로컬 | `AGENTS.md`, `GEMINI.md`, `.agents/rules/` | `.agents/skills/` | `.agents/hooks.json`, deny는 전역 설정만 | ? | ? |
+| Grok 클라우드(Grok Bot) | ? | 계정 스킬 라이브러리, 저장소 폴더 ? | 저장소 설정 없음(앱 설정의 규칙) | GitHub 연결 앱(Cursor가 운영), push·PR ?(코딩은 Cursor Cloud Agents에 넘김) | Vault·secret 카드, 모델에 안 보임 |
+| Antigravity 로컬 | `AGENTS.md`, `GEMINI.md`, `.agents/rules/` | `.agents/skills/` | `.agents/hooks.json`, deny는 전역 설정만 | 로컬 | 내 기기. 터미널 샌드박스를 켜면 `~/.ssh`·`.env`를 막는다 |
 | Gemini CLI 로컬 | `GEMINI.md`(`context.fileName`으로 `AGENTS.md`) | `.gemini/`·`.agents/`의 `skills/` | `.gemini/settings.json`·훅(신뢰 폴더) | ? | `.env`는 신뢰 폴더만 |
 | Antigravity 클라우드(Remote Agents) | ? | 내 기기 스킬은 안 감, 저장소 ? | permissions는 원격 설정 | OAuth로 clone, push·PR ? | OAuth 토큰만 |
-| Jules 클라우드 | `AGENTS.md` | ? | ? | GitHub 앱으로 브랜치 push, API는 `AUTO_CREATE_PR`일 때만 PR(기본은 만들지 않음), `gh` ? | 시크릿 설정 없음 |
+| Jules 클라우드 | `AGENTS.md` | ? | ? | GitHub 앱으로 브랜치 push, API는 `AUTO_CREATE_PR`일 때만 PR(기본은 만들지 않음), `gh`는 기본 설치 목록에 없음 | 시크릿 설정 없음 |
 
 클라우드 다중은 도구마다 모양이 다르다. Claude는 Projects, Cursor는 Agents Window와 클라우드 하위 에이전트, Codex는 한 작업 안의 하위 에이전트, Grok Bot은 주 Bot이 다른 Bot을 조율, Antigravity는 remote project의 대화 목록이다.
 
@@ -118,7 +118,7 @@ workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_di
 - 데스크톱 앱이 worktree에서 띄운 세션은 settings·훅·스킬·하위 에이전트 정의·`.mcp.json`을 main checkout 루트에서 읽고, 훅도 그 루트에서 돈다. `CLAUDE.md`와 `.claude/rules/`는 worktree에서 읽는다. 그래서 PR이 바꾼 settings·훅·스킬은 그 PR의 worktree 세션에 적용되지 않는다. 코어 훅은 작업 중인 worktree를 훅 입력의 `cwd`로 찾는다.
 - 하위 에이전트는 부모 대화의 권한 규칙을 물려받고, settings 파일의 훅도 하위 에이전트 안에서 돈다. 보통 하위 에이전트는 받은 프롬프트로 새로 시작한다. fork는 부모의 대화 기록 전체를 물려받으므로 구현 대화에서 떨어져 있지 않다.
 
-근거(2026-11-24 확인, 「2026-11-25 확인」 표시는 그날): Claude [Claude projects](https://code.claude.com/docs/en/claude-projects)·[Cloud environments](https://code.claude.com/docs/en/cloud-environments)·[Settings](https://code.claude.com/docs/en/settings), 2026-11-25 확인 [Worktrees](https://code.claude.com/docs/en/worktrees) 「What worktrees share with the main checkout」·[Subagents](https://code.claude.com/docs/en/sub-agents) 「Fork the current conversation」·[Cloud environments](https://code.claude.com/docs/en/cloud-environments) 「GitHub proxy」. Codex [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)·[Skills](https://learn.chatgpt.com/docs/build-skills)·[Rules](https://learn.chatgpt.com/docs/agent-configuration/rules)·[Cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environments)·[Remote connections](https://learn.chatgpt.com/docs/remote-connections), 2026-11-25 확인 [Codex Cloud](https://learn.chatgpt.com/docs/cloud). Cursor [Rules](https://cursor.com/docs/rules)·[Skills](https://cursor.com/docs/skills)·[Hooks](https://cursor.com/docs/hooks)·[CLI permissions](https://cursor.com/docs/cli/reference/permissions)·[Cloud agent setup](https://cursor.com/docs/cloud-agent/setup)·[GitHub](https://cursor.com/docs/integrations/github), 2026-11-25 확인 [Skills](https://cursor.com/docs/skills) 「Cloud Agents」. Grok CLI에 딸린 사용자 가이드(`~/.grok/docs/user-guide/` 08·10·12·22번), [Grok Bot](https://docs.x.ai/grok-bot/how-grok-bot-works)·[승인과 보안](https://docs.x.ai/grok-bot/approvals-security-and-privacy). Google [Antigravity rules](https://antigravity.google/docs/rules)·[skills](https://antigravity.google/docs/skills)·[hooks](https://antigravity.google/docs/hooks)·[remote agents](https://antigravity.google/docs/remote-agents), [Gemini CLI GEMINI.md](https://geminicli.com/docs/cli/gemini-md/)·[skills](https://geminicli.com/docs/cli/skills/), [Jules](https://jules.google/docs/), 2026-11-25 확인 [Jules API](https://jules.google/docs/api/reference/) `automationMode`.
+근거(2026-11-24 확인, 「2026-11-25 확인」 표시는 그날): Claude [Claude projects](https://code.claude.com/docs/en/claude-projects)·[Cloud environments](https://code.claude.com/docs/en/cloud-environments)·[Settings](https://code.claude.com/docs/en/settings), 2026-11-25 확인 [Worktrees](https://code.claude.com/docs/en/worktrees) 「What worktrees share with the main checkout」·[Subagents](https://code.claude.com/docs/en/sub-agents) 「Fork the current conversation」·[Cloud environments](https://code.claude.com/docs/en/cloud-environments) 「GitHub proxy」. Codex [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)·[Skills](https://learn.chatgpt.com/docs/build-skills)·[Rules](https://learn.chatgpt.com/docs/agent-configuration/rules)·[Cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environments)·[Remote connections](https://learn.chatgpt.com/docs/remote-connections), 2026-11-25 확인 [Codex Cloud](https://learn.chatgpt.com/docs/cloud). Cursor [Rules](https://cursor.com/docs/rules)·[Skills](https://cursor.com/docs/skills)·[Hooks](https://cursor.com/docs/hooks)·[CLI permissions](https://cursor.com/docs/cli/reference/permissions)·[Cloud agent setup](https://cursor.com/docs/cloud-agent/setup)·[GitHub](https://cursor.com/docs/integrations/github), 2026-11-25 확인 [Skills](https://cursor.com/docs/skills) 「Cloud Agents」. Grok CLI에 딸린 사용자 가이드(`~/.grok/docs/user-guide/` 08·10·12·22번), [Grok Bot](https://docs.x.ai/grok-bot/how-grok-bot-works)·[승인과 보안](https://docs.x.ai/grok-bot/approvals-security-and-privacy). Google [Antigravity rules](https://antigravity.google/docs/rules)·[skills](https://antigravity.google/docs/skills)·[hooks](https://antigravity.google/docs/hooks)·[remote agents](https://antigravity.google/docs/remote-agents), [Gemini CLI GEMINI.md](https://geminicli.com/docs/cli/gemini-md/)·[skills](https://geminicli.com/docs/cli/skills/), [Jules](https://jules.google/docs/), 2026-11-25 확인 [Jules API](https://jules.google/docs/api/reference/) `automationMode`. 2026-11-30 확인: Claude [Cloud environments](https://code.claude.com/docs/en/cloud-environments) 「What carries over from your setup」(계정 스킬은 불러오고, 저장소의 `extraKnownMarketplaces`와 사용자 수준 훅은 쓰지 않는다)·[Plugins](https://code.claude.com/docs/en/plugins/install) 「Cloud session」, Cursor [Self-hosted pool](https://cursor.com/docs/cloud-agent/self-hosted/pool)·[Skills](https://cursor.com/docs/skills)·[GitHub](https://cursor.com/docs/integrations/github), [Grok Bot skills](https://docs.x.ai/grok-bot/skills-routines-and-automations)·[security](https://docs.x.ai/grok-bot/security), Antigravity [features](https://antigravity.google/docs/features)·[sandbox](https://antigravity.google/docs/sandbox), [Jules environment](https://jules.google/docs/environment/).
 
 ### v2에 주는 뜻
 
@@ -128,7 +128,35 @@ workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_di
 - 클라우드에서 브랜치 push와 PR이 된다고 확인된 것은 Claude, Codex, Cursor, Jules다. Grok Bot과 Antigravity 클라우드는 문서가 없으니 로컬에서 한다. Claude 클라우드에서는 GraphQL을 쓰는 `gh pr`·`gh issue`가 실패하고, 다른 도구는 문서가 없다. 그래서 Issue를 만들고 고치는 스펙·티켓 단계는 내 기기에서 한다. `enqueue`는 로컬에서는 직접 넣고, 클라우드에서는 `github/enqueue.yml` workflow에 댓글로 요청한다(검사는 같다). 클라우드에서도 도는 명령(`check`, `review-preflight`, `budget`)은 GitHub REST만 쓴다.
 - 태그 push는 Claude 클라우드가 거부하고 다른 도구는 문서가 없다. 그래서 repo-baseline의 태그는 도구가 내지 않는다. 릴리스 PR이 `main`에 병합되면 `.github/workflows/release-tag.yml`이 `baseline.py`의 `VERSION`으로 주석 태그 `v<판>`을 낸다(그 commit에 릴리스 노트 `docs/releases/v<판>.md`가 없으면 내지 않고 실패한다).
 - 비밀값이 필요한 일은 내 기기에서 한다. 큐 넣기는 클라우드에서도 `enqueue`가 workflow에 요청해 된다. 클라우드에는 병합 권한이 없는 비밀값만 둔다(POLICY §7).
-- 흐름은 다중에 기대지 않는다. 쓰더라도 세션마다 위 단독 칸을 따른다. 리뷰를 맡기는 세션이 구현 대화를 물려받는지(fork 등)는 도구마다 확인한다.
+- 다중(코디네이터가 세션을 띄우는 것)을 기본으로 써도 된다. 세션마다 위 단독 칸을 따르고, 다중이 없는 도구에서도 흐름은 돈다. 리뷰를 맡기는 세션이 구현 대화를 물려받는지(fork 등)는 도구마다 확인한다.
+
+### 무엇을 어느 층에 두는가
+
+스킬·MCP·훅·플러그인은 세 층 가운데 한 곳에만 둔다.
+
+- 계정 층: 에이전트 도구의 계정 설정(웹에서 켠 스킬·커넥터·플러그인, 앱). 그 도구의 로컬·클라우드 세션 모두에 들어가고, 다른 도구에는 들어가지 않는다.
+- 저장소 층: 저장소에 커밋한 것(`AGENTS.md`, `.claude/skills/`, `.claude/settings.json`, `.mcp.json`). 그 저장소의 모든 세션이 받는다. 실제로 적용되는지는 위 표의 칸을 따른다. 에이전트 설정 폴더와 `.mcp.json`은 민감한 파일이다(POLICY §4).
+- 기기 층: 각자의 기기 전역 설정(개인 스킬 폴더, 개인 MCP, 개인 훅, 로컬 플러그인). 내 기기(원격 연결 포함)의 세션에만 들어가고 클라우드 세션에는 없다.
+
+고르는 기준:
+
+1. 그 저장소의 모든 세션이 같게 써야 하면 저장소 층에 둔다.
+2. 저장소와 상관없는 개인 도구인데 클라우드 세션에서도 써야 하면 계정 층에 둔다. 계정 층이 없는 도구에서는 클라우드에서 쓸 수 없다고 본다.
+3. 내 기기에서 하는 단계에만 쓰거나, 계정 층이 없는 도구에만 필요하면 기기 층에 둔다. 저장소는 그것 없이 돈다.
+4. 비밀값은 저장소에 두지 않는다. 클라우드에는 도구의 비밀값 설정으로 병합 권한이 없는 것만 준다(POLICY §7).
+5. 기계로 막아야 하는 것은 CI와 브랜치 보호에 둔다. 훅과 권한 설정은 실수를 줄이는 장치다.
+6. 공식 문서에 없는 도구 동작에는 기대지 않는다. 그 동작은 없다고 보고 1~5번으로 대신한다.
+
+한 층에만 두는 규칙(한 도구 안에서 본다):
+
+| 무엇 | 두 층에 있으면 | 규칙 |
+| --- | --- | --- |
+| 스킬 | 같은 이름이 목록에 두 번 오르고, 어느 판이 불리는지 도구마다 다르다 | 같은 이름을 두 층에 켜지 않는다. 플러그인 스킬은 `플러그인:스킬`로 이름이 나뉘어 겹침으로 보지 않는다 |
+| MCP | 같은 서비스의 도구가 두 벌 실린다 | 서비스마다 출처(계정 커넥터, 저장소 `.mcp.json`, 개인 MCP, 플러그인 MCP) 하나만 켠다 |
+| 훅 | 같은 검사가 두 번 돈다 | 같은 명령을 저장소 훅과 개인 훅에 함께 넣지 않는다 |
+| 플러그인 | 그 안의 스킬·MCP·훅이 함께 겹친다 | 같은 플러그인을 계정 층과 기기 층에 함께 켜지 않는다. 저장소 설정에는 플러그인을 적지 않는다. Claude Code 클라우드 세션은 저장소가 적은 마켓플레이스를 더하지 않고, 계정에서 켠 플러그인을 쓴다 |
+
+검사: `baseline.py doctor`는 Claude Code 개인 스킬 폴더(`~/.claude/skills` 바로 아래)와 저장소 스킬 사본의 같은 이름만 잡는다. 계정 스킬, 다른 도구의 개인 스킬, MCP·훅·플러그인의 겹침은 잡지 않는다. 그 겹침은 각자 기기의 점검이 맡는다.
 
 ## 클라우드 환경 설정
 
