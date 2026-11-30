@@ -33,7 +33,7 @@ ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
-    "AGENTS.md": {"block_sha256": "6f6baacc1beeeac6a91e6613cfdb4330063f3375efe3b5fc7a65fda861cfd19c"},
+    "AGENTS.md": {"block_sha256": "42a23b2ed8ac52f404210bc44d5b7f80e64f46fc98ab5b67f7f7bb19420fd96a"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "1d9fd522e56e04b807d74b6f807e8e2712ecb2ec2c3a8c83fc7eaabcdac7d9bc"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
@@ -1880,11 +1880,14 @@ def parse_time(text):
 
 
 def bot_review_runs(repo, sha):
-    """[(name, state, since)] of the CodeRabbit check runs and commit statuses of sha. state: 진행 중, 통과, 실패."""
+    """[(name, state, since)] of the CodeRabbit check runs and commit statuses of sha. state: 진행 중, 통과, 건너뜀, 실패.
+
+    A skipped check (auto review off) is not a review: it never counts as 통과."""
     found = []
     for run in pages(f"repos/{repo}/commits/{sha}/check-runs?filter=latest", "check_runs"):
         if BOT_REVIEW in (run.get("name") or "").lower():
             found.append((run["name"], "진행 중" if run.get("status") != "completed"
+                          else "건너뜀" if run.get("conclusion") == "skipped"
                           else "통과" if run.get("conclusion") in PASSED else "실패", parse_time(run.get("started_at"))))
     for status in pages(f"repos/{repo}/commits/{sha}/status", "statuses"):
         if BOT_REVIEW in (status.get("context") or "").lower():
@@ -1899,6 +1902,14 @@ def waiting_for_bot(runs, now=None):
     No start time: not waited for, since nothing says when the wait would end."""
     now = now or datetime.now(timezone.utc)
     return [name for name, state, since in runs if state == "진행 중" and since is not None and now - since < BOT_WAIT]
+
+
+BOT_REQUEST = re.compile(r"^\s*@coderabbitai\s+review\s*$", re.MULTILINE | re.IGNORECASE)
+
+
+def bot_review_requested(comments):
+    """True when a person asked the bot for a review (a PR comment line `@coderabbitai review`)."""
+    return any(BOT_REQUEST.search(c.get("body") or "") for c in comments if not is_bot(c.get("user")))
 
 
 def open_review_threads(repo, number):
@@ -1939,18 +1950,32 @@ def cmd_review_status(args):
         pr = gh_api(f"repos/{repo}/pulls/{number}")  # read last: the head must still be the one everything above was read at
         if pr["head"]["sha"] != head:
             raise OSError(f"실행 중에 head가 {pr['head']['sha']}로 바뀌었다. 다시 실행한다")
-        if pr["base"]["ref"] != report["base_branch"]:
-            raise OSError(f"실행 중에 base가 {pr['base']['ref']}로 바뀌었다. 다시 실행한다")
+        if pr["base"]["ref"] != report["base_branch"] or pr["base"]["sha"] != report["base"]:
+            raise OSError(f"실행 중에 base가 {pr['base']['ref']}로 바뀌었다({pr['base']['sha']}). 다시 실행한다")
+        blocked = changes_requested(pages(f"repos/{repo}/pulls/{number}/reviews"))
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, ahead = fields["리뷰한 head"], None
+        extra = []  # the commits after the reviewed head, for the 재리뷰 exception check below
         if grade == "어려움" and reported and reported != head and SHA_RE.fullmatch(reported):
-            ahead = gh_api(f"repos/{repo}/compare/{reported}...{head}")["status"] in ("ahead", "identical")
+            compared = gh_api(f"repos/{repo}/compare/{reported}...{head}")
+            ahead = compared["status"] in ("ahead", "identical")
+            extra = [c["sha"] for c in compared.get("commits") or []] or [head]
+        requested, bot_config = False, False
+        if grade == "어려움" and not any(state in ("통과", "진행 중") for _, state, _ in runs):
+            bot_config = contents(repo, ".coderabbit.yaml", report["base"]) is not None
+            requested = bot_review_requested(pages(f"repos/{repo}/issues/{number}/comments"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"review-status: 실행 실패: {error}", file=sys.stderr)
         return 2
     show = lambda text: text if str(text).isprintable() else json.dumps(text)  # noqa: E731
     left, notes = list(ci), []
+    if pr["state"] != "open":
+        left.append("PR이 열려 있지 않다(닫혔거나 병합됐다)")
+    if pr.get("draft"):
+        left.append("draft PR이다. 리뷰를 맡길 준비가 되면 ready로 바꾼다")
+    if blocked:
+        left.append("사람의 변경 요청이 남아 있다: " + ", ".join(blocked))
     print(f"review-status: {repo}#{number} head {head} 등급 {grade}")
     if runs:
         print("CodeRabbit: " + ", ".join(f"{name} {state}" for name, state, _ in runs))
@@ -1962,6 +1987,12 @@ def cmd_review_status(args):
         notes.append("CodeRabbit이 15분 넘게 끝나지 않았거나 시작 시각을 알 수 없다. 기다리지 않는다")
     if any(state == "실패" for _, state, _ in runs):
         notes.append("CodeRabbit이 실패로 끝났다(무료 계정 한도일 수 있다). 막지 않는다")
+    if grade == "어려움" and not any(state in ("통과", "진행 중") for _, state, _ in runs):
+        if bot_config and not requested:  # .coderabbit.yaml turns the automatic review off: the bot runs only when asked
+            left.append("어려움 PR인데 CodeRabbit 리뷰 요청이 없다. PR 댓글에 `@coderabbitai review` 한 줄을 한 번 단다(POLICY §3)")
+        else:
+            notes.append("CodeRabbit이 이 head를 리뷰하지 않았다(check가 없거나 건너뜀). 요청했는데도 리뷰가 없으면 "
+                         "봇이 막힌 것이다. 기다리지 않는다")
     print(f"열린 리뷰 스레드: {len(threads)}개")
     for cid, path, line, login, url in threads:
         print(f"  댓글 {cid} {show(path)}:{line} {show(login)} {url}".rstrip())
@@ -1974,8 +2005,13 @@ def cmd_review_status(args):
         print("Review 칸의 리뷰한 head: " + ("일치" if reported == head else "비어 있음" if not reported else f"다름({show(reported)})"))
         if reported != head:
             if ahead:  # POLICY §5: after the review only docs changed or the reported findings were fixed
-                notes.append(f"리뷰한 head 뒤에 커밋이 있다. POLICY §5의 재리뷰 예외(문서뿐이거나 지적을 그대로 고침)이고 Review 칸에 그 커밋과 까닭이 있으면 괜찮다. "
-                             f"`git diff {reported}..{head}`")
+                body = pr.get("body") or ""
+                missing = [sha[:7] for sha in extra if sha[:7] not in body]
+                if missing:  # the tool cannot judge the exception, but the commit and its reason must be written down
+                    left.append("리뷰한 head 뒤 커밋이 Review 칸에 없다: " + ", ".join(missing)
+                                + ". POLICY §5의 재리뷰 예외(문서뿐이거나 지적을 그대로 고침)이면 그 커밋과 까닭을 Review 칸에 쓴다")
+                else:
+                    notes.append(f"리뷰한 head 뒤에 커밋이 있고 Review 칸에 적혀 있다. 재리뷰 예외인지 소유자가 `git diff {reported}..{head}`로 본다")
             else:
                 left.append("Review 칸의 「리뷰한 head」가 지금 head가 아니다. 리뷰한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
         if grade == "쉬움" and fields["등급"] is None:  # the same rules as enqueue: an easy PR needs the field and 「없음」
