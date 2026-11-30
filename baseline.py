@@ -33,7 +33,7 @@ ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
-    "AGENTS.md": {"block_sha256": "42a23b2ed8ac52f404210bc44d5b7f80e64f46fc98ab5b67f7f7bb19420fd96a"},
+    "AGENTS.md": {"block_sha256": "d9986fc33006943f42ec25e7dc129eca59ac82d3eba1a758d77cae669557b1b3"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "1d9fd522e56e04b807d74b6f807e8e2712ecb2ec2c3a8c83fc7eaabcdac7d9bc"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
@@ -1904,7 +1904,10 @@ def waiting_for_bot(runs, now=None):
     return [name for name, state, since in runs if state == "진행 중" and since is not None and now - since < BOT_WAIT]
 
 
-BOT_REQUEST = re.compile(r"^\s*@coderabbitai\s+review\s*$", re.MULTILINE | re.IGNORECASE)
+BOT_REQUEST = re.compile(r"^\s*@coderabbitai\s+(?:full\s+)?review\s*$", re.MULTILINE | re.IGNORECASE)
+# A run that passed, is running or failed shows the bot was asked (a request by checkbox leaves no comment):
+# only a missing or skipped check can mean nobody asked. A failure (a free plan's limit) never holds the PR.
+BOT_RAN = ("통과", "진행 중", "실패")
 
 
 def bot_review_requested(comments):
@@ -1947,7 +1950,7 @@ def cmd_review_status(args):
         head = report["head"]
         runs, threads = bot_review_runs(repo, head), open_review_threads(repo, number)
         ci = ci_problems(repo, head, required_checks(repo, report["base_branch"]))
-        pr = gh_api(f"repos/{repo}/pulls/{number}")  # read last: the head must still be the one everything above was read at
+        pr = gh_api(f"repos/{repo}/pulls/{number}")  # the head must still be the one everything above was read at
         if pr["head"]["sha"] != head:
             raise OSError(f"실행 중에 head가 {pr['head']['sha']}로 바뀌었다. 다시 실행한다")
         if pr["base"]["ref"] != report["base_branch"] or pr["base"]["sha"] != report["base"]:
@@ -1962,9 +1965,14 @@ def cmd_review_status(args):
             ahead = compared["status"] in ("ahead", "identical")
             extra = [c["sha"] for c in compared.get("commits") or []] or [head]
         requested, bot_config = False, False
-        if grade == "어려움" and not any(state in ("통과", "진행 중") for _, state, _ in runs):
+        if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
             bot_config = contents(repo, ".coderabbit.yaml", report["base"]) is not None
             requested = bot_review_requested(pages(f"repos/{repo}/issues/{number}/comments"))
+        last = gh_api(f"repos/{repo}/pulls/{number}")  # read again after the last call: a push during the reads above is caught too
+        if last["head"]["sha"] != head:
+            raise OSError(f"실행 중에 head가 {last['head']['sha']}로 바뀌었다. 다시 실행한다")
+        if last["base"]["ref"] != report["base_branch"] or last["base"]["sha"] != report["base"]:
+            raise OSError(f"실행 중에 base가 {last['base']['ref']}로 바뀌었다({last['base']['sha']}). 다시 실행한다")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"review-status: 실행 실패: {error}", file=sys.stderr)
         return 2
@@ -1987,7 +1995,7 @@ def cmd_review_status(args):
         notes.append("CodeRabbit이 15분 넘게 끝나지 않았거나 시작 시각을 알 수 없다. 기다리지 않는다")
     if any(state == "실패" for _, state, _ in runs):
         notes.append("CodeRabbit이 실패로 끝났다(무료 계정 한도일 수 있다). 막지 않는다")
-    if grade == "어려움" and not any(state in ("통과", "진행 중") for _, state, _ in runs):
+    if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
         if bot_config and not requested:  # .coderabbit.yaml turns the automatic review off: the bot runs only when asked
             left.append("어려움 PR인데 CodeRabbit 리뷰 요청이 없다. PR 댓글에 `@coderabbitai review` 한 줄을 한 번 단다(POLICY §3)")
         else:
@@ -2005,8 +2013,8 @@ def cmd_review_status(args):
         print("Review 칸의 리뷰한 head: " + ("일치" if reported == head else "비어 있음" if not reported else f"다름({show(reported)})"))
         if reported != head:
             if ahead:  # POLICY §5: after the review only docs changed or the reported findings were fixed
-                body = pr.get("body") or ""
-                missing = [sha[:7] for sha in extra if sha[:7] not in body]
+                written = "\n".join(section((pr.get("body") or "").encode("utf-8"), "Review"))
+                missing = [sha[:7] for sha in extra if sha[:7] not in written]
                 if missing:  # the tool cannot judge the exception, but the commit and its reason must be written down
                     left.append("리뷰한 head 뒤 커밋이 Review 칸에 없다: " + ", ".join(missing)
                                 + ". POLICY §5의 재리뷰 예외(문서뿐이거나 지적을 그대로 고침)이면 그 커밋과 까닭을 Review 칸에 쓴다")
