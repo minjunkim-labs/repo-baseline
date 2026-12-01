@@ -527,7 +527,7 @@ class JobTests(unittest.TestCase):
         self.assertEqual(self.gh.posts, [])
         self.assertEqual(self.state["prs"]["o/r#1"]["result"]["reason"], "출력 검사 실패")
         self.assertFalse(any("ghp_" in line for line in self.logs))
-        self.assertTrue(any("출력 검사 실패(1건)" in line for line in self.logs))
+        self.assertTrue(any("출력 검사 실패. 올리지 않는다" in line for line in self.logs))
         self.assertFalse(any("github_token" in line or "generic_secret" in line for line in self.logs))
 
     def test_gh_auth_token_value_in_output_posts_nothing_and_is_not_logged(self):

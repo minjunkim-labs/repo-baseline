@@ -71,7 +71,7 @@ agy·claude·cursor·grok을 `isolated_tools`에 넣기 전에 Mac에서 도구�
 - 읽기 전용 모드와 sandbox를 쓰고 자동 승인 플래그(`--dangerously-skip-permissions`, `--yolo`, `--force`, `--always-approve`)는 쓰지 않는다. 실행 뒤 임시 폴더가 바뀌었으면 출력을 버린다.
 - 자식 프로세스 환경은 `PATH HOME USER LANG TMPDIR`만 넘긴다. `gh`와 preflight에는 gh 설정 위치(`GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, 있을 때만)를 더한다. `GH_TOKEN` 등 다른 변수는 넘기지 않는다. CLI는 자기 OAuth 저장소로 인증한다.
 - GitHub에서 받은 코드는 돌리지 않는다. preflight는 설치 때 복사하고 해시를 고정한 신뢰본 `baseline.py`만 쓴다.
-- 올리기 전에 출력을 검사한다. 리뷰 본문과 댓글마다 흔한 토큰·키 형식과 `gh auth token`의 값(실행마다 한 번 읽고 로그에 쓰지 않는다)을 찾는다. 걸리면 아무것도 올리지 않고 상태에 `status=failed`, 「출력 검사 실패」로 남기며, 로그에는 걸린 개수만 적는다.
+- 올리기 전에 출력을 검사한다. 리뷰 본문과 댓글마다 흔한 토큰·키 형식과 `gh auth token`의 값(실행마다 한 번 읽고 로그에 쓰지 않는다)을 찾는다. 걸리면 아무것도 올리지 않고 상태에 `status=failed`, 「출력 검사 실패」로 남기며, 로그에는 걸렸다는 사실만 적는다.
 - 모델 출력은 검증한다: 바뀐 파일의 head 줄 안인 지적만, P0 → P1 → P2 순으로 10개(P2 5개)까지. `@` 멘션, 줄 머리 `/`, `<!--`, 링크·이미지를 무력화한다.
 - GitHub에 쓰는 것은 `POST pulls/{n}/reviews`와 (파일 단위 댓글이 리뷰에 안 들어가면) `POST pulls/{n}/comments`뿐이다. 게시 직전에 head를 다시 보고 바뀌었으면 올리지 않는다. 표식은 gh 로그인 계정이 쓴 리뷰에서만 읽는다.
 - fork PR, draft PR, `.env*`를 건드린 PR(preflight 종료 코드 1)은 보지 않는다. diff에서도 `.env*`를 뺀다.

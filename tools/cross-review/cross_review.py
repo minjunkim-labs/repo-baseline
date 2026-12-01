@@ -961,10 +961,9 @@ class Job:
 
     def output_blocked(self, repo, number, entry, head, texts):
         """올리기 전에 출력을 검사한다. 걸리면 아무것도 올리지 않고 상태에 실패로 남긴다."""
-        count = secret_hits(texts, self.gh_token())
-        if not count:
+        if not secret_hits(texts, self.gh_token()):
             return None
-        self.log(f"{repo}#{number} head {head[:7]}: 출력 검사 실패({count}건). 올리지 않는다")
+        self.log(f"{repo}#{number} head {head[:7]}: 출력 검사 실패. 올리지 않는다")
         entry["result"] = {"head": head, "status": "failed", "reason": "출력 검사 실패"}
         return self.finish(entry, head, "failed: 출력 검사 실패")
 
