@@ -88,30 +88,40 @@ class ImplementerTests(unittest.TestCase):
     def test_every_signal_family_is_excluded(self):
         pr = {"ref": "codex/fix", "body": ""}
         commits = [commit("x\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")]
-        families, _, status = cr.implementer_families(pr, commits, config(), tiers())
+        families, _, status = cr.implementer_families(pr, commits, config())
         self.assertEqual((families, status), ({"anthropic", "openai"}, "ok"))
 
     def test_cursor_trailer_model_names_the_family(self):
         commits = [commit("x\n\nCo-Authored-By: Cursor gpt-6.2-sol <cursoragent@cursor.com>")]
-        families, notes, status = cr.implementer_families({"ref": "fix", "body": ""}, commits, config(), tiers())
+        families, notes, status = cr.implementer_families({"ref": "fix", "body": ""}, commits, config())
         self.assertEqual((families, status), ({"openai"}, "ok"))
         self.assertEqual(notes, [])
 
-    def test_cursor_without_model_widens_to_its_heavy_cell_family(self):
+    def test_cursor_without_model_is_unknown_not_guessed(self):
         commits = [commit("x\n\nCo-Authored-By: Cursor <cursoragent@cursor.com>")]
-        families, notes, status = cr.implementer_families({"ref": "cursor/a", "body": ""}, commits, config(), tiers())
-        self.assertEqual((families, status), ({"anthropic"}, "ok"))
+        families, notes, status = cr.implementer_families({"ref": "cursor/a", "body": ""}, commits, config())
+        self.assertEqual(status, "unknown")
         self.assertIn("Cursor 구현, 모델 미상", notes)
+
+    def test_unsigned_bot_commit_is_unknown_even_beside_a_known_family(self):
+        claude = commit("x\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+        mystery = commit("y", "mystery[bot]", "Bot")
+        self.assertEqual(cr.implementer_families({"ref": "x", "body": ""}, [claude, mystery], config())[2], "unknown")
+        ignored = commit("bump", "dependabot[bot]", "Bot")
+        self.assertEqual(cr.implementer_families({"ref": "x", "body": ""}, [claude, ignored], config())[2], "ok")
+        signed_bot = commit("z\n\nCo-Authored-By: Claude <noreply@anthropic.com>", "claude[bot]", "Bot")
+        self.assertEqual(cr.implementer_families({"ref": "x", "body": ""}, [signed_bot], config()),
+                         ({"anthropic"}, [], "ok"))
 
     def test_human_commits_exclude_nothing(self):
         families, notes, status = cr.implementer_families(
-            {"ref": "fix", "body": ""}, [commit("fix"), commit("bump", "dependabot[bot]", "Bot")], config(), tiers())
+            {"ref": "fix", "body": ""}, [commit("fix"), commit("bump", "dependabot[bot]", "Bot")], config())
         self.assertEqual((families, status), (set(), "ok"))
         self.assertEqual(notes, ["구현자: 에이전트 신호 없음"])
 
     def test_unknown_author_or_bot_is_unknown(self):
         for c in (commit("fix", login=None), commit("fix", "mystery[bot]", "Bot")):
-            self.assertEqual(cr.implementer_families({"ref": "x", "body": ""}, [c], config(), tiers())[2], "unknown")
+            self.assertEqual(cr.implementer_families({"ref": "x", "body": ""}, [c], config())[2], "unknown")
 
 
 class PickTests(unittest.TestCase):
@@ -436,7 +446,8 @@ class JobTests(unittest.TestCase):
             if getattr(self, "codex_fails", False) or "codex" in getattr(self, "failing", ()):
                 return 1, b"", b"boom"
             Path(argv[argv.index("-o") + 1]).write_text(json.dumps({"findings": [
-                {"path": "a.py", "line": 2, "severity": "P1", "axis": "Spec", "text": self.codex_text,
+                {"path": getattr(self, "codex_path", "a.py"), "line": 2, "severity": "P1", "axis": "Spec",
+                 "text": self.codex_text,
                  "evidence": "재현함"}], "model": "gpt-6.2-sol"}))
             return 0, b'{"type":"turn.started","model":"gpt-6.2-sol"}\n', b""
         if argv[0] in getattr(self, "failing", ()) and ("-p" in argv or "exec" in argv):
@@ -618,6 +629,72 @@ class JobTests(unittest.TestCase):
             self.assertIn("게시 직전 head 바뀜", job.run_once()[0])
         self.assertEqual(self.gh.posts, [])
 
+    def test_search_moves_last_search_only_after_every_page(self):
+        def search(total):
+            def get(path, etag=None, raw=False):
+                if path.startswith("search/issues"):
+                    page = int(path.rsplit("page=", 1)[1])
+                    count = max(0, min(100, total - (page - 1) * 100))
+                    return 200, "e", {"total_count": total, "items": [
+                        {"repository_url": "https://api.github.com/repos/o/r", "number": 1000 + page * 100 + i}
+                        for i in range(count)]}
+                raise cr.GhError("not here")
+            gh = FakeGH(self.routes)
+            gh.get = get
+            return gh
+        self.job(gh=search(150)).run_once()
+        self.assertEqual(self.state["last_search"], self.clock[0])
+        self.assertEqual(len(self.state["prs"]), 150)
+        self.state.clear()
+        self.job(gh=search(1500)).run_once()  # 검색 API가 주는 1000개를 넘으면 검색 시각을 앞당기지 않는다
+        self.assertNotIn("last_search", self.state)
+
+    def test_all_invalid_findings_count_as_a_tool_failure(self):
+        self.routes["repos/o/r/pulls/1/commits"] = [commit("fix")]
+        self.pr["head"]["ref"] = "fix"
+        self.codex_path = "not-in-diff.py"
+        self.isolated = ["codex", "claude"]
+        with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            result = self.stable().run_once()
+        self.assertIn("리뷰 올림(claude, 지적 0개)", result[0])
+        (_, payload), = self.gh.posts
+        self.assertIn("건너뛴 도구 codex: 지적 1개가 모두 형식·범위 밖", payload["body"])
+
+    def test_truncated_compare_falls_back_to_all_files(self):
+        job = self.job()
+        files = self.routes["repos/o/r/pulls/1/files"]
+        self.routes["repos/o/r/compare/" + "c" * 40 + "..." + HEAD] = {
+            "status": "ahead", "files": [dict(files[0], filename=f"f{i}.py") for i in range(300)]}
+        kept, _, _, _, scope = job.context("o/r", {"head": HEAD, "base": BASE}, files, "c" * 40)
+        self.assertEqual([f["filename"] for f in kept], ["a.py"])
+        self.assertNotIn("직전 리뷰 head", scope)
+
+    def test_fallback_posting_marks_done_only_after_every_file_comment(self):
+        self.routes["repos/o/r/pulls/1/files"][0]["patch"] = "@@ -2,0 +3,1 @@\n+c"  # 2번 줄은 파일 댓글이 된다
+        posts, fail = [], {"comments": 1}
+
+        class Flaky(FakeGH):
+            def post(self, path, payload):
+                if path.endswith("/reviews") and any("line" not in c for c in payload.get("comments", [])):
+                    raise cr.GhError("file comments not allowed in a review")
+                if path.endswith("/comments") and fail["comments"]:
+                    fail["comments"] -= 1
+                    raise cr.GhError("502")
+                posts.append((path, payload))
+                return {}
+        with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            self.stable()
+            self.assertIn("오류", self.job(gh=Flaky(self.routes)).run_once()[0])
+            self.assertEqual(posts, [])  # done 표식이 든 리뷰는 아직 올리지 않았다
+            self.assertNotIn(HEAD, self.state["prs"]["o/r#1"].get("done", []))
+            ran = len([a for a in self.cli if a[0] == "codex" and "exec" in a])
+            result = self.job(gh=Flaky(self.routes)).run_once()
+        self.assertIn("리뷰 올림(codex, 지적 1개)", result[0])
+        self.assertEqual(len([a for a in self.cli if a[0] == "codex" and "exec" in a]), ran)  # 도구를 다시 부르지 않는다
+        self.assertEqual([p for p, _ in posts], ["repos/o/r/pulls/1/comments", "repos/o/r/pulls/1/reviews"])
+        self.assertIn("status=done", posts[1][1]["body"])
+        self.assertNotIn("pending", self.state["prs"]["o/r#1"])
+
     def test_dry_run_calls_no_agent_cli_and_posts_nothing(self):
         result = self.job(dry=True).run_once()
         self.assertIn("도구 순서 codex(gpt-6.2-sol, medium)", result[0])
@@ -645,10 +722,13 @@ class InstallTests(unittest.TestCase):
     def test_plists_pin_hashes_and_interval(self):
         paths = cr.default_paths("/Users/u")
         plists = cr.build_plists(paths, "/s/cross_review.py", "1" * 64, "2" * 64, "/s/tier_refresh.py", "3" * 64, 600,
-                                 "4" * 64)
+                                 "4" * 64, "/c/cross-review.json")
         job = plists[cr.LABEL]
-        self.assertEqual(job["ProgramArguments"], ["/usr/bin/python3", "-I", "/s/cross_review.py", "run", "--sha256",
-                                                   "1" * 64, "--prompt-sha256", "2" * 64, "--baseline-sha256", "4" * 64])
+        self.assertEqual(job["ProgramArguments"], ["/usr/bin/python3", "-I", "/s/cross_review.py", "--config",
+                                                   "/c/cross-review.json", "run", "--sha256", "1" * 64,
+                                                   "--prompt-sha256", "2" * 64, "--baseline-sha256", "4" * 64])
+        refresh = plists[cr.REFRESH_LABEL]["ProgramArguments"]
+        self.assertEqual(refresh[refresh.index("--config") + 1], "/c/cross-review.json")
         self.assertEqual((job["StartInterval"], job["RunAtLoad"]), (600, True))
         self.assertTrue(job["EnvironmentVariables"]["PATH"].startswith("/opt/homebrew/bin:/Users/u/.local/bin"))
         self.assertIn("--lib-sha256", plists[cr.REFRESH_LABEL]["ProgramArguments"])
@@ -669,6 +749,26 @@ class InstallTests(unittest.TestCase):
             with open(paths["agents"] / f"{cr.LABEL}.plist", "rb") as f:
                 argv = plistlib.load(f)["ProgramArguments"]
             self.assertEqual(argv[argv.index("--baseline-sha256") + 1], cr.sha256_file(copied))
+
+    def test_install_fails_when_a_job_does_not_register_and_status_tells_them_apart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = cr.default_paths(tmp)
+            cfg = Path(tmp) / "c.json"
+            table = Path(tmp) / "t.md"
+            table.write_text(TABLE, encoding="utf-8")
+            cfg.write_text(json.dumps({"owners": ["o"], "tier_table": str(table)}), encoding="utf-8")
+
+            def run(argv, **kw):
+                failing = argv[:2] in (["launchctl", "bootstrap"], ["launchctl", "print"]) and \
+                    cr.REFRESH_LABEL in argv[-1]
+                return (5 if failing else 0), b"", b"no"
+            with mock.patch("builtins.print"):
+                self.assertEqual(cr.cmd_install(mock.Mock(config=str(cfg)), run=run, paths=paths), 1)
+            with mock.patch("builtins.print") as printed:
+                cr.cmd_status(mock.Mock(), paths=paths, run=run)
+            lines = [c.args[0] for c in printed.call_args_list]
+            self.assertIn(f"{cr.LABEL}: 설치됨(등록됨)", lines)
+            self.assertIn(f"{cr.REFRESH_LABEL}: plist만 있음(등록 안 됨)", lines)
 
     def test_run_refuses_a_changed_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -697,6 +797,13 @@ class ConfigTests(unittest.TestCase):
             bad.write_text('{"nope": 1}')
             with self.assertRaises(cr.ConfigError):
                 cr.load_config(bad)
+            for text, where in (('{"priority": null}', "priority"), ('{"families": {"x": "gpt-"}}', "families.x"),
+                                ('{"max_rounds": "3"}', "max_rounds"),
+                                ('{"series": {"x": {"rank": ["a"]}}}', "series.x.pattern")):
+                bad.write_text(text)
+                with self.assertRaises(cr.ConfigError) as caught:
+                    cr.load_config(bad)
+                self.assertIn(where, str(caught.exception))
 
 
 class TierRefreshTests(unittest.TestCase):
@@ -746,6 +853,39 @@ class TierRefreshTests(unittest.TestCase):
         edits, notes = tr.refresh_plan(cr, tiers(text), lists, {}, config())
         self.assertTrue(any("최상위 단계(xhigh)" in n for n in notes))
         self.assertEqual(edits, [])
+
+    def test_docs_must_name_the_candidate_as_a_whole_token(self):
+        docs = {"https://docs.example/models": "gpt-6.3-sol-preview gpt-6.2-sol"}
+        edits, notes = tr.refresh_plan(cr, tiers(), self.lists(), docs, config())
+        self.assertEqual([e for e in edits if e[0] == "Codex"], [])
+        self.assertTrue(any("gpt-6.3-sol가 codex 목록에만 있고 문서에 없다" in n for n in notes))
+        docs = {"https://docs.example/models": "Use gpt-6.3-sol."}
+        edits, _ = tr.refresh_plan(cr, tiers(), self.lists(), docs, config())
+        self.assertIn(("Codex", "무거움", "gpt-6.2-sol", "gpt-6.3-sol"), edits)
+
+    def test_bump_that_loses_an_effort_column_only_notifies(self):
+        old = [f"gemini-4-hydrogen-{e}" for e in ("low", "medium", "high", "xhigh")]
+        docs = {"https://docs.example/models": "gemini-5-hydrogen"}
+        lists = {"agy": (old + ["gemini-5-hydrogen-high"], {})}
+        edits, notes = tr.refresh_plan(cr, tiers(), lists, docs, config())
+        self.assertEqual([e for e in edits if e[0] == "agy"], [])
+        self.assertTrue(any("effort" in n and "열을 쓸 수 없다" in n for n in notes))
+        lists = {"agy": (old + [f"gemini-5-hydrogen-{e}" for e in ("low", "medium", "high", "xhigh")], {})}
+        edits, _ = tr.refresh_plan(cr, tiers(), lists, docs, config())
+        self.assertIn(("agy", "무거움", "gemini-4-hydrogen-<effort>", "gemini-5-hydrogen-<effort>"), edits)
+
+    def test_strip_effort_uses_the_shared_effort_order(self):
+        self.assertEqual(tr.strip_effort("m-1-high", cr.EFFORT_ORDER), "m-1")
+        self.assertIsNone(tr.strip_effort("m-1-turbo", cr.EFFORT_ORDER))
+
+    def test_table_changed_after_reading_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            table = Path(tmp) / "model-tiers.md"
+            table.write_text("owner edit", encoding="utf-8")
+            with self.assertRaises(tr.TableChanged):
+                tr.write_table(table, "new", original="old")
+            self.assertEqual(table.read_text(encoding="utf-8"), "owner edit")
+            self.assertEqual(list(Path(tmp).glob("*.bak")), [])
 
     def test_write_keeps_a_symlink_and_the_file_mode(self):
         with tempfile.TemporaryDirectory() as tmp:

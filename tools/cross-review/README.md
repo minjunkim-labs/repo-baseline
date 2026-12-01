@@ -4,9 +4,10 @@
 
 ## 하는 일
 
-- 10분마다 소유자 계정·조직의 열린 PR을 GitHub 검색 한 번으로 본다. 바뀐 PR이 없으면 그 한 번으로 끝난다.
+- 10분마다 소유자 계정·조직의 열린 PR을 GitHub 검색 한 번으로 본다. 바뀐 PR이 없으면 그 한 번으로 끝난다. 결과가 여러 쪽이면 모든 쪽을 받은 뒤에만 검색 시각을 앞당긴다.
 - head가 10분 동안 그대로인 PR만 본다. base에 `.baseline/baseline.py`가 있는 저장소만 보되, 그 파일은 있는지만 확인하고 돌리지 않는다. `review-preflight`는 `install` 때 이 저장소 checkout(도구와 같은 commit)에서 복사해 둔 신뢰본 `baseline.py`로 PR URL을 넘겨 돌린다. 등급이 어려움인 PR만 리뷰한다. 쉬움 PR은 설정 `review_easy` 하나로 켜며 기본은 꺼짐이다.
-- **PR head 하나에 리뷰 하나, 도구 하나.** 구현자(그 head까지 커밋한 에이전트)의 모델 패밀리를 모두 빼고, 우선순위(기본 Codex → agy → Grok → Claude Code → Cursor agent, `priority`로 바꾼다)의 첫 도구를 쓴다. 그 도구를 쓸 수 없거나 실패할 때만 다음 도구를 쓰고, 우선순위 끝까지 간다. 올리는 리뷰는 하나다.
+- **PR head 하나에 리뷰 하나, 도구 하나.** 구현자(그 head까지 커밋한 에이전트)의 모델 패밀리를 모두 빼고, 우선순위(기본 Codex → agy → Grok → Claude Code → Cursor agent, `priority`로 바꾼다)의 첫 도구를 쓴다. 그 도구를 쓸 수 없거나 실패할 때만 다음 도구를 쓰고, 우선순위 끝까지 간다. 낸 지적이 모두 형식·범위 밖이면 그 도구의 실패로 본다. 올리는 리뷰는 하나다.
+- 구현자 패밀리는 추정하지 않는다. 모델 이름 없는 Cursor 커밋이 있거나, 자기 메시지에 에이전트 신호가 없고 `ignored_bots`에 없는 봇 커밋이 하나라도 있으면(다른 커밋에 신호가 있어도) `status=skipped`, 「구현자 패밀리를 알 수 없다」를 올린다.
 - 지적은 인라인 `COMMENT` 리뷰로만 올린다. 판정하지 않고, PR 본문 Review 칸을 쓰지 않고, 승인·변경 요청을 하지 않는다. 판정은 조율 세션이 `review-report --thread <id>=<판정>`으로 한다. 조율 세션은 이 리뷰를 기다리지 않는다.
 - 다른 패밀리의 도구를 하나도 쓸 수 없으면(모두 로그아웃, 남은 도구가 구현자와 같은 패밀리, 최상위 모델·effort 규칙에 걸림 등) 같은 패밀리로 대신 돌리지 않는다. 필수 어려움 리뷰(새 세션)가 따로 있기 때문이다. `status=skipped`와 까닭을 담은 리뷰를 올리고 끝낸다. 조율 세션은 보고에 「다른 회사 모델 리뷰 없음: <까닭>」을 적는다.
 
@@ -39,7 +40,7 @@ python3 -I tools/cross-review/cross_review.py status
 | `dev.repo-baseline.cross-review` | 10분마다(`interval_sec`), 로드할 때 한 번 | `run`. 자기 파일, `prompt.md`, `baseline.py`의 sha256이 설치 때와 다르면 아무것도 하지 않는다 |
 | `dev.repo-baseline.tier-refresh` | 매주 월 10:17 | 층 표 갱신(아래) |
 
-저장소를 고친 뒤에는 `install`을 다시 돌려야 새 판이 돈다. 제거는 `uninstall`이고, `--purge`를 주면 상태와 로그도 지운다.
+두 작업은 `install`이 검증한 설정 파일을 절대 경로 `--config`로 받는다. 작업 하나라도 등록에 실패하면 `install`은 0이 아닌 코드로 끝나고, `status`는 「설치됨(등록됨)」과 「plist만 있음(등록 안 됨)」을 나눠 보인다. 저장소를 고친 뒤에는 `install`을 다시 돌려야 새 판이 돈다. 제거는 `uninstall`이고, `--purge`를 주면 상태와 로그도 지운다.
 
 파일: 상태 `~/Library/Application Support/repo-baseline/cross-review/state.json`, 잠금은 같은 폴더의 `lock`(`flock`, 겹친 `run`은 바로 끝난다), 로그 `~/Library/Logs/repo-baseline/cross-review.log`(1 MB × 3 회전)와 `tier-refresh.log`.
 
@@ -60,7 +61,7 @@ agy·claude·cursor·grok을 `isolated_tools`에 넣기 전에 Mac에서 도구�
 
 ## 층 표 주간 갱신
 
-`tier_refresh.py`는 층 표 하나만 고친다. 고치는 경우는 하나뿐이다: 고정 ID 칸을 같은 패밀리·같은 계열·같은 접미의 더 새 버전으로 바꾸는 것. 후보는 그 CLI의 모델 목록과 층 표 「출처」의 공식 문서에 모두 있어야 한다. 바꿀 때는 `model-tiers.md.<시각>.bak`을 남기고(10개), 그 칸과 「출처」 확인일만 바꾸고, macOS 알림을 띄운다. Claude Code 행이 바뀌면 클라우드 사본(계정 스킬)은 손으로 맞춘다.
+`tier_refresh.py`는 층 표 하나만 고친다. 고치는 경우는 하나뿐이다: 고정 ID 칸을 같은 패밀리·같은 계열·같은 접미의 더 새 버전으로 바꾸는 것. 후보는 그 CLI의 모델 목록과 층 표 「출처」의 공식 문서에 모두 있어야 한다(문서는 낱말 단위로 맞춘다). 새 후보로 그 행의 effort 열을 고를 수 없게 되면 바꾸지 않고 알린다. 쓰기 직전에 층 표를 다시 읽어 그 사이 바뀌었으면 쓰지 않는다. 바꿀 때는 `model-tiers.md.<시각>.bak`을 남기고(10개), 그 칸과 「출처」 확인일만 바꾸고, macOS 알림을 띄운다. Claude Code 행이 바뀌면 클라우드 사본(계정 스킬)은 손으로 맞춘다.
 
 알리기만 하고 고치지 않는 것: 계열이 바뀌는 후보(최상위로 가는 것 포함), 순위 목록에 없는 새 계열(이름, 본 곳(CLI 목록이나 문서 URL), 층 표의 지금 값을 알린다. 소유자가 정한 뒤 층 표를 고친다), 목록에서 사라진 모델, 문서에 없는 후보, 모호한 후보, 최상위 단계인 effort 칸, 층 표에 이미 있는 최상위 계열 칸(이때는 아무것도 고치지 않는다). effort 칸은 고치지 않는다. headless 에이전트는 쓰지 않는다.
 
@@ -73,7 +74,7 @@ agy·claude·cursor·grok을 `isolated_tools`에 넣기 전에 Mac에서 도구�
 - GitHub에서 받은 코드는 돌리지 않는다. preflight는 설치 때 복사하고 해시를 고정한 신뢰본 `baseline.py`만 쓴다.
 - 올리기 전에 출력을 검사한다. 리뷰 본문과 댓글마다 흔한 토큰·키 형식과 `gh auth token`의 값(실행마다 한 번 읽고 로그에 쓰지 않는다)을 찾는다. 걸리면 아무것도 올리지 않고 상태에 `status=failed`, 「출력 검사 실패」로 남기며, 로그에는 걸렸다는 사실만 적는다.
 - 모델 출력은 검증한다: 바뀐 파일의 head 줄 안인 지적만, P0 → P1 → P2 순으로 10개(P2 5개)까지. `@` 멘션, 줄 머리 `/`, `<!--`, 링크·이미지를 무력화한다.
-- GitHub에 쓰는 것은 `POST pulls/{n}/reviews`와 (파일 단위 댓글이 리뷰에 안 들어가면) `POST pulls/{n}/comments`뿐이다. 게시 직전에 head를 다시 보고 바뀌었으면 올리지 않는다. 표식은 gh 로그인 계정이 쓴 리뷰에서만 읽는다.
+- GitHub에 쓰는 것은 `POST pulls/{n}/reviews`와 (파일 단위 댓글이 리뷰에 안 들어가면) `POST pulls/{n}/comments`뿐이다. 대체 경로에서는 파일 댓글을 먼저 하나씩 올리고 `done` 표식이 든 리뷰를 맨 끝에 올린다. 중간에 실패하면 상태에 남은 것만 다음 실행에서 이어 올리고(도구를 다시 부르지 않는다), `max_failed_runs`번 넘게 실패하면 `done` 없이 멈춘다. 게시 직전에 head를 다시 보고 바뀌었으면 올리지 않는다. 표식은 gh 로그인 계정이 쓴 리뷰에서만 읽는다.
 - fork PR, draft PR, `.env*`를 건드린 PR(preflight 종료 코드 1)은 보지 않는다. diff에서도 `.env*`를 뺀다.
 
 ## 표식

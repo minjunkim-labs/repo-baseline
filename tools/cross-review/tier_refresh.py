@@ -36,8 +36,9 @@ def row_tool(row, config):
     return None
 
 
-def strip_effort(model_id):
-    for level in ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"):
+def strip_effort(model_id, levels):
+    """levels는 리뷰 선택기와 같은 lib.EFFORT_ORDER다."""
+    for level in levels:
         if model_id.endswith("-" + level):
             return model_id[:-len(level) - 1]
     return None
@@ -47,11 +48,32 @@ def excluded_marker(model_id):
     return any(re.search(rf"(^|-){re.escape(m)}(-|$)", model_id) for m in EXCLUDE_MARKERS)
 
 
+def doc_ids(docs):
+    """문서에 나온 모델 ID 토큰. 부분 문자열이 아니라 낱말 단위로 맞춘다."""
+    found = set()
+    for text in docs.values():
+        found |= {t.rstrip(".-") for t in re.findall(r"[a-z0-9][a-z0-9.\-]*", text.lower())}
+    return found
+
+
+def in_docs(candidate, placeholder, ids, levels):
+    if candidate in ids:
+        return True
+    return placeholder and any(f"{candidate}-{level}" in ids for level in levels)
+
+
+def usable_efforts(lib, tool, template, efforts, lists, config):
+    """effort 열마다 choose_effort로 고를 수 있는지. {열: 쓸 수 있음}."""
+    levels = lib.effort_levels(tool, template, lists)
+    return {col: bool(lib.choose_effort(value, levels, config)[0]) for col, value in efforts.items()
+            if col in lib.EFFORT_COLUMNS and value}
+
+
 def refresh_plan(lib, tiers, lists, docs, config):
     """([(행, 열, 옛 값, 새 값)], [알림]). docs는 {URL: 본문}."""
     notes, edits = [], []
     models = tiers["models"]
-    doc_text = "\n".join(docs.values())
+    documented = doc_ids(docs)
     # 1. 어느 칸이든 최상위 계열이면 아무것도 고치지 않는다.
     tops = []
     for row in models["order"]:
@@ -113,7 +135,7 @@ def refresh_plan(lib, tiers, lists, docs, config):
             info = lib.series_of(stem, config)
             if not info or not info[2]:
                 continue  # 별칭은 계열을 따라가므로 고칠 것이 없다
-            stems = {strip_effort(m) for m in ids} - {None} if placeholder else set(ids)
+            stems = {strip_effort(m, lib.EFFORT_ORDER) for m in ids} - {None} if placeholder else set(ids)
             if stem not in stems:
                 notes.append(f"{row} {col} {template}: {tool} 목록에 없다")
             better = []
@@ -123,7 +145,7 @@ def refresh_plan(lib, tiers, lists, docs, config):
                     continue
                 if cinfo[2] <= info[2] or excluded_marker(candidate):
                     continue
-                if candidate not in doc_text:
+                if not in_docs(candidate, placeholder, documented, lib.EFFORT_ORDER):
                     notes.append(f"{row} {col}: 후보 {candidate}가 {tool} 목록에만 있고 문서에 없다")
                     continue
                 better.append((cinfo[2], candidate))
@@ -137,6 +159,13 @@ def refresh_plan(lib, tiers, lists, docs, config):
             new = template.replace(stem, winners[0], 1)
             if lib.top_problem(new.replace("<effort>", "high"), config):
                 notes.append(f"{row} {col}: 후보 {new}는 쓸 수 없는 계열이다")
+                continue
+            efforts = tiers["efforts"]["rows"].get(row) or tiers["efforts"]["rows"].get(config["rows"][tool]) or {}
+            before = usable_efforts(lib, tool, template, efforts, lists, config)
+            after = usable_efforts(lib, tool, new, efforts, lists, config)
+            lost = [c for c, ok in before.items() if ok and not after.get(c)]
+            if lost:
+                notes.append(f"{row} {col}: 후보 {new}로는 effort {','.join(lost)} 열을 쓸 수 없다. 고치지 않는다")
                 continue
             edits.append((row, col, template, new))
     return edits, notes
@@ -166,9 +195,16 @@ def backup(path, keep=10, stamp=None):
         old.unlink()
 
 
-def write_table(table, text):
-    """층 표를 바꾼다. 심볼릭 링크면 링크를 두고 대상 파일을 바꾸며, 원래 파일 모드를 지킨다."""
+class TableChanged(Exception):
+    pass
+
+
+def write_table(table, text, original=None):
+    """층 표를 바꾼다. 심볼릭 링크면 링크를 두고 대상 파일을 바꾸며, 원래 파일 모드를 지킨다.
+    original을 주면 쓰기 직전에 다시 읽어 그 사이 바뀌었으면 쓰지 않고 TableChanged를 낸다."""
     target = Path(os.path.realpath(table))
+    if original is not None and target.read_text(encoding="utf-8") != original:
+        raise TableChanged(str(target))
     mode = target.stat().st_mode & 0o7777
     backup(target)
     tmp = target.with_name(target.name + ".tmp")
@@ -224,7 +260,12 @@ def main(argv=None):
     for note in notes:
         log(note)
     if edits and not args.dry_run:
-        write_table(table, apply_edits(text, tiers, edits, time.strftime("%Y-%m-%d")))
+        try:
+            write_table(table, apply_edits(text, tiers, edits, time.strftime("%Y-%m-%d")), original=text)
+        except TableChanged:
+            log("층 표가 읽은 뒤 바뀌었다. 고치지 않는다(다음 주에 다시 본다)")
+            notes.append("층 표가 읽은 뒤 바뀌어 고치지 않음")
+            edits = []
     summary = "; ".join(f"{row} {col}: {old} → {new}" for row, col, old, new in edits)
     for row, col, old, new in edits:
         log(f"{'계획' if args.dry_run else '바꿈'}: {row} {col}: {old} → {new}")

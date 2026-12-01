@@ -32,6 +32,8 @@ SEVERITIES = ("P0", "P1", "P2")
 AXES = ("Spec", "Standards", "보안")
 EVIDENCE = ("재현함", "불확실")
 MAX_RESPONSE = 32 << 20
+SEARCH_PAGES = 10  # 검색 API가 주는 1000개(100개 × 10쪽)
+COMPARE_FILE_CAP = 300  # compare API가 주는 파일 수 한도
 
 DEFAULT_CONFIG = {
     "owners": [],
@@ -145,7 +147,36 @@ def load_config(path, home=None):
     return config
 
 
+def check_shape(value, default, path):
+    """설정 값의 형태를 기본값과 맞춘다. 틀리면 그 키 경로를 담은 ConfigError. 기본값에 없는 하위 키는
+    같은 dict의 첫 값을 본으로 삼는다(예: 새 패밀리)."""
+    if isinstance(default, bool) or default is None:
+        ok = isinstance(value, bool) if isinstance(default, bool) else True
+    elif isinstance(default, int):
+        ok = isinstance(value, int) and not isinstance(value, bool)
+    else:
+        ok = isinstance(value, type(default))
+    if not ok:
+        raise ConfigError(f"설정 {path}의 형태가 틀렸다({type(default).__name__}여야 한다)")
+    if isinstance(default, list) and default:
+        for index, item in enumerate(value):
+            check_shape(item, default[0], f"{path}[{index}]")
+    elif isinstance(default, dict) and default:
+        sample = next(iter(default.values()))
+        for key, item in value.items():
+            check_shape(item, default.get(key, sample), f"{path}.{key}")
+
+
 def validate_config(config):
+    for key, default in DEFAULT_CONFIG.items():
+        check_shape(config.get(key), default, key)
+    for key in ("rows", "binaries"):
+        missing = [t for t in config["priority"] if t not in config[key]]
+        if missing:
+            raise ConfigError(f"{key}에 priority 도구가 없다: {missing}")
+    for family, spec in config["series"].items():
+        if not isinstance(spec.get("pattern"), str):
+            raise ConfigError(f"series.{family}.pattern이 없다")
     bad = [t for t in config["priority"] if t not in TOOLS]
     if bad:
         raise ConfigError(f"priority에 모르는 도구: {bad}")
@@ -449,9 +480,13 @@ def plan_tools(tiers, config, excluded, lists, tier, column):
 
 # ---------------------------------------------------------------- 구현자 패밀리
 
-def implementer_families(pr, commits, config, tiers=None):
-    """({패밀리}, [메모], "ok"|"unknown")."""
-    families, notes, cursor_unknown = set(), [], False
+UNKNOWN_IMPLEMENTER = "구현자 패밀리를 알 수 없다"
+
+
+def implementer_families(pr, commits, config):
+    """({패밀리}, [메모], "ok"|"unknown"). 패밀리를 추정하지 않는다. 모델 이름 없는 Cursor 구현이나,
+    다른 커밋에 신호가 있어도 자기 메시지에 신호가 없고 무시 목록에 없는 봇 커밋이 있으면 unknown이다."""
+    families, notes = set(), []
     signals = config["implementer_signals"]
     messages = [c.get("commit", {}).get("message", "") for c in commits]
     texts = messages + [pr.get("body") or ""]
@@ -465,31 +500,28 @@ def implementer_families(pr, commits, config, tiers=None):
             continue
         if key == "cursor":
             named = {family_from_text(re.sub(r"(?i)cursor", " ", line), config) for line in lines} - {None}
-            families |= named
             if not named:
-                cursor_unknown = True
+                return families, ["Cursor 구현, 모델 미상"], "unknown"
+            families |= named
         else:
             families.add(key)
             families |= {family_from_text(line, config) for line in lines} - {None}
-    if cursor_unknown:
-        notes.append("Cursor 구현, 모델 미상")
-        cell = None
-        if tiers:
-            row = tiers["models"]["rows"].get(config["rows"]["cursor"]) or {}
-            cell = row.get("무거움")
-        family = family_of((cell or "").replace("<effort>", "high"), config)
-        if family is None:
-            return families, notes + ["Cursor 무거움 칸의 패밀리를 알 수 없다"], "unknown"
-        families.add(family)
+
+    def signed(message):
+        return any(re.search(p, line) for sig in signals.values() for p in sig.get("trailer", [])
+                   for line in message.splitlines()) or any(
+            re.search(p, message) for sig in signals.values() for p in sig.get("body", []))
+    for c, message in zip(commits, messages):
+        author = c.get("author")
+        if not author or not author.get("login"):
+            if not families:
+                return families, ["커밋 작성자를 계정에 잇지 못했다"], "unknown"
+            continue
+        is_bot = author.get("type") == "Bot" or author["login"].endswith("[bot]")
+        if is_bot and author["login"] not in config["ignored_bots"] and not signed(message):
+            return families, [f"에이전트 신호 없는 봇 커밋: {author['login']}"], "unknown"
     if families:
         return families, notes, "ok"
-    authors = [c.get("author") for c in commits]
-    for author in authors:
-        if not author or not author.get("login"):
-            return families, ["커밋 작성자를 계정에 잇지 못했다"], "unknown"
-        if author.get("type") == "Bot" or author["login"].endswith("[bot]"):
-            if author["login"] not in config["ignored_bots"]:
-                return families, [f"에이전트 신호 없는 봇 커밋: {author['login']}"], "unknown"
     return families, ["구현자: 에이전트 신호 없음"], "ok"
 
 
@@ -988,15 +1020,21 @@ class Job:
     def run_once(self):
         prs = self.state.setdefault("prs", {})
         started = self.now()
-        _, _, data = self.gh.get(f"search/issues?q={quote(self.query())}&per_page=50&sort=updated")
-        keys = []
-        for item in data.get("items", []):
-            repo = "/".join(item["repository_url"].split("/")[-2:])
-            keys.append(f"{repo}#{item['number']}")
+        keys, complete, query = [], False, quote(self.query())
+        # 모든 페이지를 받았을 때만 검색 시각을 앞당긴다. 검색 API는 1000개까지만 주므로 그 너머면 그대로 둔다.
+        for page in range(1, SEARCH_PAGES + 1):
+            _, _, data = self.gh.get(f"search/issues?q={query}&per_page=100&sort=updated&order=asc&page={page}")
+            items = data.get("items", [])
+            for item in items:
+                repo = "/".join(item["repository_url"].split("/")[-2:])
+                keys.append(f"{repo}#{item['number']}")
+            if len(items) < 100 or len(keys) >= int(data.get("total_count") or 0):
+                complete = not data.get("incomplete_results")
+                break
         # 첫 조회가 실패해 head가 없는 항목도 다시 본다(검색 시각은 이미 지났다).
         keys += [k for k, e in prs.items() if e.get("head") not in e.get("done", [])]
         keys = list(dict.fromkeys(keys))
-        if not self.dry:
+        if not self.dry and complete:
             self.state["last_search"] = started
         if not keys:
             return ["변경 없음"]
@@ -1029,6 +1067,10 @@ class Job:
         head = pr["head"]
         if head in entry.get("done", []):
             return "이미 끝남"
+        if entry.get("pending"):
+            if entry["pending"]["head"] == head:
+                return self.resume(repo, number, entry, head)
+            entry.pop("pending")
         if entry.get("head") != head:
             entry["head"], entry["first_seen"], entry["failed_runs"] = head, self.now(), 0
             if not self.dry:
@@ -1090,14 +1132,13 @@ class Job:
         except TierError as error:
             self.log(f"층 표 오류: {error}")
             return "층 표 오류, 도구를 부르지 않음"
-        excluded, notes, status = implementer_families(pr, commits, self.config, tiers)
+        excluded, notes, status = implementer_families(pr, commits, self.config)
         files = self.gh.get_all(f"repos/{repo}/pulls/{number}/files")
         tier, column, why = effort_plan(report, files, self.config)
         meta = {"implementer": ",".join(sorted(excluded)) or ("unknown" if status == "unknown" else "none"),
                 "tier": tier or "-", "effort_col": column or "-", "why": why}
         if status == "unknown":
-            return self.skip(repo, number, entry, head, ["구현자 패밀리를 찾지 못해 다른 패밀리를 보장할 수 없다"] + notes,
-                             meta)
+            return self.skip(repo, number, entry, head, [UNKNOWN_IMPLEMENTER] + notes, meta)
         if tier is None:
             return self.skip(repo, number, entry, head, [why], meta)
         if self.lists is None:
@@ -1127,6 +1168,11 @@ class Job:
                 self.log(f"{repo}#{number} {choice['tool']}: {problem}")
                 continue
             findings, dropped = validate_findings(data, changed, self.config)
+            if data["findings"] and not findings:
+                # 낸 지적이 모두 형식·범위 밖이면 도구 실패로 보고 다음 도구로 간다(「지적 없음」으로 올리지 않는다).
+                skipped[choice["tool"]] = f"지적 {len(data['findings'])}개가 모두 형식·범위 밖"
+                self.log(f"{repo}#{number} {choice['tool']}: 지적이 모두 형식·범위 밖")
+                continue
             return self.post(repo, number, entry, head, choice, actual, findings, dropped, right, skipped, notes,
                              meta, scope)
         if not choices or tried == 0:
@@ -1161,8 +1207,10 @@ class Job:
         prompt_files = files
         if previous:
             _, _, compare = self.gh.get(f"repos/{repo}/compare/{previous}...{pr['head']}")
-            if compare.get("status") == "ahead":
-                prompt_files = compare.get("files", [])
+            compared = compare.get("files", [])
+            # 한도까지 찬 목록은 잘렸을 수 있으므로 증분으로 쓰지 않고 전체 파일 목록을 쓴다.
+            if compare.get("status") == "ahead" and len(compared) < COMPARE_FILE_CAP:
+                prompt_files = compared
         kept, skipped_binary, skipped_generated = [], 0, 0
         for f in prompt_files:
             name = f["filename"]
@@ -1248,6 +1296,7 @@ class Job:
             entry.pop("head", None)
             return "게시 직전 head 바뀜"
         payload = {"commit_id": head, "event": "COMMENT", "body": body, "comments": comments}
+        summary = f"리뷰 올림({choice['tool']}, 지적 {len(findings)}개)"
         try:
             self.gh.post(f"repos/{repo}/pulls/{number}/reviews", payload)
         except GhError:
@@ -1255,11 +1304,39 @@ class Job:
             files = [c for c in comments if "line" not in c]
             if not files:
                 raise
-            self.gh.post(f"repos/{repo}/pulls/{number}/reviews", {**payload, "comments": inline})
-            for c in files:
-                self.gh.post(f"repos/{repo}/pulls/{number}/comments", {**c, "commit_id": head})
+            # 대체 경로: 파일 댓글을 먼저 하나씩 올리고, done 표식이 든 리뷰는 맨 끝에 올린다.
+            # 진행은 상태에 남겨 다음 실행이 이미 올린 것을 건너뛰고 남은 것만 올린다.
+            entry["pending"] = {"head": head, "review": {**payload, "comments": inline}, "files": files,
+                                "summary": summary, "tries": 1}
+            return self.flush(repo, number, entry)
         self.posted.append(body)
-        return self.finish(entry, head, f"리뷰 올림({choice['tool']}, 지적 {len(findings)}개)")
+        return self.finish(entry, head, summary)
+
+    def flush(self, repo, number, entry):
+        """대체 경로의 남은 게시. 실패하면 GhError가 나가고 pending이 남는다. 다 올린 뒤에만 끝낸다."""
+        pending = entry["pending"]
+        head = pending["head"]
+        while pending["files"]:
+            self.gh.post(f"repos/{repo}/pulls/{number}/comments", {**pending["files"][0], "commit_id": head})
+            pending["files"].pop(0)
+        self.gh.post(f"repos/{repo}/pulls/{number}/reviews", pending["review"])
+        self.posted.append(pending["review"]["body"])
+        entry.pop("pending")
+        return self.finish(entry, head, pending["summary"])
+
+    def resume(self, repo, number, entry, head):
+        pending = entry["pending"]
+        pending["tries"] = pending.get("tries", 0) + 1
+        if pending["tries"] > self.config["max_failed_runs"]:
+            entry.pop("pending")
+            self.log(f"{repo}#{number} head {head[:7]}: 대체 게시가 거듭 실패. 끝난 것으로 표시하지 않고 멈춘다")
+            entry["result"] = {"head": head, "status": "failed", "reason": "게시 실패"}
+            return self.finish(entry, head, "failed: 게시 실패")
+        if self.head_changed(repo, number, head):
+            entry.pop("pending")
+            entry.pop("head", None)
+            return "게시 이어가기 전 head 바뀜"
+        return self.flush(repo, number, entry)
 
 
 def slim(pr):
@@ -1341,24 +1418,28 @@ def launchd_path(home):
     return f"/opt/homebrew/bin:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
 
 
-def build_plists(paths, script, script_sha, prompt_sha, refresh, refresh_sha, interval, baseline_sha):
+def build_plists(paths, script, script_sha, prompt_sha, refresh, refresh_sha, interval, baseline_sha, config_path):
+    """두 작업 모두 install이 검증한 설정 파일(절대 경로)을 쓴다."""
     home = str(paths["home"])
+    config_path = str(Path(config_path).expanduser().resolve())
     common = {"ProcessType": "Background", "LowPriorityIO": True, "Nice": 10,
               "StandardOutPath": str(paths["launchd_log"]), "StandardErrorPath": str(paths["launchd_log"]),
               "EnvironmentVariables": {"PATH": launchd_path(home), "LANG": "en_US.UTF-8"}}
-    job = {"Label": LABEL, "ProgramArguments": ["/usr/bin/python3", "-I", str(script), "run", "--sha256", script_sha,
-                                                "--prompt-sha256", prompt_sha, "--baseline-sha256", baseline_sha],
+    job = {"Label": LABEL, "ProgramArguments": ["/usr/bin/python3", "-I", str(script), "--config", config_path, "run",
+                                                "--sha256", script_sha, "--prompt-sha256", prompt_sha,
+                                                "--baseline-sha256", baseline_sha],
            "StartInterval": int(interval), "RunAtLoad": True, **common}
     weekly = {"Label": REFRESH_LABEL,
               "ProgramArguments": ["/usr/bin/python3", "-I", str(refresh), "--sha256", refresh_sha, "--lib-sha256",
-                                   script_sha],
+                                   script_sha, "--config", config_path],
               "StartCalendarInterval": {"Weekday": 1, "Hour": 10, "Minute": 17}, **common}
     return {LABEL: job, REFRESH_LABEL: weekly}
 
 
 def cmd_install(args, run=subprocess_runner, paths=None):
     paths = paths or default_paths()
-    config = load_config(args.config or paths["config"])
+    config_path = Path(args.config or paths["config"]).expanduser().resolve()
+    config = load_config(config_path)
     problems = []
     if sys.version_info < (3, 9):
         problems.append("python3가 3.9보다 낮다")
@@ -1390,18 +1471,20 @@ def cmd_install(args, run=subprocess_runner, paths=None):
     shas = {name: sha256_file(support / name) for name in INSTALLED}
     plists = build_plists(paths, support / "cross_review.py", shas["cross_review.py"], shas["prompt.md"],
                           support / "tier_refresh.py", shas["tier_refresh.py"], config["interval_sec"],
-                          shas["baseline.py"])
+                          shas["baseline.py"], config_path)
     paths["agents"].mkdir(parents=True, exist_ok=True)
     paths["launchd_log"].parent.mkdir(parents=True, exist_ok=True)
     uid = os.getuid()
+    failed = 0
     for label, plist in plists.items():
         target = paths["agents"] / f"{label}.plist"
         run(["launchctl", "bootout", f"gui/{uid}/{label}"], timeout=60)
         with open(target, "wb") as f:
             plistlib.dump(plist, f)
         code, _, err = run(["launchctl", "bootstrap", f"gui/{uid}", str(target)], timeout=60)
+        failed += code != 0
         print(f"{label}: {'등록함' if code == 0 else '등록 실패 ' + err.decode('utf-8', 'replace').strip()}")
-    return 0
+    return 1 if failed else 0
 
 
 def cmd_uninstall(args, run=subprocess_runner, paths=None):
@@ -1420,15 +1503,20 @@ def cmd_uninstall(args, run=subprocess_runner, paths=None):
     return 0
 
 
-def cmd_status(args, paths=None):
+def cmd_status(args, paths=None, run=subprocess_runner):
     paths = paths or default_paths()
+    uid = os.getuid()
     state = load_state(paths["state"])
     lock = acquire_lock(paths["lock"])
     print(f"잠금: {'없음' if lock else '다른 run이 돈다'}")
     if lock:
         lock.close()
     for label in (LABEL, REFRESH_LABEL):
-        print(f"{label}: {'설치됨' if (paths['agents'] / f'{label}.plist').exists() else '없음'}")
+        if not (paths["agents"] / f"{label}.plist").exists():
+            print(f"{label}: 없음")
+            continue
+        loaded = run(["launchctl", "print", f"gui/{uid}/{label}"], timeout=60)[0] == 0
+        print(f"{label}: {'설치됨(등록됨)' if loaded else 'plist만 있음(등록 안 됨)'}")
     last = state.get("last_run") or {}
     print(f"마지막 실행: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(last['at'])) if last else '없음'}")
     for line in last.get("results", []):
