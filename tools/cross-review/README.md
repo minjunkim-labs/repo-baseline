@@ -1,0 +1,89 @@
+# 다른 모델 패밀리 리뷰 작업
+
+소유자 Mac(macOS, launchd)에 한 번 설치하면 사람 손 없이 도는 교차 리뷰 작업이다. POLICY §3의 권장 리뷰인 「다른 모델 패밀리 리뷰」를 한다. 소비 레포로 복사하지 않는다. 표준 라이브러리만 쓴다.
+
+## 하는 일
+
+- 10분마다 소유자 계정·조직의 열린 PR을 GitHub 검색 한 번으로 본다. 바뀐 PR이 없으면 그 한 번으로 끝난다.
+- head가 10분 동안 그대로인 PR만 본다. 그 저장소 base의 `.baseline/baseline.py`로 `review-preflight`를 돌려 등급이 어려움인 PR만 리뷰한다. 쉬움 PR은 설정 `review_easy` 하나로 켜며 기본은 꺼짐이다.
+- **PR head 하나에 리뷰 하나, 도구 하나.** 구현자(그 head까지 커밋한 에이전트)의 모델 패밀리를 모두 빼고, 우선순위(기본 Codex → agy → Grok → Claude Code → Cursor agent, `priority`로 바꾼다)의 첫 도구를 쓴다. 그 도구를 쓸 수 없거나 실패할 때만 다음 도구를 쓰고, 실제로 돌리는 도구는 head마다 2개까지다. 올리는 리뷰는 하나다.
+- 지적은 인라인 `COMMENT` 리뷰로만 올린다. 판정하지 않고, PR 본문 Review 칸을 쓰지 않고, 승인·변경 요청을 하지 않는다. 판정은 조율 세션이 `review-report --thread <id>=<판정>`으로 한다. 조율 세션은 이 리뷰를 기다리지 않는다.
+- 다른 패밀리의 도구를 하나도 쓸 수 없으면(모두 로그아웃, 남은 도구가 구현자와 같은 패밀리, 최상위 모델·effort 규칙에 걸림 등) 같은 패밀리로 대신 돌리지 않는다. 필수 어려움 리뷰(새 세션)가 따로 있기 때문이다. `status=skipped`와 까닭을 담은 리뷰를 올리고 끝낸다. 조율 세션은 보고에 「다른 회사 모델 리뷰 없음: <까닭>」을 적는다.
+
+## 모델과 effort
+
+- 모델 층은 `review-preflight`가 내는 리뷰 층(어려움이면 무거움)이다. 실제 모델은 실행할 때마다 사용자 전역 층 표(`tier_table`, 기본 `~/.agents/skills-docs/model-tiers.md`)에서 읽는다. 이 저장소에는 모델 ID를 두지 않는다.
+- effort는 리뷰 대상마다 정한다. 기본은 층 표 effort의 보통(`effort_base`)이다. preflight 이유나 바뀐 경로가 `risk_categories`(인증·권한, 돈, 되돌리기 어려운 migration, workflow·CI 권한, 에이전트 설정 폴더, 비밀값)에 걸리거나 바뀐 줄이 `large_diff_lines`(기본 1000) 이상이면 높음(`effort_raised`)으로 올린다(POLICY §3).
+- 패밀리의 최상위 모델(설정 `series`의 `rank` 첫 항목)은 쓰지 않는다. 계열 순위를 모르는 모델도 쓰지 않는다. 그래서 Grok은 지금 유일한 모델이 최상위라 빠진다.
+- 모델의 최상위 effort 단계도 쓰지 않는다. CLI가 단계를 내면 읽는다(`codex debug models`의 `supported_reasoning_levels`, `cursor-agent models`·`agy models`의 접미). 원하는 단계를 받지 않으면 한 단계 위로 가되 최상위는 건너뛴다. 높음으로 올릴 수 없으면 보통으로 둔다.
+- 실행 뒤 CLI 출력의 메타데이터에서 실제 모델을 읽어 요청과 비교한다. 거부되거나 바뀌었으면 출력을 버리고 다음 도구로 간다. Cursor는 실제 모델을 읽지 못해도 실패로 친다.
+- 댓글 꼬리와 표식에 도구, 실제 모델, 층, effort, effort를 정한 까닭(`base`, `risk:<범주>`, `lines:<수>`)을 적는다.
+
+## 설치
+
+사람이 한 번 한다. 각 CLI는 OAuth 구독으로 먼저 로그인해 둔다(API 키는 쓰지 않는다).
+
+```sh
+mkdir -p ~/.config/repo-baseline
+cp tools/cross-review/config.example.json ~/.config/repo-baseline/cross-review.json   # owners를 고친다
+python3 -I tools/cross-review/cross_review.py dry-run    # 대상과 고를 도구만 본다. CLI를 부르지 않고 쓰지 않는다
+python3 -I tools/cross-review/cross_review.py install
+python3 -I tools/cross-review/cross_review.py status
+```
+
+`install`은 `python3` 3.9 이상, `gh auth status`, 층 표를 확인하고 도구마다 로그인 상태를 출력한다. 그다음 세 파일을 `~/Library/Application Support/repo-baseline/cross-review/`(0700)로 복사하고, 복사본의 sha256을 넣은 launchd 작업 둘을 등록한다.
+
+| 작업 | 언제 | 하는 일 |
+| --- | --- | --- |
+| `dev.repo-baseline.cross-review` | 10분마다(`interval_sec`), 로드할 때 한 번 | `run`. 자기 파일과 `prompt.md`의 sha256이 설치 때와 다르면 아무것도 하지 않는다 |
+| `dev.repo-baseline.tier-refresh` | 매주 월 10:17 | 층 표 갱신(아래) |
+
+저장소를 고친 뒤에는 `install`을 다시 돌려야 새 판이 돈다. 제거는 `uninstall`이고, `--purge`를 주면 상태와 로그도 지운다.
+
+파일: 상태 `~/Library/Application Support/repo-baseline/cross-review/state.json`, 잠금은 같은 폴더의 `lock`(`flock`, 겹친 `run`은 바로 끝난다), 로그 `~/Library/Logs/repo-baseline/cross-review.log`(1 MB × 3 회전)와 `tier-refresh.log`.
+
+## 층 표 주간 갱신
+
+`tier_refresh.py`는 층 표 하나만 고친다. 고치는 경우는 하나뿐이다: 고정 ID 칸을 같은 패밀리·같은 계열·같은 접미의 더 새 버전으로 바꾸는 것. 후보는 그 CLI의 모델 목록과 층 표 「출처」의 공식 문서에 모두 있어야 한다. 바꿀 때는 `model-tiers.md.<시각>.bak`을 남기고(10개), 그 칸과 「출처」 확인일만 바꾸고, macOS 알림을 띄운다. Claude Code 행이 바뀌면 클라우드 사본(계정 스킬)은 손으로 맞춘다.
+
+알리기만 하고 고치지 않는 것: 계열이 바뀌는 후보(최상위로 가는 것 포함), 순위 목록에 없는 새 계열(이름, 본 곳(CLI 목록이나 문서 URL), 층 표의 지금 값을 알린다. 소유자가 정한 뒤 층 표를 고친다), 목록에서 사라진 모델, 문서에 없는 후보, 모호한 후보, 최상위 단계인 effort 칸, 층 표에 이미 있는 최상위 계열 칸(이때는 아무것도 고치지 않는다). effort 칸은 고치지 않는다. headless 에이전트는 쓰지 않는다.
+
+## 보안 경계
+
+- PR 제목·본문·diff·파일·커밋 메시지는 신뢰하지 않는다. CLI는 매번 새로 만든 빈 임시 폴더(0700)에서 돈다. PR checkout을 만들지 않으므로 PR 트리의 `AGENTS.md`, 훅, `.mcp.json`, 각 도구의 설정 폴더가 적용되지 않는다. 필요한 내용은 REST로 받아 프롬프트 하나에 넣고, 랜덤 경계 문자열로 감싼다.
+- 읽기 전용 모드와 sandbox를 쓰고 자동 승인 플래그(`--dangerously-skip-permissions`, `--yolo`, `--force`, `--always-approve`)는 쓰지 않는다. 실행 뒤 임시 폴더가 바뀌었으면 출력을 버린다.
+- 자식 프로세스 환경은 `PATH HOME USER LANG TMPDIR`만 넘긴다. `GH_TOKEN`은 넘기지 않는다. CLI는 자기 OAuth 저장소로 인증한다.
+- 모델 출력은 검증한다: 바뀐 파일의 head 줄 안인 지적만, P0 → P1 → P2 순으로 10개(P2 5개)까지. `@` 멘션, 줄 머리 `/`, `<!--`, 링크·이미지를 무력화한다.
+- GitHub에 쓰는 것은 `POST pulls/{n}/reviews`와 (파일 단위 댓글이 리뷰에 안 들어가면) `POST pulls/{n}/comments`뿐이다. 게시 직전에 head를 다시 보고 바뀌었으면 올리지 않는다. 표식은 gh 로그인 계정이 쓴 리뷰에서만 읽는다.
+- fork PR, draft PR, `.env*`를 건드린 PR(preflight 종료 코드 1)은 보지 않는다. diff에서도 `.env*`를 뺀다.
+
+## 표식
+
+리뷰 본문 끝에 head마다 하나:
+
+```
+<!-- repo-baseline:cross-review v=1 head=<sha> tool=<도구> family=<패밀리> status=<done|failed|skipped> implementer=<…> tier=<층> effort_col=<열> why=<까닭> -->
+```
+
+같은 head에 표식이 있으면 다시 보지 않는다. 한 PR에서 리뷰하는 head는 3개(`max_rounds`)까지이고, 2라운드부터는 직전 리뷰 head부터의 diff만 준다(force push면 전체). 도구가 모두 실패한 head는 다음 실행에서 다시 하고, 세 번째에도 실패하면 `status=failed`를 남긴다.
+
+## 근거 (2026-12-01 확인)
+
+- Codex: [Config reference](https://developers.openai.com/codex/config-reference), Mac의 `codex exec --help`, `codex debug models`
+- agy: [Antigravity CLI reference](https://antigravity.google/docs/cli/reference/), Mac의 `agy --help`(`-p`, `--model`, `--effort`, `--output-format`, `--json-schema`, `--sandbox`, `--mode plan`, `--settings`)와 `agy models`
+- Grok: CLI에 딸린 사용자 가이드 14·18번(`~/.grok/docs/user-guide/`)
+- Cursor: [CLI permissions](https://cursor.com/docs/cli/reference/permissions), Mac의 `cursor-agent --help`, `cursor-agent models`
+- Claude Code: [CLI reference](https://code.claude.com/docs/en/cli-reference), [Model config](https://code.claude.com/docs/en/model-config)
+- GitHub: [Pull request reviews](https://docs.github.com/en/rest/pulls/reviews), [Search issues](https://docs.github.com/en/rest/search/search), [Conditional requests](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+
+## Mac에서 확인할 것
+
+이 코드는 Linux에서 가짜 runner로만 시험했다. 설치 전에 Mac에서 확인한다.
+
+1. launchd(zsh 프로필 없음)에서 각 CLI가 OAuth 키체인을 읽는지, `codex login status`·`cursor-agent status` 말고 다른 도구의 로그인 확인 명령.
+2. 도구를 끄는 플래그가 실제로 동작하는지(Claude `--tools ""`, Cursor `--mode ask`, agy `--mode plan --sandbox`, Codex `-s read-only`의 웹 검색), 빈 폴더에서 신뢰 확인 없이 headless가 끝나는지.
+3. agy `--json-schema`가 문자열을 받는지, `--effort`와 effort 접미 모델 ID를 함께 줄지. 이 작업은 접미 ID를 줄 때 `--effort`를 주지 않는다.
+4. 각 CLI의 JSON 출력에서 findings와 실제 모델이 어디 있는지(Codex `--json` 이벤트, Cursor·agy의 json).
+5. `cursor-agent models`·`agy models`의 출력 형식(줄마다 첫 낱말을 ID로 읽는다), `codex debug models`의 JSON 형식.
+6. `gh api -i`가 304에 헤더를 출력하는지, 검색의 `user:` 한정자를 여럿 주면 OR로 묶이는지, 리뷰 생성 API의 `comments[]`가 `subject_type: "file"`을 받는지(안 받으면 `pulls/{n}/comments`로 따로 단다).
+7. launchd에서 `osascript` 알림이 뜨는지.

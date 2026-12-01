@@ -8,7 +8,7 @@
 
 - setup: `N/A: 의존성이 없다(Python 3.9 이상, IANA 시간대 데이터. 없으면 python3 -m pip install tzdata)`
 - check: `python3 -I .baseline/baseline.py check`
-- test: `python3 -m unittest test_baseline test_github test_distribution`
+- test: `python3 -m unittest test_baseline test_github test_distribution test_cross_review`
 - build: `N/A: 배포는 파일 복사다`
 
 루트의 `.baseline/`·관리 파일·`.claude/`는 소비 레포처럼 낸 태그의 판이다. `baseline.py`·`core/`를 고쳐도 함께 고치지 않는다. 태그는 `.github/workflows/release-tag.yml`이 릴리스 PR 병합 뒤 자동으로 낸다. 태그가 생기면 새 브랜치에서 `python3 -I .baseline/baseline.py upgrade <태그>`로 맞춘다(로컬 샌드박스가 `.claude/` 쓰기를 막으면 클라우드 세션이 한다). 맞추기 전에는 태그를 받은 클론에서 `test_distribution.py`가 실패한다. 샌드박스가 에이전트의 `.claude/` 쓰기를 막는다. `core/.claude/settings.json`의 `--sha256`은 자리표시(`0`×64)이고 `init`이 진짜 값으로 쓴다.
@@ -21,6 +21,7 @@
 | `WORKFLOW.md`, `docs/agents/` | 단계별 스킬 표, Matt 스킬 설정 |
 | `github/`, `ops/`, `team/` | v2 프로필 |
 | `prompts/` | 셋업·리뷰·회고 프롬프트 |
+| `tools/cross-review/` | 소유자 Mac의 다른 모델 패밀리 리뷰 작업. 소비 레포로 복사하지 않는다 |
 | `REVIEW.md` | 리뷰 기준. 리뷰할 때만 읽는다 |
 | `GLOSSARY.md` | 용어집. 새 용어는 여기에 먼저 쓴다 |
 | `changelog.d/` | PR마다 하나씩 더하는 변경 항목. 태그를 낼 때 모은다 |

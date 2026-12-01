@@ -13,6 +13,7 @@
     "unittest",
     "test_baseline",
     "test_github",
-    "test_distribution"
+    "test_distribution",
+    "test_cross_review"
   ]
 }

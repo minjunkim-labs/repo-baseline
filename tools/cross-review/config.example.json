@@ -1,0 +1,17 @@
+{
+  "owners": ["<사용자 또는 조직>"],
+  "repos": [],
+  "priority": ["codex", "agy", "grok", "claude", "cursor"],
+  "review_easy": false,
+  "tier_table": "~/.agents/skills-docs/model-tiers.md",
+  "effort_base": "보통",
+  "effort_raised": "높음",
+  "large_diff_lines": 1000,
+  "interval_sec": 600,
+  "stable_sec": 600,
+  "max_findings": 10,
+  "max_diff_bytes": 200000,
+  "max_context_bytes": 400000,
+  "cli_timeout_sec": 900,
+  "max_rounds": 3
+}
