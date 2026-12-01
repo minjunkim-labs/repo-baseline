@@ -102,7 +102,7 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 - 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기·올리기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask는 두지 않는다. `enqueue`의 allow 규칙은 두지 않는다. 자동 모드가 버리고 규칙은 어떤 코드가 도는지 보지 못한다. `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)이 `enqueue <번호> <40자 SHA>` 꼴이고 사본의 sha256이 `settings.json`에 고정한 값과 같을 때만 허용한다. `enqueue`는 GraphQL을 써서 로컬에서는 직접 부르고, 클라우드(프록시가 GraphQL을 막는다)에서는 `github/enqueue.yml` workflow에 `/enqueue <리뷰한 head>` 댓글로 요청한다. workflow는 같은 검사를 GitHub 쪽에서 돌려 큐에 넣고 PR에 댓글로 답한다. `issue_comment` 실행은 늘 기본 브랜치의 workflow 파일과 `.baseline/` 사본으로 돌아 PR이 그 코드를 바꾸지 못한다. 요청한 사람이 쓰기 권한자여야 한다. 이 workflow를 더하거나 바꾸는 PR은 어려움이다(`REVIEW.md` 민감한 파일 목록에 `github/enqueue.yml`이 있다).
 - 에이전트가 머지 큐에 넣는 길은 `enqueue` 하나다. 어려움 PR(§3)과 fork PR(`enqueue`가 거부한다)은 소유자가 GitHub 화면에서 넣는다. `gh pr merge`, 큐를 우회하는 병합, 자동 병합은 쓰지 않는다(저장소 설정 `allow_auto_merge: false`).
 - 큐는 최신 `main` 위에서 필수 CI를 다시 돌리고 squash로 병합한다. 그래서 PR에 base를 합치지 않고 최신 브랜치 요구(`strict`)는 끈다.
-- head가 바뀌면 다시 리뷰한다. 쉬움 PR은 늘 그렇다(`enqueue`가 리뷰한 head를 확인한다). 어려움 PR은 리뷰 뒤 바뀐 부분이 문서뿐이거나 리뷰 보고의 지적을 그대로 고친 것이면 다시 리뷰하지 않는다. 소유자가 병합 전에 diff로 본다. 그 커밋과 까닭은 PR 본문 Review 칸에 적는다. 바뀐 부분이 새 동작을 더하면 다시 리뷰한다.
+- head가 바뀌면 다시 리뷰한다. 쉬움 PR은 늘 그렇다(`enqueue`가 리뷰한 head를 확인한다). 어려움 PR은 리뷰 뒤 바뀐 부분이 문서뿐이거나 리뷰 보고의 지적을 그대로 고친 것이면 다시 리뷰하지 않는다. 소유자가 병합 전에 diff로 본다. 그 커밋과 까닭은 `review-report --exception`으로 Review 칸에 적는다. 바뀐 부분이 새 동작을 더하면 다시 리뷰한다.
 - GitHub 저장소는 조직 소유 공개 저장소로 두고 PR 필수, 필수 CI, 머지 큐, force push·삭제 금지를 켠다. 머지 큐는 그때만 쓸 수 있다([문서](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), 2026-11-16 확인).
 - 클라우드 에이전트에게 주는 비밀값에는 병합 권한이 없다.
 
