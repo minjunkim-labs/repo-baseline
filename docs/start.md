@@ -113,5 +113,6 @@ python3 -I .baseline/baseline.py check
 
 - 관리 블록을 고쳐 두었으면 아무것도 쓰지 않고 diff를 출력한 뒤 멈춘다. 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다.
 - `.gitattributes`는 맨 앞 줄만 바뀐다. 그 줄이 없으면 쓰기 전에 멈춘다. 시작 파일은 건드리지 않는다.
+- `.claude/settings.json`은 훅 고정값을 바꾸고, v1 ask 다섯 줄을 지우고, 빠진 코어 deny 줄을 더한다. 옛 사본이 upgrade를 돌려 `check`가 settings.json을 지적하면 `python3 -I .baseline/baseline.py fix-settings`를 돌린다.
 - 지금 판과 새 판 사이 태그의 릴리스 노트([docs/releases/](releases/))에서 소비 레포가 손으로 옮길 일을 한다.
 - 관리 바이트만 바꾼 PR은 `review-preflight`가 upgrade 예외로 쉬움으로 본다. 손으로 다른 파일을 고쳤으면 그 파일로 등급이 정해진다.
