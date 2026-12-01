@@ -69,7 +69,7 @@ python3 -I "$B/baseline.py" migrate . --apply
 python3 -I .baseline/baseline.py check
 ```
 
-`check`가 실패하면 출력이 가리키는 파일을 고친다. 대개 `commands.json` 초안과 `AGENTS.md` 명령 칸이 어긋난 경우다. 그 뒤 1절의 칸 채우기를 확인한다.
+`check`가 실패하면 출력이 가리키는 파일을 고친다. 대개 `commands.json` 초안과 `AGENTS.md` 명령 칸이 어긋난 경우다. 기존 `.claude/settings.json`에 코어 deny가 빠졌거나 v1 ask가 남았으면 `python3 -I .baseline/baseline.py fix-settings`를 돌린다. 그 뒤 1절의 칸 채우기를 확인한다.
 
 ## 3. 확인
 
