@@ -36,7 +36,7 @@ CORE_DENY = (
     "Bash(git push *--mirror*)", "Bash(git push *--all*)", "Bash(git reset *--hard*)", "Bash(git clean *)",
     "Bash(gh api *protection*)", "Bash(gh api *rulesets*)", "Bash(gh api *hooks*)", "Bash(gh api *collaborators*)",
     "Bash(gh api *secrets*)", "Bash(gh api *allow_*merge*)", "Bash(gh api *-X DELETE*)", "Bash(gh api *-XDELETE*)",
-    "Bash(gh api *--method DELETE*)", "Bash(gh api *--method=DELETE*)", "Bash(gh secret *)", "Bash(gh repo edit *)",
+    "Bash(gh api *--method DELETE*)", "Bash(gh api *--method=DELETE*)", "Bash(gh api *X DELETE*)", "Bash(gh api *XDELETE*)", "Bash(gh secret *)", "Bash(gh repo edit *)",
     "Bash(gh repo delete *)", "Bash(gh pr merge *)", "Bash(gh api *pulls/*/merge*)",
     "Bash(gh api *mergePullRequest*)", "Bash(gh api *enqueuePullRequest*)",
     "Bash(gh api *enablePullRequestAutoMerge*)", "Bash(*baseline.py*github*apply*)", "Bash(gh api *=@*.env*)",
@@ -1349,12 +1349,24 @@ def pin_settings(data, pin):
     return PIN.sub(b'\\g<1>' + pin.encode() + b'"', data)
 
 
+def unique_keys(pairs):
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("같은 키가 두 번 있다: " + ", ".join(sorted({k for k in keys if keys.count(k) > 1})))
+    return dict(pairs)
+
+
+def load_settings(data):
+    """json.loads that refuses a repeated key: rewriting would keep only the last one and drop rules."""
+    return json.loads(data, object_pairs_hook=unique_keys)
+
+
 def settings_fix(data, pin, deny):
     """settings.json with the hook pinned to pin, OLD_ASK dropped and the missing deny lines added at the end.
     Rewritten as dump_json only when a rule changes. ValueError when the file is not an object whose
     permissions is an object with list ask and deny: a person fixes that, no rule is guessed."""
     data = pin_settings(data, pin)
-    obj = json.loads(data)
+    obj = load_settings(data)
     if not isinstance(obj, dict):
         raise ValueError("JSON 객체가 아니다")
     rules = obj.setdefault("permissions", {})
@@ -1387,9 +1399,10 @@ def settings_problems(root):
     """What fix-settings would change in .claude/settings.json: v1 ask lines left over, core deny lines missing."""
     rel = ".claude/settings.json"
     if not (root / rel).exists() and not (root / rel).is_symlink():
-        return []
+        return [f"{rel}: 없다. 코어 deny가 하나도 없다. repo-baseline의 core/{rel}을 복사하고 훅 --sha256을 "
+                ".baseline/baseline.py의 해시로 바꾼다"]
     try:
-        obj = json.loads(read_file(root, rel))
+        obj = load_settings(read_file(root, rel))
     except (OSError, ValueError) as error:
         return [f"{rel}: 읽지 못했다: {error}"]
     rules = obj.get("permissions", {}) if isinstance(obj, dict) else None
@@ -1420,6 +1433,9 @@ def cmd_fix_settings(args):
     if new == data:
         print(f"fix-settings: {rel}: 바꿀 것이 없다")
         return 0
+    if len(new) > MAX_READ:  # check could not read it back
+        print(f"fix-settings: {rel}: 쓸 내용이 {MAX_READ}바이트를 넘어 쓰지 않는다", file=sys.stderr)
+        return 2
     replace_file(root / rel, new)
     print(f"fix-settings: {rel}: v1 ask 줄을 지우고 빠진 코어 deny 줄을 더했다. diff를 읽고 커밋한다")
     return 0

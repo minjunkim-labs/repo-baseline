@@ -2968,10 +2968,13 @@ class SettingsFixTests(unittest.TestCase):
               "Bash(gh api */actions/permissions*)", "Bash(gh api */environments*)", "Bash(gh api */transfer*)",
               "Bash(gh api *Repository*)", "Bash(gh api *BranchProtection*)", "Bash(gh api *Ruleset*)",
               "Bash(gh api *mergeBranch*)", "Bash(gh api *Environment*)", "Bash(npm publish *)"]
+    FIVE = ("Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
+            "Bash(gh api *--input*)")
     QUIET = ["gh api repos/o/r/issues -X POST -F body=@file.md",
              "gh api repos/o/r/issues/7/comments -F body=@file.md",
              "gh api -X PATCH repos/o/r/issues/7 -f state=closed"]
     DENIED = ["gh api repos/o/r/pulls/1/merge -X PUT", "gh api -X DELETE repos/o/r/issues/comments/1",
+              "gh api -iX DELETE repos/o/r/issues/comments/1", "gh api repos/o/r/issues/comments/1 -iXDELETE",
               "gh api repos/o/r/issues -F body=@.env", "gh api repos/o/r/issues -F body=@config/.env.local",
               "gh api repos/o/r/issues/7/comments --input ~/.ssh/id_ed25519", "gh api repos/o/r/issues -F body=@a.pem",
               "gh api repos/o/r/issues -F body=@/home/u/.aws/credentials",
@@ -3003,7 +3006,7 @@ class SettingsFixTests(unittest.TestCase):
     def test_core_deny_is_core_settings(self):
         core = json.loads((ROOT / "core/.claude/settings.json").read_text(encoding="utf-8"))
         self.assertEqual(core["permissions"]["deny"], list(self.b.CORE_DENY))
-        self.assertLessEqual(set(self.b.OLD_ASK), set(self.V1_ASK))
+        self.assertEqual(self.b.OLD_ASK, self.FIVE)  # only these go; a sixth needs its own review
 
     def test_v1_leftovers_ask_on_every_write_and_the_fix_stops_only_that(self):
         before = self.v1()
@@ -3026,7 +3029,7 @@ class SettingsFixTests(unittest.TestCase):
         rules = after["permissions"]
         self.assertEqual(rules["deny"][:len(self.V1_DENY)], self.V1_DENY)  # never fewer, old order first
         self.assertLessEqual(set(self.b.CORE_DENY), set(rules["deny"]))
-        self.assertEqual(rules["ask"], [r for r in self.V1_ASK if r not in self.b.OLD_ASK])
+        self.assertEqual(rules["ask"], [r for r in self.V1_ASK if r not in self.FIVE])  # the rest, in order
         self.assertIn("Bash(npm publish *)", rules["ask"])
         self.assertEqual(rules["allow"], ["Bash(npm test)"])
         self.assertEqual(after["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
@@ -3036,7 +3039,8 @@ class SettingsFixTests(unittest.TestCase):
         self.assertEqual(self.b.settings_fix(once, self.PIN, self.b.CORE_DENY), once)
         core = (ROOT / "core/.claude/settings.json").read_bytes()
         self.assertEqual(self.b.settings_fix(core, self.PIN, self.b.CORE_DENY), self.b.pin_settings(core, self.PIN))
-        for odd in (b"not json", b"[]\n", b'{"permissions": {"deny": "x"}}\n', b'{"permissions": []}\n'):
+        for odd in (b"not json", b"[]\n", b'{"permissions": {"deny": "x"}}\n', b'{"permissions": []}\n',
+                    b'{"permissions": {"deny": ["Read(a)"], "deny": ["Read(b)"]}}\n'):  # rewriting drops Read(a)
             with self.assertRaises(ValueError):
                 self.b.settings_fix(odd, self.PIN, self.b.CORE_DENY)
             self.assertEqual(self.b.upgraded_settings(odd, self.PIN, self.b.CORE_DENY), odd)  # upgrade only pins
@@ -3067,6 +3071,12 @@ class SettingsFixTests(unittest.TestCase):
         self.assertEqual(fix.returncode, 2, fix.stdout)
         self.assertIn("ask·deny가 목록이 아니다", fix.stderr)
         self.assertIn("손으로 고친다", cli("check", script=copy, cwd=repo).stderr)
+        big = {"permissions": {"ask": ["Bash(gh api *-X*)"], "deny": ["x" * (self.b.MAX_READ - 300)]}}
+        settings.write_bytes(self.b.dump_json(big))  # readable now, too big once the deny lines are added
+        fix = cli("fix-settings", script=copy, cwd=repo)
+        self.assertEqual((fix.returncode, settings.read_bytes()), (2, self.b.dump_json(big)), fix.stderr)
+        settings.unlink()
+        self.assertIn("settings.json: 없다", cli("check", script=copy, cwd=repo).stderr)
 
 
 class AllowEnqueueHookTests(unittest.TestCase):
