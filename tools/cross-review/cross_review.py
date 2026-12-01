@@ -911,7 +911,8 @@ class Job:
         for item in data.get("items", []):
             repo = "/".join(item["repository_url"].split("/")[-2:])
             keys.append(f"{repo}#{item['number']}")
-        keys += [k for k, e in prs.items() if e.get("head") and e["head"] not in e.get("done", [])]
+        # 첫 조회가 실패해 head가 없는 항목도 다시 본다(검색 시각은 이미 지났다).
+        keys += [k for k, e in prs.items() if e.get("head") not in e.get("done", [])]
         keys = list(dict.fromkeys(keys))
         if not self.dry:
             self.state["last_search"] = started
@@ -935,7 +936,7 @@ class Job:
     def process(self, key):
         repo, number = key.split("#")
         prs = self.state["prs"]
-        entry = prs.setdefault(key, {})
+        entry = prs.setdefault(key, {"first_seen": self.now()})  # 첫 조회가 계속 실패해도 30일 뒤 지운다
         status, etag, data = self.gh.get(f"repos/{repo}/pulls/{number}", etag=entry.get("etag"))
         if status != 304:
             entry["etag"], entry["pr"] = etag, slim(data)

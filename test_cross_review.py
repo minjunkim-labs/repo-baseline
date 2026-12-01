@@ -362,6 +362,15 @@ class JobTests(unittest.TestCase):
         self.assertEqual(job.run_once(), ["변경 없음"])
         self.assertEqual(self.gh.calls, ["search/issues?" + self.gh.calls[0].split("?", 1)[1]])
 
+    def test_pr_whose_first_fetch_failed_is_retried_without_a_new_search_hit(self):
+        def broken():
+            raise cr.GhError("gh api repos/o/r/pulls/1: 502")
+        self.routes["repos/o/r/pulls/1"] = broken
+        self.assertIn("오류", self.job().run_once()[0])
+        self.routes["search/issues"] = {"items": []}
+        self.routes["repos/o/r/pulls/1"] = lambda: self.pr
+        self.assertIn("새 head", self.job().run_once()[0])
+
     def test_new_head_waits_until_stable(self):
         job = self.job()
         job.run_once()
