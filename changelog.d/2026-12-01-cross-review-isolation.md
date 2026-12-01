@@ -1,1 +1,0 @@
-- 교차 리뷰 작업(소유자 Mac 전용, 소비 레포 영향 없음): Codex는 `--ignore-user-config`로 사용자 MCP를 끄고, agy는 프롬프트를 `-p` 값으로 넘기며, 설정 `isolated_tools`(기본 `["codex"]`)에 없는 도구는 건너뛴다.
