@@ -26,6 +26,35 @@ VERSION = "2.5.0"
 START, END = b"<!-- baseline:start -->\n", b"<!-- baseline:end -->\n"
 ENV_IGNORE = (".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12")  # the v1 core gitignore had the same
 ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
+# core/.claude/settings.json's deny list. upgrade and fix-settings add the lines a consumer's settings.json lacks:
+# a consumer may add rules (not the OLD_ASK lines, which every fix drops), never drop these.
+# test_baseline.py keeps this equal to core/.
+CORE_DENY = (
+    "Read(**/.env*)", "Read(**/.env*/**)", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Bash(git push * main)",
+    "Bash(git push * main *)", "Bash(git push *:main)", "Bash(git push *:main *)", "Bash(git push *refs/heads/main*)",
+    "Bash(git push *--force*)", "Bash(git push *-f)", "Bash(git push *-f *)", "Bash(git push * +*)",
+    "Bash(git push *--mirror*)", "Bash(git push *--all*)", "Bash(git reset *--hard*)", "Bash(git clean *)",
+    "Bash(gh api *protection*)", "Bash(gh api *rulesets*)", "Bash(gh api *hooks*)", "Bash(gh api *collaborators*)",
+    "Bash(gh api *secrets*)", "Bash(gh api *allow_*merge*)", "Bash(gh api *-X DELETE*)", "Bash(gh api *-XDELETE*)",
+    "Bash(gh api *--method DELETE*)", "Bash(gh api *--method=DELETE*)", "Bash(gh api *X DELETE*)", "Bash(gh api *XDELETE*)",
+    "Bash(gh api *X=DELETE*)", "Bash(gh api *X delete*)", "Bash(gh api *Xdelete*)", "Bash(gh api *X=delete*)", "Bash(gh api *--method delete*)", "Bash(gh api *--method=delete*)", "Bash(gh secret *)", "Bash(gh repo edit *)",
+    "Bash(gh repo delete *)", "Bash(gh pr merge *)", "Bash(gh api *pulls/*/merge*)",
+    "Bash(gh api *mergePullRequest*)", "Bash(gh api *enqueuePullRequest*)",
+    "Bash(gh api *enablePullRequestAutoMerge*)", "Bash(*baseline.py*github*apply*)", "Bash(gh api *=@*.env*)",
+    "Bash(gh api *=@*.pem*)", "Bash(gh api *=@*.key*)", "Bash(gh api *=@*.p12*)", "Bash(gh api *=@*.ssh/*)", "Bash(gh api *=@*.aws/*)",
+    "Bash(gh api *--input*.env*)", "Bash(gh api *--input*.pem*)", "Bash(gh api *--input*.key*)",
+    "Bash(gh api *--input*.p12*)", "Bash(gh api *--input*.ssh/*)",
+    "Bash(gh api *--input*.aws/*)",
+)
+# Five lines of the v1 profile's ask list (removed in #256) that match every `gh api` write: an issue comment
+# (`-F body=@file`), closing an issue (`-X PATCH`). A consumer that merged the v2 fields into its v1 settings.json
+# kept them. upgrade and fix-settings drop them only together with CORE_DENY,
+# which denies the merges, DELETE, settings writes and secret files they also asked about. The narrower v1 ask lines
+# (variables, keys, environments, ...) are left: they do not fire on issue and comment writes.
+OLD_ASK = (
+    "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
+    "Bash(gh api *--input*)",
+)
 # The hashes of this version. check trusts these, not only baseline.json, so editing a managed
 # file together with baseline.json still fails. test_baseline.py keeps them equal to core/.
 # Each value is the sha256 of the source file, keyed by what the repo may change (GLOSSARY.md):
@@ -999,6 +1028,7 @@ def cmd_check(args):
         problems.append(f"{AGENTS_SKILLS}: {link}")
     problems += ignore_problems(root)
     problems += coderabbit_problems(root)
+    problems += settings_problems(root)
     # A file added to a skill copy changes the skill too. Other folders in .claude/skills/ are the project's.
     for name in sorted({rel[len(SKILLS):].split("/")[0] for rel in MANAGED if rel.startswith(SKILLS)}):
         if linked(root, SKILLS + name):  # os.walk opens a linked top folder; read_file above already reported it
@@ -1313,6 +1343,105 @@ def pristine_block_file(rel, version, want):
         raise OSError(f"{rel}: 원본 관리 블록을 읽지 못했다")
     return data
 
+PIN = re.compile(rb'("--sha256",\s*")[0-9a-f]{64}"')
+
+
+def pin_settings(data, pin):
+    return PIN.sub(b'\\g<1>' + pin.encode() + b'"', data)
+
+
+def unique_keys(pairs):
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("같은 키가 두 번 있다: " + ", ".join(sorted({k for k in keys if keys.count(k) > 1})))
+    return dict(pairs)
+
+
+def load_settings(data):
+    """json.loads that refuses a repeated key: rewriting would keep only the last one and drop rules."""
+    return json.loads(data, object_pairs_hook=unique_keys)
+
+
+def settings_fix(data, pin, deny):
+    """settings.json with the hook pinned to pin, OLD_ASK dropped and the missing deny lines added at the end.
+    Rewritten as dump_json only when a rule changes. ValueError when the file is not an object whose
+    permissions is an object with list ask and deny: a person fixes that, no rule is guessed."""
+    data = pin_settings(data, pin)
+    obj = load_settings(data)
+    if not isinstance(obj, dict):
+        raise ValueError("JSON 객체가 아니다")
+    rules = obj.setdefault("permissions", {})
+    if not isinstance(rules, dict) or not isinstance(rules.get("deny", []), list) \
+            or not isinstance(rules.get("ask", []), list):
+        raise ValueError("permissions가 객체가 아니거나 ask·deny가 목록이 아니다")
+    ask = [rule for rule in rules.get("ask", []) if rule not in OLD_ASK]
+    have = rules.get("deny", [])
+    add = [rule for rule in deny if rule not in have]
+    if ask == rules.get("ask", []) and not add:
+        return data
+    if "ask" in rules:
+        rules["ask"] = ask
+    rules["deny"] = have + add
+    return dump_json(obj)
+
+
+def upgraded_settings(data, pin, deny):
+    """What upgrade writes and upgrade_problem expects: settings_fix with the tag's CORE_DENY, or only the
+    pin when the tag has none or the file is malformed (check then names the problem)."""
+    if isinstance(deny, tuple):
+        try:
+            return settings_fix(data, pin, deny)
+        except ValueError:
+            pass
+    return pin_settings(data, pin)
+
+
+def settings_problems(root):
+    """What fix-settings would change in .claude/settings.json: v1 ask lines left over, core deny lines missing."""
+    rel = ".claude/settings.json"
+    if not (root / rel).exists() and not (root / rel).is_symlink():
+        return [f"{rel}: 없다. 코어 deny가 하나도 없다. repo-baseline의 core/{rel}을 복사하고 훅 --sha256을 "
+                ".baseline/baseline.py의 해시로 바꾼다"]
+    try:
+        obj = load_settings(read_file(root, rel))
+    except (OSError, ValueError) as error:
+        return [f"{rel}: 읽지 못했다: {error}"]
+    rules = obj.get("permissions", {}) if isinstance(obj, dict) else None
+    if not isinstance(rules, dict) or not isinstance(rules.get("ask", []), list) \
+            or not isinstance(rules.get("deny", []), list):
+        return [f"{rel}: permissions가 객체가 아니거나 ask·deny가 목록이 아니다. 손으로 고친다"]
+    fix = "고치기: python3 -I .baseline/baseline.py fix-settings"
+    ask, deny = rules.get("ask", []), rules.get("deny", [])
+    problems = []
+    left = [rule for rule in ask if rule in OLD_ASK]
+    if left:
+        problems.append(f"{rel}: v1 ask 줄이 남아 gh api 쓰기마다 확인을 묻는다: {', '.join(left)}. {fix}")
+    missing = [rule for rule in CORE_DENY if rule not in deny]
+    if missing:
+        problems.append(f"{rel}: 코어 deny 줄이 없다: {', '.join(missing)}. {fix}")
+    return problems
+
+
+def cmd_fix_settings(args):
+    root = repo_root()
+    rel = ".claude/settings.json"
+    try:
+        data = read_file(root, rel)
+        new = settings_fix(data, sha256(read_file(root, ".baseline/baseline.py")), CORE_DENY)
+    except (OSError, ValueError) as error:
+        print(f"fix-settings: {rel}: {error}", file=sys.stderr)
+        return 2
+    if new == data:
+        print(f"fix-settings: {rel}: 바꿀 것이 없다")
+        return 0
+    if len(new) > MAX_READ:  # check could not read it back
+        print(f"fix-settings: {rel}: 쓸 내용이 {MAX_READ}바이트를 넘어 쓰지 않는다", file=sys.stderr)
+        return 2
+    replace_file(root / rel, new)
+    print(f"fix-settings: {rel}: v1 ask 줄을 지우고 빠진 코어 deny 줄을 더했다. diff를 읽고 커밋한다")
+    return 0
+
+
 def upgrade(root, tag_name):
     """Replace managed blocks, managed files and skill copies with the tag's bytes; refresh baseline.json."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag_name or "")
@@ -1414,9 +1543,10 @@ def upgrade(root, tag_name):
     link = agents_link(root)
     if link not in (None, "missing"):
         raise OSError(f"{AGENTS_SKILLS}: {link}")
-    if touch_settings:
-        writes[settings] = re.sub(rb'("--sha256",\s*")[0-9a-f]{64}"',
-                                  b'\\g<1>' + sha256(source).encode() + b'"', read_file(root, settings))
+    if touch_settings:  # the tag's CORE_DENY: rules this copy does not know yet still arrive
+        deny = embedded_assign(source, "CORE_DENY")
+        local = read_file(root, settings)
+        writes[settings] = upgraded_settings(local, sha256(source), deny)
     big = sorted(rel for rel, data in writes.items() if len(data) > MAX_READ)
     if big:  # check could not read them
         raise OSError(f"쓸 내용이 {MAX_READ}바이트를 넘는다: " + ", ".join(big))
@@ -1496,8 +1626,8 @@ def upgrade_problem(paths, old, new):
         if path in want:
             same = data == want[path]
         elif path == ".claude/settings.json" and data is not None and old(path) is not None:
-            pin = sha256(source).encode()
-            same = data == re.sub(rb'("--sha256",\s*")[0-9a-f]{64}"', b'\\g<1>' + pin + b'"', old(path))
+            deny = embedded_assign(source, "CORE_DENY")
+            same = data == upgraded_settings(old(path), sha256(source), deny)
         elif path in managed and data is not None and kind_of(path, managed) != "seed_sha256":
             (kind, hash_), = managed[path].items()
             if kind == "prefix_sha256":
@@ -3925,6 +4055,7 @@ def main(argv=None):
     sub.add_parser("run", help="commands.json의 명령을 돌린다").add_argument("name", choices=COMMANDS)
     sub.add_parser("budget", help="AGENTS.md와 리뷰어가 읽는 글의 크기를 잰다")
     sub.add_parser("upgrade", help="관리 블록·파일·스킬 사본을 그 태그 판으로 바꾼다").add_argument("tag")
+    sub.add_parser("fix-settings", help=".claude/settings.json에서 v1 ask 줄을 지우고 빠진 코어 deny 줄을 더한다")
     preflight_parser = sub.add_parser("review-preflight", help="REST로 PR의 등급과 리뷰 전 확인을 출력한다")
     preflight_parser.add_argument("pr", help="PR URL 또는 번호")
     preflight_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
@@ -3949,7 +4080,7 @@ def main(argv=None):
     sub.add_parser("github", help="저장소 설정과 상태 라벨을 기준과 비교한다(plan) 또는 적용한다(apply, 소유자만)"
                    ).add_argument("action", choices=("plan", "apply"))
     args = parser.parse_args(argv)
-    return {"init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade,
+    return {"init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade, "fix-settings": cmd_fix_settings,
             "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "review-status": cmd_review_status,
             "skills-bump": cmd_skills_bump, "doctor": cmd_doctor, "github": cmd_github}[args.command](args)
 

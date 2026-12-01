@@ -28,7 +28,7 @@ repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이�
 
 쉬움이 되는 두 예외:
 
-- upgrade PR: 바뀐 관리 파일·블록·스킬 사본의 sha256이 모두 그 baseline 태그의 기록과 같다. 그 바이트는 baseline 저장소에서 사람이 이미 읽었다. 하나라도 다르거나 프로젝트 칸이 함께 바뀌면 일반 규칙을 따른다.
+- upgrade PR: 바뀐 관리 파일·블록·스킬 사본의 sha256이 모두 그 baseline 태그의 기록과 같다. 그 바이트는 baseline 저장소에서 사람이 이미 읽었다. settings.json은 고정값·v1 ask 삭제·deny 추가만 본다. 하나라도 다르거나 프로젝트 칸이 함께 바뀌면 일반 규칙을 따른다.
 - Dependabot minor·patch 묶음 PR: 작성자와 모든 커밋이 `dependabot[bot]`이고, 바뀐 줄이 manifest·lockfile의 버전·해시뿐이고, 업데이트가 모두 minor·patch다. 다른 사람이 push했거나 major·새 의존성이 있으면 일반 규칙을 따른다.
 
 판정과 진행:
@@ -96,7 +96,7 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 
 - 상시 지시: 코어 `AGENTS.md`의 한 줄이다. 문서·쉬움 PR은 에이전트가 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`로 머지 큐에 넣는다. 소유자가 그 저장소에서 끄려면 이 줄을 지운다.
 - `enqueue`는 넣기 직전에 등급, PR이 fork가 아니고 작성자와 모든 커밋 작성자(GitHub이 커밋 이메일로 이은 계정)가 쓰기 권한이 있는 계정(Dependabot 예외는 `dependabot[bot]`)인지(클라우드 세션의 커밋 이메일 `noreply@anthropic.com`은 커밋 작성자 검사만 건너뛴다. fork가 아니고 PR 작성자가 쓰기 권한자이므로 그 브랜치에 push한 사람도 쓰기 권한자다. 이메일은 누구나 쓸 수 있어서 이 검사는 누구 이름으로 올랐는지를 볼 뿐 누가 push했는지를 증명하지 않는다), head가 그 SHA인지, 필수 CI 통과, 해결하지 않은 리뷰 스레드가 없음, 사람이 남긴 변경 요청이 없음, (쉬움이면) 리뷰 보고의 「리뷰한 head」·「등급」·「남은 지적: 없음」과 보고 뒤에 판정하지 않은 외부 리뷰가 없음을 다시 계산하고 `expectedHeadOid`로 넣는다. 하나라도 맞지 않으면 넣지 않고 이유를 출력한다. 어려움 등급은 늘 거부하고, 건너뛰는 옵션은 없다.
-- 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask는 두지 않는다. `enqueue`의 allow 규칙은 두지 않는다. 자동 모드가 버리고, 규칙은 어떤 코드가 도는지 보지 못한다. 대신 `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)이 `enqueue <번호> <40자 SHA>` 꼴이고 사본의 sha256이 `settings.json`에 고정한 값과 같을 때만 허용한다. `enqueue`는 GraphQL을 쓰므로 로컬에서는 직접 부르고, 클라우드(프록시가 GraphQL을 막는다)에서는 `github/enqueue.yml` workflow에 `/enqueue <리뷰한 head>` 댓글로 요청한다. workflow는 같은 검사를 GitHub 쪽에서 돌려 큐에 넣고 PR에 댓글로 답한다. `issue_comment` 실행은 늘 기본 브랜치의 workflow 파일과 `.baseline/` 사본으로 돌아서 PR이 그 코드를 바꾸지 못한다. 요청한 사람이 쓰기 권한자여야 한다. 이 workflow를 더하거나 바꾸는 PR은 어려움이다(`REVIEW.md`의 민감한 파일 목록에 `github/enqueue.yml`이 있다).
+- 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기·올리기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask는 두지 않는다. `enqueue`의 allow 규칙은 두지 않는다. 자동 모드가 버리고, 규칙은 어떤 코드가 도는지 보지 못한다. 대신 `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)이 `enqueue <번호> <40자 SHA>` 꼴이고 사본의 sha256이 `settings.json`에 고정한 값과 같을 때만 허용한다. `enqueue`는 GraphQL을 쓰므로 로컬에서는 직접 부르고, 클라우드(프록시가 GraphQL을 막는다)에서는 `github/enqueue.yml` workflow에 `/enqueue <리뷰한 head>` 댓글로 요청한다. workflow는 같은 검사를 GitHub 쪽에서 돌려 큐에 넣고 PR에 댓글로 답한다. `issue_comment` 실행은 늘 기본 브랜치의 workflow 파일과 `.baseline/` 사본으로 돌아서 PR이 그 코드를 바꾸지 못한다. 요청한 사람이 쓰기 권한자여야 한다. 이 workflow를 더하거나 바꾸는 PR은 어려움이다(`REVIEW.md`의 민감한 파일 목록에 `github/enqueue.yml`이 있다).
 - 에이전트가 머지 큐에 넣는 길은 `enqueue` 하나다. 어려움 PR(§3)과 fork PR(`enqueue`가 거부한다)은 소유자가 GitHub 화면에서 넣는다. `gh pr merge`, 큐를 우회하는 병합, 자동 병합은 쓰지 않는다(저장소 설정 `allow_auto_merge: false`).
 - 큐는 최신 `main` 위에서 필수 CI를 다시 돌리고 squash로 병합한다. 그래서 PR에 base를 합치지 않고 최신 브랜치 요구(`strict`)는 끈다.
 - head가 바뀌면 다시 리뷰한다. 쉬움 PR은 늘 그렇다(`enqueue`가 리뷰한 head를 확인한다). 어려움 PR은 리뷰 뒤 바뀐 부분이 문서뿐이거나 리뷰 보고의 지적을 그대로 고친 것이면 다시 리뷰하지 않는다. 소유자가 병합 전에 diff로 본다. 그 커밋과 까닭은 PR 본문 Review 칸에 적는다. 바뀐 부분이 새 동작을 더하면 다시 리뷰한다.
@@ -136,6 +136,6 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 
 - `main` 보호: PR 필수, 필수 CI, 머지 큐, force push·삭제 금지. 서버가 막는다.
 - 비밀값을 읽거나 커밋하지 않는다(§7).
-- 돈, 인증·권한, 복구가 어려운 데이터 migration, workflow 쓰기 권한, 에이전트 설정 폴더, `.baseline/`를 건드리는 PR은 사람이 diff를 읽고 병합한다. §3의 upgrade 예외만 이 줄의 예외다. 그 바이트는 baseline 저장소에서 사람이 읽었고, 해시는 그 태그에서 읽는다.
+- 돈, 인증·권한, 복구가 어려운 데이터 migration, workflow 쓰기 권한, 에이전트 설정 폴더, `.baseline/`를 건드리는 PR은 사람이 diff를 읽고 병합한다. 예외는 §3 upgrade 예외뿐이다. 사람이 baseline에서 한 번 판단한 규칙을 그대로 적용하는 일이라서다.
 - 우선순위·일정·내부 판단과 취약점 설명을 공개 Issue·PR·커밋에 적지 않는다.
 - 브랜치 보호·저장소 설정·CI workflow를 사람 승인 없이 바꾸지 않는다.
