@@ -1156,6 +1156,7 @@ class FakeGitHub:
         if argv[:2] != ["gh", "api"]:
             return subprocess.CompletedProcess(argv, 1, b"", b"not gh api")
         if argv[2] == "graphql":
+            self.graphql_env = kwargs.get("env")  # None: the call inherits the process GH_TOKEN
             return self.graphql(argv)
         path = argv[-1]
         if "/contents/" in path:
@@ -1888,6 +1889,7 @@ class EnqueueGitHub(FakeGitHub):
         fields = dict(argv[i + 1].split("=", 1) for i, a in enumerate(argv) if a in ("-f", "-F"))
         if "enqueuePullRequest" in fields["query"]:
             self.mutations.append(fields)
+            self.queue_tokens = getattr(self, "queue_tokens", []) + [(getattr(self, "graphql_env", None) or {}).get("GH_TOKEN")]
             data = {"enqueuePullRequest": {"mergeQueueEntry": {"position": 1}}}
         elif "resolveReviewThread" in fields["query"]:
             self.writes.append(("RESOLVE", fields["id"], None))
@@ -2234,7 +2236,7 @@ class EnqueueTests(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertNotIn("넣었다", out)
 
-    def event(self, gh, body, login="owner", number=7, pull=True):
+    def event(self, gh, body, login="owner", number=7, pull=True, env=None):
         import baseline as b
         from contextlib import redirect_stdout, redirect_stderr
         from io import StringIO
@@ -2246,14 +2248,36 @@ class EnqueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "event.json")
             path.write_text(json.dumps(event), encoding="utf-8")
-            with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"GITHUB_EVENT_PATH": str(path)}), \
+            environ = {"GITHUB_EVENT_PATH": str(path), "BASELINE_QUEUE_TOKEN": "", "QUEUE_TOKEN_OUTCOME": "", **(env or {})}
+            with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, environ), \
                     redirect_stdout(out), redirect_stderr(out):
                 code = b.main(["enqueue-comment"])
         return code, out.getvalue()
 
-    def test_the_workflow_queues_for_a_writer_and_answers_with_the_marker(self):
+    def test_the_workflow_queues_with_the_app_token_and_answers_as_the_actions_bot(self):
+        # A GITHUB_TOKEN queue entry starts no merge_group run: only the queue call takes the app token.
+        gh = self.gh()
+        code, out = self.event(gh, f"/enqueue {HEAD}", env={"BASELINE_QUEUE_TOKEN": "app-token", "QUEUE_TOKEN_OUTCOME": "success"})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.queue_tokens, ["app-token"])
+        self.assertEqual(gh.writes[-1][2]["body"],
+                         f"<!-- baseline-enqueue:55 result=queued -->\nenqueue: o/r#7을 {HEAD}로 머지 큐에 넣었다")
+
+    def test_the_workflow_warns_without_an_app_token_and_refuses_when_it_failed(self):
         gh = self.gh()
         code, out = self.event(gh, f"/enqueue {HEAD}")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.queue_tokens, [None])
+        self.assertIn("큐 토큰 없이", gh.writes[-1][2]["body"])
+        gh = self.gh()
+        code, out = self.event(gh, f"/enqueue {HEAD}", env={"QUEUE_TOKEN_OUTCOME": "failure"})
+        self.assertEqual(code, 2, out)
+        self.assertEqual(gh.mutations, [])
+        self.assertTrue(gh.writes[-1][2]["body"].startswith("<!-- baseline-enqueue:55 result=error -->"))
+
+    def test_the_workflow_queues_for_a_writer_and_answers_with_the_marker(self):
+        gh = self.gh()
+        code, out = self.event(gh, f"/enqueue {HEAD}", env={"BASELINE_QUEUE_TOKEN": "app-token"})
         self.assertEqual(code, 0, out)
         self.assertEqual(len(gh.mutations), 1)
         self.assertEqual(gh.writes[-1][2]["body"],

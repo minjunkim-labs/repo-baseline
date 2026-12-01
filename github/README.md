@@ -21,13 +21,19 @@ Claude Code 클라우드의 프록시는 GitHub GraphQL을 막아서 `enqueue`�
 4. workflow가 `<!-- baseline-enqueue:<요청 댓글 id> result=queued|refused|error -->`로 시작하는 댓글에 결과와 이유를 쓴다. `enqueue`는 `github-actions[bot]`이 쓴 그 댓글만 믿고 100초까지 기다려(에이전트 셸의 기본 제한 120초 안) 출력하고 종료 코드(0 넣음, 1 거절, 2 오류)로 돌려준다.
 5. 요청 댓글과 workflow의 답은 「리뷰 보고 뒤의 판정하지 않은 외부 리뷰」로 세지 않는다. 요청 댓글은 `/enqueue <SHA>` 한 줄(과 위 서명)일 때만 그렇다. 다른 글이 붙으면 지적으로 센다.
 
-- 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. 권한은 `contents: write`(큐에 넣기와 협업자 권한 조회), `pull-requests: write`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다.
+- 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. 권한은 `contents: write`(협업자 권한 조회), `pull-requests: write`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다.
 - 소비 레포가 이 workflow보다 먼저 `upgrade`로 `enqueue-comment` 명령이 있는 판(이 기능이 들어간 태그 이후)을 받아야 한다.
-- 이 workflow의 `GITHUB_TOKEN`으로 큐에 넣을 수 있는지는 처음 쓸 때 확인한다. 안 되면 workflow가 그 이유를 PR에 답한다. 그때는 소유자가 화면에서 넣거나 로컬에서 부른다.
 - 에이전트가 쓰기 권한자의 계정으로 `/enqueue` 댓글을 직접 달아도 같은 검사를 거친다. `main`·큐·필수 CI는 그대로 막는다.
 - 어려움 PR, fork PR은 이 길로도 넣어지지 않는다.
 - 100초 안에 답이 없으면 `enqueue`는 2로 끝난다. 요청 댓글은 이미 달렸으므로 다시 부르지 말고 PR의 답 댓글을 본다. 같은 PR에 요청이 겹치면 나란히 돈다. PR은 큐에 한 번만 들어가므로 이미 큐에 있는 PR의 뒤 요청은 오류를 받거나 첫 요청과 같은 결과를 받는다. 어느 쪽인지는 처음 쓸 때 확인한다.
-- 답 댓글이 `queued`여도 큐가 실제로 병합까지 가는지는 `merge_group` CI가 `GITHUB_TOKEN`이 넣은 항목에서도 도는지에 달려 있다. 처음 쓸 때 확인한다.
+
+### 큐 토큰
+
+GitHub은 `GITHUB_TOKEN`이 만든 이벤트로 workflow를 시작하지 않는다. 그래서 `GITHUB_TOKEN`으로 넣은 항목은 `merge_group` CI가 돌지 않고 큐 시간 제한(`check_response_timeout_minutes`) 뒤 빠진다(답 댓글은 `queued`). workflow는 큐 호출 하나만 GitHub App 토큰(`BASELINE_QUEUE_TOKEN`)으로 하고, 검사와 답 댓글은 그대로 `github-actions[bot]`이 한다(클라우드 `enqueue`는 그 작성자의 답만 믿는다).
+
+- App: Repository permissions의 Contents, Pull requests, Merge queues를 Read and write로 둔다. Webhook은 끈다. 조직과 개인 계정 양쪽 저장소에 쓰려면 「Any account」로 만들어 각 계정에 설치한다.
+- Actions 변수 `ENQUEUE_APP_CLIENT_ID`(App의 Client ID)와 Secret `ENQUEUE_APP_PRIVATE_KEY`(private key .pem 전체). 조직 저장소는 조직 수준에 한 번, 개인 저장소는 저장소마다 넣는다.
+- 변수가 없으면 토큰 단계를 건너뛰고 `GITHUB_TOKEN`으로 넣으며, 답 댓글에 시간 제한 뒤 빠진다는 알림 줄이 붙는다. 토큰을 만들지 못하면(키·설치·권한 문제) 큐에 넣지 않고 `error`로 답한다.
 
 ## 저장소 설정 파일
 
