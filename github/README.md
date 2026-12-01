@@ -10,6 +10,7 @@
 | Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다 |
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
 | `.coderabbit.yaml` | 아래 「CodeRabbit 설정」 |
+| `.gemini/config.yaml` | 아래 「Gemini Code Assist 설정」 |
 
 ## 클라우드에서 큐에 넣기
 
@@ -88,6 +89,14 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 - `.coderabbit.yaml`이 이미 있으면 `language: "ko-KR"` 줄, `reviews.auto_review.enabled: false`, `reviews.path_filters`의 세 줄(`!.claude/skills/**`, `!.agents/skills/**`, `!.baseline/**`)을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 파일이 있으면 `auto_review.enabled: false`를 확인한다(`path_filters`는 확인하지 않는다).
 - `.coderabbit.yml`이나 `.coderabbit.config.ts`가 있으면 넣지 않고 PR 본문에 적어 소유자에게 남긴다. YAML 파일이 있으면 CodeRabbit은 `.coderabbit.config.ts`를 무시한다([configuration-overview](https://docs.coderabbit.ai/guides/configuration-overview), 2026-11-16 확인).
 - 어긋나면(문서·쉬움 PR에 리뷰가 붙거나 언어가 다르면) CodeRabbit 웹의 조직 global override를 소유자가 본다. 그 값이 저장소 YAML보다 우선한다(같은 문서).
+
+## Gemini Code Assist 설정
+
+[.gemini/config.yaml](.gemini/config.yaml)은 Gemini Code Assist(GitHub 앱)가 PR이 열릴 때 리뷰·요약·도움말을 달지 않게 한다(`code_review.pull_request_opened`). 리뷰 봇은 어려움 PR에서만 PR을 연 세션이 PR 댓글 `/gemini review` 한 줄로 요청한다(POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. Google Cloud 콘솔의 연결 설정에는 자동 리뷰만 끄는 스위치가 없고, 「코드 검토 에이전트 사용 설정」을 끄면 댓글 요청도 받지 않는다고 본다(2026-12-01 콘솔에서 확인). 저장소마다 다른 값이 없는 공통 파일이다.
+
+- 앱을 설치한 저장소에만 넣는다. `.gemini/config.yaml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.gemini/config.yaml .gemini/config.yaml`이 아무것도 출력하지 않아야 한다.
+- 이미 있으면 `code_review.pull_request_opened`의 세 줄(`help`·`summary`·`code_review`를 `false`)과 `ignore_patterns`의 세 줄을 합친다. `check`는 이 파일을 보지 않는다.
+- Developer Connect에 새 저장소를 연결하지 않으면 그 저장소에서는 앱이 돌지 않는다. 새 저장소는 소유자가 연결한다.
 
 ## 조직 설정
 

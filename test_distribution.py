@@ -72,6 +72,11 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('\nlanguage: "ko-KR"\n', template)
         self.assertIn("\ninheritance: true\n", template)
 
+    def test_own_gemini_config_is_the_template(self):
+        template = (ROOT / "github/.gemini/config.yaml").read_text(encoding="utf-8")
+        self.assertEqual((ROOT / ".gemini/config.yaml").read_text(encoding="utf-8"), template)
+        self.assertIn("\n  pull_request_opened:\n    help: false\n    summary: false\n    code_review: false\n", template)
+
     def test_changelog_fragments_are_one_short_entry(self):
         folder = ROOT / "changelog.d"  # empty right after a tag gathers it into docs/releases/, so git drops it
         problems = [f"{path.name}: {fragment_problem(path)}"

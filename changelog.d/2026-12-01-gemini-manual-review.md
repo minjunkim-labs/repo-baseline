@@ -1,0 +1,1 @@
+- Gemini Code Assist(GitHub 앱)의 자동 리뷰를 끄는 `github/.gemini/config.yaml`을 더했다. 앱을 설치한 소비 레포는 이 파일을 `.gemini/config.yaml`로 복사한다(이미 있으면 `code_review.pull_request_opened` 세 줄과 `ignore_patterns`만 합친다). 리뷰는 PR 댓글 `/gemini review`로 요청한다.

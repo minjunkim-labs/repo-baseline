@@ -92,7 +92,7 @@ python3 -I .baseline/baseline.py doctor
 - 클라우드 세션이 PR을 큐에 넣게 하려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 쓰지 않으면 클라우드의 `enqueue`는 그 파일이 없다고 멈춘다. 큐에 넣은 PR의 `merge_group` CI가 돌려면 [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다.
 - `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다.
 - 소유자가 최신 기본 브랜치에서 `python3 -I .baseline/baseline.py github plan`을 읽고 `github apply`로 적용한다. 에이전트는 `apply`를 돌리지 않는다.
-- Dependabot, `SECURITY.md`, `.coderabbit.yaml`은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
+- Dependabot, `SECURITY.md`, `.coderabbit.yaml`, `.gemini/config.yaml`은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
 
 배포하는 앱이면 [ops 프로필](../ops/README.md), 쓰기 권한자가 둘 이상이면 [team 프로필](../team/README.md)을 켠다.
 
