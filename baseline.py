@@ -329,7 +329,10 @@ PASSED = {"success", "neutral", "skipped"}
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest("
             "number:$number){id body createdAt userContentEdits(last:100){nodes{editedAt editor{__typename}}} "
             "reviewThreads(first:100){totalCount nodes{id isResolved comments(first:100){nodes{databaseId}}}}}}}")
-REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 범위:", "등급:", "고친 것:", "남은 지적:", "외부 리뷰 판정:")
+REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 범위:", "등급:", "고친 것:", "남은 지적:", "외부 리뷰 판정:", "재리뷰 예외:")
+# POLICY §5: a commit after the reviewed head of a hard PR that is not re-reviewed (docs only, or a reported finding fixed
+# as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
+EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
 SCOPE_RE = re.compile(r"(\d+)/(\d+)(?: \(건너뜀: (.+)\))?")
 # `path:line` or `path:start-end` in a finding. A path that is not a changed file is left alone: a finding may cite a caller.
 CITE_RE = re.compile(r"(?<![\w/.-])([\w.-]+(?:/[\w.-]+)*):(\d+)(?:-(\d+))?(?!\d)")
@@ -1966,6 +1969,8 @@ def cmd_review_status(args):
             compared = gh_api(f"repos/{repo}/compare/{reported}...{head}")
             ahead = compared["status"] in ("ahead", "identical")
             extra = [c["sha"] for c in compared.get("commits") or []] or [head]
+            if compared.get("total_commits", len(extra)) > len(extra):  # compare lists at most 250 commits
+                ahead = None
         requested, bot_config = False, False
         if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
             bot_config = contents(repo, ".coderabbit.yaml", report["base"]) is not None
@@ -2015,11 +2020,12 @@ def cmd_review_status(args):
         print("Review 칸의 리뷰한 head: " + ("일치" if reported == head else "비어 있음" if not reported else f"다름({show(reported)})"))
         if reported != head:
             if ahead:  # POLICY §5: after the review only docs changed or the reported findings were fixed
-                written = "\n".join(section((pr.get("body") or "").encode("utf-8"), "Review"))
+                written = exception_reasons(section((pr.get("body") or "").encode("utf-8"), "Review"))
                 missing = [sha[:7] for sha in extra if sha[:7] not in written]
                 if missing:  # the tool cannot judge the exception, but the commit and its reason must be written down
-                    left.append("리뷰한 head 뒤 커밋이 Review 칸에 없다: " + ", ".join(missing)
-                                + ". POLICY §5의 재리뷰 예외(문서뿐이거나 지적을 그대로 고침)이면 그 커밋과 까닭을 Review 칸에 쓴다")
+                    left.append("리뷰한 head 뒤 커밋의 `재리뷰 예외:` 줄이 Review 칸에 없다: " + ", ".join(missing)
+                                + ". POLICY §5의 재리뷰 예외(문서뿐이거나 지적을 그대로 고침)이면 `review-report <PR> --exception "
+                                + f"{missing[0]}=<까닭>`으로 쓴다(커밋마다 `--exception`을 더한다)")
                 else:
                     notes.append(f"리뷰한 head 뒤에 커밋이 있고 Review 칸에 적혀 있다. 재리뷰 예외인지 소유자가 `git diff {reported}..{head}`로 본다")
             else:
@@ -2277,8 +2283,8 @@ def report_problems(text, head):
     return problems
 
 
-def replace_review(body, text):
-    """The body with its one `## Review` section (heading up to the next `## ` heading) replaced by text."""
+def review_parts(body):
+    """(lines before `## Review`, the report's paragraphs, the paragraphs kept after them, the lines after the section)."""
     lines = body.split("\n")
     at = [i for i, line in enumerate(lines) if line.rstrip() == "## Review"]
     if len(at) != 1:
@@ -2288,18 +2294,74 @@ def replace_review(body, text):
     # Paragraphs after the last one with a field stay: the tool's attribution line, a bot's markers (CodeRabbit).
     last = max((i for i, p in enumerate(old) if any(line.startswith(REPORT_FIELDS + ("- ", "* "))  # `*강조*` is not a list
                                                      for line in p.split("\n"))), default=-1)
-    keep = old[last + 1:]
-    tail = [""] + lines[end:] if end < len(lines) else []
-    out = lines[:at[0]] + ["## Review", ""] + text.strip("\n").split("\n") + [x for k in keep for x in ("", k)] + tail
+    return lines[:at[0]], old[:last + 1], old[last + 1:], [""] + lines[end:] if end < len(lines) else []
+
+
+def replace_review(body, text):
+    """The body with its one `## Review` section (heading up to the next `## ` heading) replaced by text."""
+    before, _, keep, tail = review_parts(body)
+    out = before + ["## Review", ""] + text.strip("\n").split("\n") + [x for k in keep for x in ("", k)] + tail
     return "\n".join(out) + ("" if tail else "\n")
+
+
+def exception_reasons(lines):
+    """{first 7 characters of the SHA: reason} of the `재리뷰 예외:` lines among the Review section's lines."""
+    found = {}
+    for line in lines:
+        match = EXCEPTION_RE.fullmatch(line.strip())
+        if match:
+            found[match[1][:7]] = match[2].strip()
+    return found
+
+
+def after_review(repo, reported, head):
+    """The SHAs of the commits from the reviewed head to head, or a reason they cannot stand as POLICY §5 exceptions."""
+    if not reported or not SHA_RE.fullmatch(reported):
+        return None, "「리뷰한 head」가 40자 SHA가 아니다"
+    if reported == head:
+        return None, "「리뷰한 head」가 지금 head다. 뒤 커밋이 없다"
+    compared = gh_api(f"repos/{repo}/compare/{reported}...{head}")
+    if compared.get("status") != "ahead":
+        return None, f"「리뷰한 head」가 지금 head의 조상이 아니다({compared.get('status')}). 새 head를 다시 리뷰받는다"
+    commits = [c["sha"] for c in compared.get("commits") or []]
+    if compared.get("total_commits", len(commits)) > len(commits):  # compare lists at most 250 commits
+        return None, f"리뷰한 head 뒤 커밋 {compared['total_commits']}개를 다 읽지 못했다"
+    return commits, None
+
+
+def exception_problems(repo, text, head, given):
+    """Why `review-report --exception` cannot add these lines (given: {sha7: reason}) to the report text."""
+    fields = review_fields("## Review\n" + text)
+    if fields["등급"] != "어려움":
+        return ["재리뷰 예외는 「등급: 어려움」 PR만 쓴다. 쉬움 PR은 새 head를 다시 리뷰받는다"]
+    commits, why = after_review(repo, fields["리뷰한 head"], head)
+    if why:
+        return [why]
+    after = {sha[:7] for sha in commits}
+    problems = [f"--exception {sha}는 리뷰한 head 뒤 커밋이 아니다" for sha in sorted(set(given) - after)]
+    written = exception_reasons(section(("## Review\n" + text).encode("utf-8"), "Review"))
+    missing = sorted(after - set(written) - set(given))
+    if missing:
+        problems.append("리뷰한 head 뒤 커밋마다 까닭이 있어야 한다. 빠진 커밋: " + ", ".join(missing))
+    return problems
 
 
 def cmd_review_report(args):
     """Write the `## Review` section last: thread replies and resolutions first, so the report is the latest record."""
     try:
-        with open(args.file, encoding="utf-8") as f:
-            text = f.read()
-        text = re.sub(r"\A\s*## Review[ \t]*\n", "", text)
+        if bool(args.file) == bool(args.exception):
+            raise ValueError("--file과 --exception 가운데 하나만 준다")
+        given = {}
+        for item in args.exception:
+            sha, _, reason = item.partition("=")
+            if not re.fullmatch(r"[0-9a-f]{7,40}", sha.strip()) or not reason.strip() or "\n" in reason:
+                raise ValueError(f"--exception은 <커밋 SHA>=<까닭 한 줄>이다: {item!r}")
+            given[sha.strip()[:7]] = reason.strip()
+        text = ""
+        if args.file:
+            with open(args.file, encoding="utf-8") as f:
+                text = f.read()
+            text = re.sub(r"\A\s*## Review[ \t]*\n", "", text)
         judged = []
         for item in args.thread:
             cid, _, reply = item.partition("=")
@@ -2312,7 +2374,16 @@ def cmd_review_report(args):
         if len(files) >= 3000:
             raise OSError("REST가 보여 주는 한도(파일 3000개)에 닿아 변경 파일을 다 셀 수 없다")
         paths = {f["filename"] for f in files}
-        problems = report_problems(text, head) + scope_problems(text, paths) + cite_problems(repo, head, text, paths)
+        if given:  # POLICY §5: the reviewer's report stays as written; only the exception lines are added under it
+            _, report, _, _ = review_parts(gh_api(f"repos/{repo}/pulls/{number}").get("body") or "")
+            text = "\n".join(line for line in "\n\n".join(report).split("\n")  # a rerun replaces the line, not repeats it
+                             if not ((m := EXCEPTION_RE.fullmatch(line.strip())) and m[1][:7] in given))
+            reported = review_fields("## Review\n" + text)["리뷰한 head"]
+            problems = exception_problems(repo, text, head, given)
+            problems += [] if problems else report_problems(text, reported)
+            text = text.rstrip("\n") + "\n" + "".join(f"재리뷰 예외: {sha} {reason}\n" for sha, reason in given.items())
+        else:
+            problems = report_problems(text, head) + scope_problems(text, paths) + cite_problems(repo, head, text, paths)
         if problems:
             for problem in problems:
                 print(f"review-report: 쓰지 않는다: {problem}")
@@ -3936,7 +4007,10 @@ def main(argv=None):
     sub.add_parser("enqueue-comment", help="enqueue workflow가 부른다: `/enqueue <SHA>` 댓글 이벤트를 읽고 큐에 넣고 답한다")
     report_parser = sub.add_parser("review-report", help="스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸만 바꾼다")
     report_parser.add_argument("pr", help="PR URL 또는 번호")
-    report_parser.add_argument("--file", required=True, help="Review 칸의 줄(「리뷰한 head:」「등급:」「남은 지적:」 등)")
+    report_parser.add_argument("--file", help="Review 칸의 줄(「리뷰한 head:」「등급:」「남은 지적:」 등)")
+    report_parser.add_argument("--exception", action="append", default=[], metavar="SHA=까닭",
+                               help="어려움 PR의 리뷰한 head 뒤 커밋과 다시 리뷰하지 않는 까닭(POLICY §5, 여러 번). "
+                                    "리뷰어가 쓴 칸은 두고 `재리뷰 예외:` 줄만 더한다. --file과 함께 쓰지 않는다")
     report_parser.add_argument("--thread", action="append", default=[], metavar="ID=판정",
                                help="판정한 리뷰 스레드 댓글 id와 답글(여러 번)")
     report_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")

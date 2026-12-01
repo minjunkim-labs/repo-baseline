@@ -2561,7 +2561,7 @@ class ReviewStatusTests(unittest.TestCase):
         hard = {".github/workflows/x.yml": b"x\n"}
         gh = self.resolved(self.gh(reviewed=reviewed, changes=hard, grade="어려움"))
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead"}
-        gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]}\n")
+        gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
         self.assertIn(f"알림: 리뷰한 head 뒤에 커밋이 있고", out)
@@ -2661,12 +2661,14 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_a_commit_after_the_reviewed_head_must_be_written_in_the_review_field(self):
         reviewed = "b" * 40
-        for written, ready in ((None, False), ("outside", False), ("inside", True)):
+        for written, ready in ((None, False), ("outside", False), ("bare", False), ("inside", True)):
             gh = self.hard(reviewed=reviewed)
             gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": [{"sha": HEAD}]}
             line = f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n"
             if written == "outside":  # in another section (Summary, a bot's summary): not the Review field
                 gh.body += "\n" + line
+            elif written == "bare":  # the SHA in the Review section but not as a `재리뷰 예외:` line with a reason
+                gh.body = gh.body.replace("고친 것: 없음\n", f"고친 것: {HEAD[:7]}\n")
             elif written == "inside":
                 gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", "외부 리뷰 판정: 없음\n" + line)
             code, out = self.status(gh)
@@ -2737,6 +2739,64 @@ class ReviewReportTests(unittest.TestCase):
         old = {"user": {"login": "coderabbitai[bot]", "type": "Bot"}, "created_at": "2026-01-01T00:05:00Z"}
         gh.extra["repos/o/r/pulls/7/comments"] = [dict(old, id=5), dict(old, id=9, in_reply_to_id=5)]
         return gh
+
+    def exception(self, gh, *extra, remote="false"):
+        import baseline as b
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        out = StringIO()
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
+                redirect_stdout(out), redirect_stderr(out):
+            code = b.main(["review-report", PR_URL, *extra])
+        return code, out.getvalue()
+
+    REVIEWED = "9" * 40
+    HARD = ("리뷰어(구현과 다른 컨텍스트): 새 세션\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 어려움\n"
+            "고친 것: 없음\n남은 지적: 없음\n")
+
+    def hard(self, commits=(HEAD,), status="ahead", grade="어려움"):
+        gh = self.gh()
+        gh.body = ("## Summary\n완료 기준: x\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
+                   + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
+        gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
+                                                                   "commits": [{"sha": sha} for sha in commits]}
+        return gh
+
+    def test_an_exception_adds_one_line_per_later_commit_and_keeps_the_reviewer_s_report(self):
+        gh = self.hard()
+        code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
+        self.assertEqual(code, 0, out)
+        report = self.HARD.format(head=self.REVIEWED)
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + report + f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n"
+                         "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
+        code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
+        self.assertIn(f"재리뷰 예외: {HEAD[:7]} 리뷰 지적 1을 그대로 고쳤다\n", gh.body)
+        import baseline as b
+        self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)  # still the head the reviewer saw
+
+    def test_an_exception_is_refused_unless_every_later_commit_of_a_hard_pr_has_one(self):
+        other = "e" * 40
+        for gh, given, reason in (
+                (self.hard(commits=(other, HEAD)), [f"{HEAD[:7]}=문서"], f"빠진 커밋: {other[:7]}"),
+                (self.hard(), [f"{other[:7]}=문서", f"{HEAD[:7]}=문서"], f"--exception {other[:7]}는 리뷰한 head 뒤 커밋이 아니다"),
+                (self.hard(grade="쉬움"), [f"{HEAD[:7]}=문서"], "「등급: 어려움」 PR만"),
+                (self.hard(status="diverged"), [f"{HEAD[:7]}=문서"], "조상이 아니다")):
+            body = gh.body
+            code, out = self.exception(gh, *[x for g in given for x in ("--exception", g)])
+            self.assertEqual(code, 1, out)
+            self.assertIn(reason, out)
+            self.assertEqual((gh.body, gh.writes), (body, []), out)
+
+    def test_file_and_exception_go_alone(self):
+        gh = self.hard()
+        for extra in ((), ("--file", "x.md", "--exception", f"{HEAD[:7]}=문서"), ("--exception", "zzz=문서"),
+                      ("--exception", f"{HEAD[:7]}=")):
+            code, out = self.exception(gh, *extra)
+            self.assertEqual(code, 2, (extra, out))
+        self.assertEqual(gh.writes, [])
 
     def test_replies_and_resolves_first_then_writes_only_the_review_section(self):
         gh = self.gh()
