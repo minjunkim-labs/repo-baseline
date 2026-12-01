@@ -40,9 +40,10 @@ CORE_DENY = (
     "Bash(gh repo delete *)", "Bash(gh pr merge *)", "Bash(gh api *pulls/*/merge*)",
     "Bash(gh api *mergePullRequest*)", "Bash(gh api *enqueuePullRequest*)",
     "Bash(gh api *enablePullRequestAutoMerge*)", "Bash(*baseline.py*github*apply*)", "Bash(gh api *=@*.env*)",
-    "Bash(gh api *=@*.pem*)", "Bash(gh api *=@*.key*)", "Bash(gh api *=@*.p12*)", "Bash(gh api *=@*.ssh/*)",
+    "Bash(gh api *=@*.pem*)", "Bash(gh api *=@*.key*)", "Bash(gh api *=@*.p12*)", "Bash(gh api *=@*.ssh/*)", "Bash(gh api *=@*.aws/*)",
     "Bash(gh api *--input*.env*)", "Bash(gh api *--input*.pem*)", "Bash(gh api *--input*.key*)",
     "Bash(gh api *--input*.p12*)", "Bash(gh api *--input*.ssh/*)",
+    "Bash(gh api *--input*.aws/*)",
 )
 # Five lines of the v1 profile's ask list (removed in #256) that match every `gh api` write: an issue comment
 # (`-F body=@file`), closing an issue (`-X PATCH`). A consumer that merged the v2 fields into its v1 settings.json
@@ -1350,18 +1351,16 @@ def pin_settings(data, pin):
 
 def settings_fix(data, pin, deny):
     """settings.json with the hook pinned to pin, OLD_ASK dropped and the missing deny lines added at the end.
-    Rewritten as dump_json only when a rule changes; a file that is not the expected JSON only gets the pin."""
+    Rewritten as dump_json only when a rule changes. ValueError when the file is not an object whose
+    permissions is an object with list ask and deny: a person fixes that, no rule is guessed."""
     data = pin_settings(data, pin)
-    try:
-        obj = json.loads(data)
-    except ValueError:
-        return data
+    obj = json.loads(data)
     if not isinstance(obj, dict):
-        return data
+        raise ValueError("JSON 객체가 아니다")
     rules = obj.setdefault("permissions", {})
     if not isinstance(rules, dict) or not isinstance(rules.get("deny", []), list) \
             or not isinstance(rules.get("ask", []), list):
-        return data
+        raise ValueError("permissions가 객체가 아니거나 ask·deny가 목록이 아니다")
     ask = [rule for rule in rules.get("ask", []) if rule not in OLD_ASK]
     have = rules.get("deny", [])
     add = [rule for rule in deny if rule not in have]
@@ -1373,20 +1372,32 @@ def settings_fix(data, pin, deny):
     return dump_json(obj)
 
 
+def upgraded_settings(data, pin, deny):
+    """What upgrade writes and upgrade_problem expects: settings_fix with the tag's CORE_DENY, or only the
+    pin when the tag has none or the file is malformed (check then names the problem)."""
+    if isinstance(deny, tuple):
+        try:
+            return settings_fix(data, pin, deny)
+        except ValueError:
+            pass
+    return pin_settings(data, pin)
+
+
 def settings_problems(root):
     """What fix-settings would change in .claude/settings.json: v1 ask lines left over, core deny lines missing."""
     rel = ".claude/settings.json"
     if not (root / rel).exists() and not (root / rel).is_symlink():
         return []
     try:
-        rules = json.loads(read_file(root, rel)).get("permissions")
-    except (OSError, ValueError, AttributeError) as error:
+        obj = json.loads(read_file(root, rel))
+    except (OSError, ValueError) as error:
         return [f"{rel}: 읽지 못했다: {error}"]
-    if not isinstance(rules, dict):
-        rules = {}
+    rules = obj.get("permissions", {}) if isinstance(obj, dict) else None
+    if not isinstance(rules, dict) or not isinstance(rules.get("ask", []), list) \
+            or not isinstance(rules.get("deny", []), list):
+        return [f"{rel}: permissions가 객체가 아니거나 ask·deny가 목록이 아니다. 손으로 고친다"]
     fix = "고치기: python3 -I .baseline/baseline.py fix-settings"
-    ask = rules.get("ask") if isinstance(rules.get("ask"), list) else []
-    deny = rules.get("deny") if isinstance(rules.get("deny"), list) else []
+    ask, deny = rules.get("ask", []), rules.get("deny", [])
     problems = []
     left = [rule for rule in ask if rule in OLD_ASK]
     if left:
@@ -1403,7 +1414,7 @@ def cmd_fix_settings(args):
     try:
         data = read_file(root, rel)
         new = settings_fix(data, sha256(read_file(root, ".baseline/baseline.py")), CORE_DENY)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         print(f"fix-settings: {rel}: {error}", file=sys.stderr)
         return 2
     if new == data:
@@ -1518,8 +1529,7 @@ def upgrade(root, tag_name):
     if touch_settings:  # the tag's CORE_DENY: rules this copy does not know yet still arrive
         deny = embedded_assign(source, "CORE_DENY")
         local = read_file(root, settings)
-        writes[settings] = (settings_fix(local, sha256(source), deny) if isinstance(deny, tuple)
-                            else pin_settings(local, sha256(source)))
+        writes[settings] = upgraded_settings(local, sha256(source), deny)
     big = sorted(rel for rel, data in writes.items() if len(data) > MAX_READ)
     if big:  # check could not read them
         raise OSError(f"쓸 내용이 {MAX_READ}바이트를 넘는다: " + ", ".join(big))
@@ -1600,8 +1610,7 @@ def upgrade_problem(paths, old, new):
             same = data == want[path]
         elif path == ".claude/settings.json" and data is not None and old(path) is not None:
             deny = embedded_assign(source, "CORE_DENY")
-            same = data == (settings_fix(old(path), sha256(source), deny) if isinstance(deny, tuple)
-                            else pin_settings(old(path), sha256(source)))
+            same = data == upgraded_settings(old(path), sha256(source), deny)
         elif path in managed and data is not None and kind_of(path, managed) != "seed_sha256":
             (kind, hash_), = managed[path].items()
             if kind == "prefix_sha256":
