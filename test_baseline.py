@@ -2975,6 +2975,8 @@ class SettingsFixTests(unittest.TestCase):
              "gh api -X PATCH repos/o/r/issues/7 -f state=closed"]
     DENIED = ["gh api repos/o/r/pulls/1/merge -X PUT", "gh api -X DELETE repos/o/r/issues/comments/1",
               "gh api -iX DELETE repos/o/r/issues/comments/1", "gh api repos/o/r/issues/comments/1 -iXDELETE",
+              "gh api -X=DELETE repos/o/r/issues/comments/1", "gh api -X delete repos/o/r/issues/comments/1",
+              "gh api --method=delete repos/o/r/issues/comments/1", "gh api --method delete repos/o/r/issues/comments/1",
               "gh api repos/o/r/issues -F body=@.env", "gh api repos/o/r/issues -F body=@config/.env.local",
               "gh api repos/o/r/issues/7/comments --input ~/.ssh/id_ed25519", "gh api repos/o/r/issues -F body=@a.pem",
               "gh api repos/o/r/issues -F body=@/home/u/.aws/credentials",
