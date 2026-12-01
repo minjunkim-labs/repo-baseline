@@ -693,7 +693,8 @@ def build_argv(choice, config, work, aux):
     schema = json.dumps(SCHEMA)
     if tool == "codex":
         return [binary, "exec", "-C", str(work), "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
-                "--ignore-user-config", "-m", model, "-c", f"model_reasoning_effort={effort}", "--output-schema", str(aux / "schema.json"),
+                "--ignore-user-config", "-c", "features.shell_tool=false", "-c", 'web_search="disabled"',
+                "-m", model, "-c", f"model_reasoning_effort={effort}", "--output-schema", str(aux / "schema.json"),
                 "-o", str(aux / "out.json"), "--json", "-"]
     if tool == "agy":
         # -p는 다음 인자를 프롬프트로 받는다. 프롬프트는 -p의 값이다(stdin이 아니다).
@@ -898,14 +899,11 @@ SECRET_PATTERNS = {
 
 
 def secret_hits(texts, token=None):
-    """올릴 글에서 걸린 패턴 이름 목록. 걸린 값 자체는 돌려주지 않는다."""
-    hits = []
-    for name, pattern in SECRET_PATTERNS.items():
-        if any(re.search(pattern, t) for t in texts):
-            hits.append(name)
+    """올릴 글에서 걸린 패턴의 수. 이름도 값도 돌려주지 않는다."""
+    count = sum(1 for pattern in SECRET_PATTERNS.values() if any(re.search(pattern, t) for t in texts))
     if token and len(token) >= 8 and any(token in t for t in texts):
-        hits.append("gh_auth_token")
-    return hits
+        count += 1
+    return count
 
 
 # ---------------------------------------------------------------- 프롬프트
@@ -963,10 +961,10 @@ class Job:
 
     def output_blocked(self, repo, number, entry, head, texts):
         """올리기 전에 출력을 검사한다. 걸리면 아무것도 올리지 않고 상태에 실패로 남긴다."""
-        hits = secret_hits(texts, self.gh_token())
-        if not hits:
+        count = secret_hits(texts, self.gh_token())
+        if not count:
             return None
-        self.log(f"{repo}#{number} head {head[:7]}: 출력 검사 실패({','.join(hits)}). 올리지 않는다")
+        self.log(f"{repo}#{number} head {head[:7]}: 출력 검사 실패({count}건). 올리지 않는다")
         entry["result"] = {"head": head, "status": "failed", "reason": "출력 검사 실패"}
         return self.finish(entry, head, "failed: 출력 검사 실패")
 

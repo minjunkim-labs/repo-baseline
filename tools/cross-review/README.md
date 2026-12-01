@@ -71,7 +71,7 @@ agy·claude·cursor·grok을 `isolated_tools`에 넣기 전에 Mac에서 도구�
 - 읽기 전용 모드와 sandbox를 쓰고 자동 승인 플래그(`--dangerously-skip-permissions`, `--yolo`, `--force`, `--always-approve`)는 쓰지 않는다. 실행 뒤 임시 폴더가 바뀌었으면 출력을 버린다.
 - 자식 프로세스 환경은 `PATH HOME USER LANG TMPDIR`만 넘긴다. `gh`와 preflight에는 gh 설정 위치(`GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, 있을 때만)를 더한다. `GH_TOKEN` 등 다른 변수는 넘기지 않는다. CLI는 자기 OAuth 저장소로 인증한다.
 - GitHub에서 받은 코드는 돌리지 않는다. preflight는 설치 때 복사하고 해시를 고정한 신뢰본 `baseline.py`만 쓴다.
-- 올리기 전에 출력을 검사한다. 리뷰 본문과 댓글마다 흔한 토큰·키 형식과 `gh auth token`의 값(실행마다 한 번 읽고 로그에 쓰지 않는다)을 찾는다. 걸리면 아무것도 올리지 않고 상태에 `status=failed`, 「출력 검사 실패」로 남기며, 로그에는 걸린 형식의 이름만 적는다.
+- 올리기 전에 출력을 검사한다. 리뷰 본문과 댓글마다 흔한 토큰·키 형식과 `gh auth token`의 값(실행마다 한 번 읽고 로그에 쓰지 않는다)을 찾는다. 걸리면 아무것도 올리지 않고 상태에 `status=failed`, 「출력 검사 실패」로 남기며, 로그에는 걸린 개수만 적는다.
 - 모델 출력은 검증한다: 바뀐 파일의 head 줄 안인 지적만, P0 → P1 → P2 순으로 10개(P2 5개)까지. `@` 멘션, 줄 머리 `/`, `<!--`, 링크·이미지를 무력화한다.
 - GitHub에 쓰는 것은 `POST pulls/{n}/reviews`와 (파일 단위 댓글이 리뷰에 안 들어가면) `POST pulls/{n}/comments`뿐이다. 게시 직전에 head를 다시 보고 바뀌었으면 올리지 않는다. 표식은 gh 로그인 계정이 쓴 리뷰에서만 읽는다.
 - fork PR, draft PR, `.env*`를 건드린 PR(preflight 종료 코드 1)은 보지 않는다. diff에서도 `.env*`를 뺀다.
@@ -105,6 +105,7 @@ agy·claude·cursor·grok을 `isolated_tools`에 넣기 전에 Mac에서 도구�
 2. agy는 `-p`가 다음 인자를 프롬프트로 받는다(`agy -p --mode plan`은 「-p took --mode as its prompt」로 실패). 프롬프트를 `-p`의 값으로 준다: `agy -p '<프롬프트>' --mode plan --sandbox --output-format json --json-schema '<스키마>' --model gemini-4-hydrogen-medium`이 종료 코드 0으로 끝났다. 출력 JSON 최상위에 `structured_output`(스키마 객체), `response`, `status`, `usage`가 있고 모델 메타데이터는 없다. 이 작업은 `structured_output`에서 지적을 읽고 없으면 `response`를 파싱한다. agy는 사용자 MCP 서버를 모두 불러오고 실행마다 끄는 플래그가 확인되지 않아 `isolated_tools`에서 빠져 있다.
 3. Claude Code `-p`와 Cursor agent가 사용자 훅·플러그인·MCP를 읽는지는 Mac에서 검증하지 못했다. 그래서 `isolated_tools`에서 빠져 있다.
 4. Codex·agy의 실제 모델은 검증할 수 없다(모델 검증 불가). 댓글 꼬리에 그렇게 적는다.
+5. `-s read-only`만으로는 셸 명령이 돌아 작업 폴더 밖 파일을 읽을 수 있었다. `features.shell_tool=false`와 `web_search="disabled"`를 주면 도구 없이 답했다(2026-12-01 실측).
 
 아직 확인하지 못한 것:
 
@@ -114,5 +115,4 @@ agy·claude·cursor·grok을 `isolated_tools`에 넣기 전에 Mac에서 도구�
 4. Claude·Cursor의 JSON 출력에서 findings와 실제 모델이 어디 있는지, `cursor-agent models`·`agy models`의 출력 형식(줄마다 첫 낱말을 ID로 읽는다), `codex debug models`의 JSON 형식.
 5. `gh api -i`가 304에 헤더를 출력하는지, 검색의 `user:` 한정자를 여럿 주면 OR로 묶이는지, 리뷰 생성 API의 `comments[]`가 `subject_type: "file"`을 받는지(안 받으면 `pulls/{n}/comments`로 따로 단다).
 6. launchd에서 `osascript` 알림이 뜨는지.
-7. Codex `-s read-only`가 작업 폴더 밖의 파일(홈 폴더 등)을 읽을 수 있는지. 읽을 수 있으면 읽기 범위를 좁히는 설정을 찾아 argv에 넣는다.
-8. 신뢰본 `baseline.py`는 이 저장소의 판이라 대상 저장소의 `.baseline/` 판과 다를 수 있다. 등급이 대상 저장소의 `review-preflight`와 같은지. 등급 규칙이 바뀌면 이 저장소를 갱신하고 `install`을 다시 돌린다.
+7. 신뢰본 `baseline.py`는 이 저장소의 판이라 대상 저장소의 `.baseline/` 판과 다를 수 있다. 등급이 대상 저장소의 `review-preflight`와 같은지. 등급 규칙이 바뀌면 이 저장소를 갱신하고 `install`을 다시 돌린다.

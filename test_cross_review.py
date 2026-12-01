@@ -350,6 +350,9 @@ class ArgvTests(unittest.TestCase):
         argv = self.argv("codex")
         self.assertIn("--ignore-user-config", argv)
         self.assertEqual(argv[argv.index("-s") + 1], "read-only")
+        pairs = [argv[i + 1] for i, x in enumerate(argv) if x == "-c"]
+        self.assertIn("features.shell_tool=false", pairs)
+        self.assertIn('web_search="disabled"', pairs)
 
     def test_agy_prompt_is_the_value_of_p(self):
         argv = self.argv("agy")
@@ -524,7 +527,8 @@ class JobTests(unittest.TestCase):
         self.assertEqual(self.gh.posts, [])
         self.assertEqual(self.state["prs"]["o/r#1"]["result"]["reason"], "출력 검사 실패")
         self.assertFalse(any("ghp_" in line for line in self.logs))
-        self.assertTrue(any("github_token" in line for line in self.logs))
+        self.assertTrue(any("출력 검사 실패(1건)" in line for line in self.logs))
+        self.assertFalse(any("github_token" in line or "generic_secret" in line for line in self.logs))
 
     def test_gh_auth_token_value_in_output_posts_nothing_and_is_not_logged(self):
         self.token = "plainTokenValue12345"
@@ -541,7 +545,8 @@ class JobTests(unittest.TestCase):
                      "-----BEGIN OPENSSH PRIVATE KEY-----", "api_key = '" + "f0" * 20 + "'",
                      "password: " + "Zm9v" * 10):
             self.assertTrue(cr.secret_hits([text]), text)
-        self.assertEqual(cr.secret_hits(["head " + "a" * 40, cr.marker(HEAD, "codex", "openai", "done")]), [])
+        self.assertEqual(cr.secret_hits(["head " + "a" * 40, cr.marker(HEAD, "codex", "openai", "done")]), 0)
+        self.assertIsInstance(cr.secret_hits(["gho_" + "b" * 36]), int)
 
     def test_second_tool_only_when_first_fails_and_one_review(self):
         self.codex_fails = True
