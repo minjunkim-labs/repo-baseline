@@ -3,6 +3,7 @@
   "repos": [],
   "priority": ["codex", "agy", "grok", "claude", "cursor"],
   "review_easy": false,
+  "isolated_tools": ["codex"],
   "tier_table": "~/.agents/skills-docs/model-tiers.md",
   "effort_base": "보통",
   "effort_raised": "높음",

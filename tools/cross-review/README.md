@@ -16,7 +16,8 @@
 - effort는 리뷰 대상마다 정한다. 기본은 층 표 effort의 보통(`effort_base`)이다. preflight 이유나 바뀐 경로가 `risk_categories`(인증·권한, 돈, 되돌리기 어려운 migration, workflow·CI 권한, 에이전트 설정 폴더, 비밀값)에 걸리거나 바뀐 줄이 `large_diff_lines`(기본 1000) 이상이면 높음(`effort_raised`)으로 올린다(POLICY §3).
 - 패밀리의 최상위 모델(설정 `series`의 `rank` 첫 항목)은 쓰지 않는다. 계열 순위를 모르는 모델도 쓰지 않는다. 그래서 Grok은 지금 유일한 모델이 최상위라 빠진다.
 - 모델의 최상위 effort 단계도 쓰지 않는다. CLI가 단계를 내면 읽는다(`codex debug models`의 `supported_reasoning_levels`, `cursor-agent models`·`agy models`의 접미). 원하는 단계를 받지 않으면 한 단계 위로 가되 최상위는 건너뛴다. 높음으로 올릴 수 없으면 보통으로 둔다.
-- 실행 뒤 CLI 출력의 메타데이터에서 실제 모델을 읽어 요청과 비교한다. 거부되거나 바뀌었으면 출력을 버리고 다음 도구로 간다. Cursor는 실제 모델을 읽지 못해도 실패로 친다.
+- 실행 뒤 CLI 출력의 메타데이터에서 실제 모델을 읽어 요청과 비교한다. 거부되거나 바뀌었으면 출력을 버리고 다음 도구로 간다. Cursor는 실제 모델을 읽지 못해도 실패로 친다(`must_report_model`).
+- Codex와 agy의 JSON 출력에는 모델 필드가 없다(2026-12-01 Mac 측정). 모델의 자기 보고(「GPT-6」 등)는 믿을 수 없어 쓰지 않는다. 그래서 이 두 도구는 실제 모델을 검증하지 못한 채(미검증) 요청한 모델로 돈다. 빈 목록은 `must_report_model`에 없는 도구에서는 실패가 아니다.
 - 댓글 꼬리와 표식에 도구, 실제 모델, 층, effort, effort를 정한 까닭(`base`, `risk:<범주>`, `lines:<수>`)을 적는다.
 
 ## 설치
@@ -42,6 +43,21 @@ python3 -I tools/cross-review/cross_review.py status
 
 파일: 상태 `~/Library/Application Support/repo-baseline/cross-review/state.json`, 잠금은 같은 폴더의 `lock`(`flock`, 겹친 `run`은 바로 끝난다), 로그 `~/Library/Logs/repo-baseline/cross-review.log`(1 MB × 3 회전)와 `tier-refresh.log`.
 
+## 격리 확인
+
+PR 내용은 신뢰하지 않는 입력이다. 도구가 사용자의 MCP 서버(브라우저 제어, 집 자동화 등)·훅·플러그인을 읽으면 프롬프트 주입이 그것들을 부릴 수 있다. 그래서 도구마다 「실행마다 사용자 설정을 안 읽는다」를 확인해야 `isolated_tools`에 넣는다.
+
+- Codex(확인함, 2026-12-01 Mac): `codex exec`는 `~/.codex/config.toml`의 MCP 서버를 모두 불러온다. `-c 'mcp_servers={}'`로는 막지 못한다. `--ignore-user-config`(`$CODEX_HOME/config.toml`을 읽지 않고 인증은 그대로 `CODEX_HOME`을 쓴다)는 막는다. 로그인은 유지되고 MCP는 0개다. argv에 `--ignore-user-config`가 들어 있다.
+- agy(미확인, 꺼짐): 사용자 MCP 서버를 모두 불러오고(`agy mcp list`에 여러 개 켜짐) 실행마다 끄는 플래그를 아직 확인하지 못했다. 사실상 꺼져 있다.
+- Claude Code, Cursor, Grok(미확인, 꺼짐): `-p`가 사용자 훅·플러그인·MCP를 읽을 수 있다. Mac에서 검증하지 않았다.
+
+agy·claude·cursor·grok을 `isolated_tools`에 넣기 전에 Mac에서 도구마다 확인한다.
+
+1. 사용자 설정에 확인용 MCP 서버(호출되면 파일을 남기는 것)와 훅 하나를 둔다.
+2. 이 작업의 argv로 도구를 돌리고, 시작 이벤트나 로그에 그 서버가 뜨는지, 훅이 도는지 본다. `agy mcp list`·`claude mcp list` 같은 목록 명령은 실행 때의 상태가 아니므로 근거가 못 된다.
+3. 하나도 안 뜨고 로그인은 유지되는 플래그나 설정 조합을 argv에 넣는다(예: 설정 폴더를 빈 곳으로 돌리는 환경변수나 도구의 설정 무시 플래그).
+4. PR 내용에 주입 문구를 넣은 가짜 프롬프트로 한 번 더 확인하고, 확인일과 함께 이 README에 적은 뒤 `isolated_tools`에 더한다.
+
 ## 층 표 주간 갱신
 
 `tier_refresh.py`는 층 표 하나만 고친다. 고치는 경우는 하나뿐이다: 고정 ID 칸을 같은 패밀리·같은 계열·같은 접미의 더 새 버전으로 바꾸는 것. 후보는 그 CLI의 모델 목록과 층 표 「출처」의 공식 문서에 모두 있어야 한다. 바꿀 때는 `model-tiers.md.<시각>.bak`을 남기고(10개), 그 칸과 「출처」 확인일만 바꾸고, macOS 알림을 띄운다. Claude Code 행이 바뀌면 클라우드 사본(계정 스킬)은 손으로 맞춘다.
@@ -51,6 +67,7 @@ python3 -I tools/cross-review/cross_review.py status
 ## 보안 경계
 
 - PR 제목·본문·diff·파일·커밋 메시지는 신뢰하지 않는다. CLI는 매번 새로 만든 빈 임시 폴더(0700)에서 돈다. PR checkout을 만들지 않으므로 PR 트리의 `AGENTS.md`, 훅, `.mcp.json`, 각 도구의 설정 폴더가 적용되지 않는다. 필요한 내용은 REST로 받아 프롬프트 하나에 넣고, 랜덤 경계 문자열로 감싼다.
+- 격리가 확인된 도구만 쓴다(설정 `isolated_tools`, 기본 `["codex"]`). 목록에 없는 도구는 로그인돼 있어도 「격리 미확인(사용자 MCP·훅)」으로 건너뛴다. 사용자 MCP 서버·훅·플러그인이 프롬프트 주입 경로가 되기 때문이다. 확인된 것과 추가 절차는 「격리 확인」에 있다.
 - 읽기 전용 모드와 sandbox를 쓰고 자동 승인 플래그(`--dangerously-skip-permissions`, `--yolo`, `--force`, `--always-approve`)는 쓰지 않는다. 실행 뒤 임시 폴더가 바뀌었으면 출력을 버린다.
 - 자식 프로세스 환경은 `PATH HOME USER LANG TMPDIR`만 넘긴다. `GH_TOKEN`은 넘기지 않는다. CLI는 자기 OAuth 저장소로 인증한다.
 - 모델 출력은 검증한다: 바뀐 파일의 head 줄 안인 지적만, P0 → P1 → P2 순으로 10개(P2 5개)까지. `@` 멘션, 줄 머리 `/`, `<!--`, 링크·이미지를 무력화한다.
@@ -78,12 +95,19 @@ python3 -I tools/cross-review/cross_review.py status
 
 ## Mac에서 확인할 것
 
-이 코드는 Linux에서 가짜 runner로만 시험했다. 설치 전에 Mac에서 확인한다.
+코드는 Linux에서 가짜 runner로 시험했다. 「확인함」은 2026-12-01 소유자 Mac에서 잰 결과다.
 
-1. launchd(zsh 프로필 없음)에서 각 CLI가 OAuth 키체인을 읽는지, `codex login status`·`cursor-agent status` 말고 다른 도구의 로그인 확인 명령.
-2. 도구를 끄는 플래그가 실제로 동작하는지(Claude `--tools ""`, Cursor `--mode ask`, agy `--mode plan --sandbox`, Codex `-s read-only`의 웹 검색), 빈 폴더에서 신뢰 확인 없이 headless가 끝나는지.
-3. agy `--json-schema`가 문자열을 받는지, `--effort`와 effort 접미 모델 ID를 함께 줄지. 이 작업은 접미 ID를 줄 때 `--effort`를 주지 않는다.
-4. 각 CLI의 JSON 출력에서 findings와 실제 모델이 어디 있는지(Codex `--json` 이벤트, Cursor·agy의 json).
-5. `cursor-agent models`·`agy models`의 출력 형식(줄마다 첫 낱말을 ID로 읽는다), `codex debug models`의 JSON 형식.
-6. `gh api -i`가 304에 헤더를 출력하는지, 검색의 `user:` 한정자를 여럿 주면 OR로 묶이는지, 리뷰 생성 API의 `comments[]`가 `subject_type: "file"`을 받는지(안 받으면 `pulls/{n}/comments`로 따로 단다).
-7. launchd에서 `osascript` 알림이 뜨는지.
+확인함:
+
+1. Codex `codex exec ... -s read-only --json`은 ChatGPT OAuth 로그인으로 headless 동작하고, 작업 폴더에 쓰지 않으며, `--output-schema`와 `-o`를 따른다. 단 사용자 MCP 서버를 모두 불러오므로 `--ignore-user-config`를 쓴다(「격리 확인」). JSON 이벤트에 모델 필드가 없고 모델의 자기 보고는 틀린다(「GPT-6」). 그래서 Codex의 실제 모델은 검증할 수 없다.
+2. agy는 `-p`가 다음 인자를 프롬프트로 받는다(`agy -p --mode plan`은 「-p took --mode as its prompt」로 실패). 프롬프트를 `-p`의 값으로 준다: `agy -p '<프롬프트>' --mode plan --sandbox --output-format json --json-schema '<스키마>' --model gemini-4-hydrogen-medium`이 종료 코드 0으로 끝났다. 출력 JSON 최상위에 `structured_output`(스키마 객체), `response`, `status`, `usage`가 있고 모델 메타데이터는 없다. 이 작업은 `structured_output`에서 지적을 읽고 없으면 `response`를 파싱한다. agy는 사용자 MCP 서버를 모두 불러오고 실행마다 끄는 플래그가 확인되지 않아 `isolated_tools`에서 빠져 있다.
+3. Claude Code `-p`와 Cursor agent가 사용자 훅·플러그인·MCP를 읽는지는 Mac에서 검증하지 못했다. 그래서 `isolated_tools`에서 빠져 있다.
+
+아직 확인하지 못한 것:
+
+1. launchd(zsh 프로필 없음)에서 각 CLI가 OAuth 키체인을 읽는지.
+2. 도구를 끄는 플래그가 실제로 동작하는지(Claude `--tools ""`, Cursor `--mode ask`, Codex `-s read-only`의 웹 검색), 빈 폴더에서 신뢰 확인 없이 headless가 끝나는지(Claude·Cursor).
+3. agy에서 `--effort`와 effort 접미 모델 ID를 함께 줄지. 이 작업은 접미 ID를 줄 때 `--effort`를 주지 않는다.
+4. Claude·Cursor의 JSON 출력에서 findings와 실제 모델이 어디 있는지, `cursor-agent models`·`agy models`의 출력 형식(줄마다 첫 낱말을 ID로 읽는다), `codex debug models`의 JSON 형식.
+5. `gh api -i`가 304에 헤더를 출력하는지, 검색의 `user:` 한정자를 여럿 주면 OR로 묶이는지, 리뷰 생성 API의 `comments[]`가 `subject_type: "file"`을 받는지(안 받으면 `pulls/{n}/comments`로 따로 단다).
+6. launchd에서 `osascript` 알림이 뜨는지.

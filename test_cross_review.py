@@ -300,6 +300,47 @@ class FakeGH:
         return {}
 
 
+class ArgvTests(unittest.TestCase):
+    def argv(self, tool, **over):
+        choice = {"tool": tool, "model": "m", "effort": "high", "effort_in_model": False, "family": "x"}
+        choice.update(over)
+        with tempfile.TemporaryDirectory() as tmp:
+            aux = Path(tmp)
+            (aux / "prompt.txt").write_text("리뷰해라 --mode", encoding="utf-8")
+            return cr.build_argv(choice, config(), Path("/w"), aux)
+
+    def test_codex_ignores_user_config_and_stays_read_only(self):
+        argv = self.argv("codex")
+        self.assertIn("--ignore-user-config", argv)
+        self.assertEqual(argv[argv.index("-s") + 1], "read-only")
+
+    def test_agy_prompt_is_the_value_of_p(self):
+        argv = self.argv("agy")
+        self.assertEqual(argv[argv.index("-p") + 1], "리뷰해라 --mode")
+        self.assertEqual(argv[argv.index("--mode") + 1], "plan")
+        self.assertIn("--sandbox", argv)
+        self.assertEqual(argv[argv.index("--output-format") + 1], "json")
+        self.assertNotIn("--effort", self.argv("agy", effort_in_model=True))
+
+    def test_agy_gets_no_stdin_and_reads_structured_output_or_response(self):
+        choice = {"tool": "agy", "model": "m", "effort": "high", "effort_in_model": True, "family": "google"}
+        seen = {}
+
+        def run(argv, input=None, **kw):
+            seen["input"] = input
+            return 0, json.dumps(seen["out"]).encode(), b""
+        seen["out"] = {"structured_output": {"findings": [1]}, "response": "x", "status": "ok"}
+        self.assertEqual(cr.run_tool(choice, "p", config(), run)[0], {"findings": [1]})
+        self.assertIsNone(seen["input"])
+        seen["out"] = {"response": json.dumps({"findings": [2]}), "status": "ok"}
+        self.assertEqual(cr.run_tool(choice, "p", config(), run)[0], {"findings": [2]})
+
+    def test_isolated_tools_default_is_codex_only_and_validated(self):
+        self.assertEqual(cr.DEFAULT_CONFIG["isolated_tools"], ["codex"])
+        with self.assertRaises(cr.ConfigError):
+            config(isolated_tools=["nope"])
+
+
 class JobTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -341,10 +382,12 @@ class JobTests(unittest.TestCase):
                  "evidence": "재현함"}], "model": "gpt-6.2-sol"}))
             return 0, b'{"type":"turn.started","model":"gpt-6.2-sol"}\n', b""
         if argv[0] == "agy" and "-p" in argv:
-            return 0, json.dumps({"result": json.dumps({"findings": []}), "model": "gemini-4-hydrogen-medium"}).encode(), b""
+            return 0, json.dumps({"structured_output": {"findings": []}, "response": "x", "status": "ok",
+                                 "usage": {}}).encode(), b""
         return 0, b"", b""
 
     def job(self, gh=None, dry=False, **over):
+        over.setdefault("isolated_tools", getattr(self, "isolated", ["codex"]))
         c = config(owners=["o"], tier_table=str(self.table), **over)
         self.gh = gh or FakeGH(self.routes)
         self.state = getattr(self, "state", {})
@@ -393,11 +436,22 @@ class JobTests(unittest.TestCase):
 
     def test_second_tool_only_when_first_fails_and_one_review(self):
         self.codex_fails = True
+        self.isolated = ["codex", "agy"]
         with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
             result = self.stable().run_once()
         self.assertIn("리뷰 올림(agy, 지적 0개)", result[0])
         self.assertEqual(len(self.gh.posts), 1)
         self.assertIn("건너뛴 도구 codex: 종료 코드 1", self.gh.posts[0][1]["body"])
+
+    def test_tool_not_in_isolated_tools_is_skipped_even_when_logged_in(self):
+        job = self.job(priority=["agy"])  # isolated_tools 기본은 codex뿐
+        with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            job.run_once()
+            self.clock[0] += 601
+            result = self.job(priority=["agy"]).run_once()
+        self.assertEqual([a for a in self.cli if a[0] == "agy" and "-p" in a], [])
+        self.assertIn("agy: 격리 미확인(사용자 MCP·훅)", self.gh.posts[0][1]["body"])
+        self.assertIn("skipped", result[0])
 
     def test_no_other_family_tool_posts_skipped_without_same_family_fallback(self):
         with mock.patch.object(cr.shutil, "which", return_value=None):

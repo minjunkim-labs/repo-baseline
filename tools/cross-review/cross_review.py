@@ -45,6 +45,7 @@ DEFAULT_CONFIG = {
     "model_list_commands": {"codex": ["codex", "debug", "models"], "cursor": ["cursor-agent", "models"],
                             "agy": ["agy", "models"]},
     "must_report_model": ["cursor"],
+    "isolated_tools": ["codex"],
     "families": {"anthropic": ["claude", "opus", "sonnet", "haiku", "fable"], "openai": ["gpt-", "o3", "o4", "codex-"],
                  "google": ["gemini"], "xai": ["grok"]},
     "series": {
@@ -145,6 +146,9 @@ def validate_config(config):
     bad = [t for t in config["priority"] if t not in TOOLS]
     if bad:
         raise ConfigError(f"priority에 모르는 도구: {bad}")
+    bad = [t for t in config["isolated_tools"] if t not in TOOLS]
+    if bad:
+        raise ConfigError(f"isolated_tools에 모르는 도구: {bad}")
     seen = {}
     for family, prefixes in config["families"].items():
         for prefix in prefixes:
@@ -672,11 +676,13 @@ def build_argv(choice, config, work, aux):
     schema = json.dumps(SCHEMA)
     if tool == "codex":
         return [binary, "exec", "-C", str(work), "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
-                "-m", model, "-c", f"model_reasoning_effort={effort}", "--output-schema", str(aux / "schema.json"),
+                "--ignore-user-config", "-m", model, "-c", f"model_reasoning_effort={effort}", "--output-schema", str(aux / "schema.json"),
                 "-o", str(aux / "out.json"), "--json", "-"]
     if tool == "agy":
-        argv = [binary, "-p", "--mode", "plan", "--sandbox", "--output-format", "json", "--json-schema", schema,
-                "--model", model]
+        # -p는 다음 인자를 프롬프트로 받는다. 프롬프트는 -p의 값이다(stdin이 아니다).
+        prompt = (aux / "prompt.txt").read_text(encoding="utf-8")
+        argv = [binary, "-p", prompt, "--mode", "plan", "--sandbox", "--output-format", "json",
+                "--json-schema", schema, "--model", model]
         return argv if choice["effort_in_model"] else argv + ["--effort", effort]
     if tool == "grok":
         return [binary, "-p", "--prompt-file", str(aux / "prompt.txt"), "--cwd", str(work), "--sandbox", "strict",
@@ -812,7 +818,8 @@ def run_tool(choice, prompt, config, run):
         (aux / "schema.json").write_text(json.dumps(SCHEMA), encoding="utf-8")
         before = snapshot(work)
         argv = build_argv(choice, config, work, aux)
-        code, out, err = run(argv, input=prompt.encode("utf-8"), cwd=str(work), env=child_env(),
+        stdin = None if choice["tool"] == "agy" else prompt.encode("utf-8")
+        code, out, err = run(argv, input=stdin, cwd=str(work), env=child_env(),
                              timeout=config["cli_timeout_sec"])
         if snapshot(work) != before:
             return None, None, "실패(쓰기 시도)"
@@ -1049,6 +1056,8 @@ class Job:
         return self.skip(repo, number, entry, head, ["시도한 도구가 모두 실패"] + notes, meta, skipped, status="failed")
 
     def login_problem(self, tool, cache):
+        if tool not in self.config["isolated_tools"]:
+            return "격리 미확인(사용자 MCP·훅)"
         cached = cache.get(tool)
         if cached and self.now() - cached["at"] < 3600:
             return cached["problem"]
