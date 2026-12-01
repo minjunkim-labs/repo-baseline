@@ -1,6 +1,6 @@
 # 시작
 
-새 저장소는 `init`, 이미 있는 저장소는 `migrate`로 코어를 적용한다. 판 올리기는 `upgrade`다. 모두 Python 3.9 이상의 `python3`만 있으면 된다. 명령 표는 [README](../README.md#명령)에 있다.
+새 저장소는 `init`, 이미 있는 저장소는 `migrate`로 코어를 적용한다. 판 올리기는 `upgrade`다. `init`·`migrate`·`check`는 Python 3.9 이상의 `python3`만 있으면 된다. `upgrade`·`review-*`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. 명령 표는 [README](../README.md#명령)에 있다.
 
 ## 0. 원본 받기
 

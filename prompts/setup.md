@@ -13,7 +13,7 @@
 - 관리 블록(`<!-- baseline:start -->`~`<!-- baseline:end -->`)과 관리 파일은 고치지 않는다. 고치면 `check`가 실패한다. `docs/agents/`의 Matt 스킬 설정 세 파일(`issue-tracker.md`·`domain.md`·`triage-labels.md`)은 시작 파일이라 고쳐도 된다. 같은 폴더의 `LICENSE`는 관리 파일이고, ops 프로필의 `ops.md`는 `check`가 본다. `.gitattributes`는 맨 앞 줄 아래에만 더한다.
 - `migrate` 막힘은 원본 `docs/start.md` 2절의 표대로 푼다. 프로젝트 내용을 옮기기 전에는 어떤 파일도 지우지 않고, 관리 블록이 있는 파일(`AGENTS.md`, `REVIEW.md`)과 `CLAUDE.md`는 지우지 않는다. 옮길 곳이 분명하지 않으면 소유자에게 묻는다.
 - 비밀값 파일(`.env*`, 키)을 읽거나 만들거나 커밋하지 않는다.
-- `main`에 직접 push하지 않는다. PR을 병합하지 않는다.
+- `main`에 직접 push하지 않는다. `enqueue` 밖의 병합은 하지 않는다. 문서·쉬움 PR은 리뷰가 끝나면 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`(로그인된 `gh`가 필요하다)로 큐에 넣고, 어려움 PR은 소유자가 병합한다.
 - 서버 쓰기(`github apply`, 브랜치 보호·저장소 설정)는 하지 않는다. 소유자가 자기 기기에서 한다.
 - 개인 설정을 바꾸지 않는다. `doctor`가 출력한 고치는 명령 가운데 개인 설정을 바꾸는 것은 보고만 한다.
 - 모르는 명령을 지어내지 않는다. 확인할 수 없으면 `N/A: <이유>` 또는 "확인하지 않음"으로 적는다.
@@ -45,14 +45,14 @@
 
 ## 3. 프로필
 
-- GitHub(`git remote -v`가 GitHub을 가리킬 때): 원본 `github/README.md`대로 `github/ci.yml`을 `.github/workflows/ci.yml`로 복사하고(기존 CI가 있으면 `check`를 돌리는 단계를 합친다), 클라우드 세션이 큐에 넣게 하려면 `github/enqueue.yml`도 `.github/workflows/enqueue.yml`로 복사하고(소유자가 병합한다), `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다. Dependabot, `SECURITY.md`, `.coderabbit.yaml`은 그 README의 표를 따른다. `github plan`·`github apply`는 소유자가 할 일로 보고에 적는다.
+- GitHub(`git remote -v`가 GitHub을 가리킬 때): 원본 `github/README.md`대로 `github/ci.yml`을 `.github/workflows/ci.yml`로 복사하고(기존 CI가 있으면 `check`를 돌리는 단계를 합친다), 클라우드 세션이 큐에 넣게 하려면 `github/enqueue.yml`도 `.github/workflows/enqueue.yml`로 복사하고(소유자가 병합한다), 큐에 넣은 PR의 `merge_group` CI가 돌도록 그 README 「큐 토큰」의 App 변수·Secret 넣기를 소유자가 할 일로 보고에 적고, `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다. Dependabot, `SECURITY.md`, `.coderabbit.yaml`은 그 README의 표를 따른다. `github plan`·`github apply`는 소유자가 할 일로 보고에 적는다.
 - ops(배포해서 사람이 쓰는 앱일 때): 원본 `ops/README.md` 「켜기」를 따른다. SDK는 설치하지 않는다. 판단이 애매하면 소유자에게 묻는다.
 - team(쓰기 권한자가 둘 이상일 때): 원본 `team/README.md`를 따른다.
 
 ## 4. 판 올리기
 
 1. `.baseline/baseline.json`의 `version`을 적어 둔다.
-2. `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`. 관리 블록을 고쳐 두었으면 도구가 diff를 출력하고 멈춘다. 그때는 diff를 보고하고, 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다.
+2. `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`(로그인된 `gh`가 필요하다). 관리 블록을 고쳐 두었으면 도구가 diff를 출력하고 멈춘다. 그때는 diff를 보고하고, 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다.
 3. 1번 판과 새 판 사이 태그의 `docs/releases/v*.md`에서 소비 레포가 손으로 옮길 일을 한다.
 4. `check`가 `.claude/settings.json`을 지적하면 `python3 -I .baseline/baseline.py fix-settings`를 돌리고 diff를 보고에 붙인다.
 
@@ -74,7 +74,7 @@
 - Summary: 한 일(새 저장소·옮기기·판 올리기, 켠 프로필). 완료 기준: `check`·`budget`이 통과한다(`check`는 `.gitignore`의 비밀값 줄도 본다), 명령 4칸이 돈다, 비밀값이 스테이징되지 않았다. 전에 통과하던 프로젝트 명령은 그대로 통과한다.
 - Evidence: 5절 출력. 확인하지 않은 범위. 「실행 확인」은 기준 파일만 바꿨으면 `없음: 프로젝트 동작을 바꾸지 않았다`.
 - 등급: 1·2절은 `.baseline/`과 `.claude/`를 더하므로 어려움이다. 4절에서 관리 바이트만 바꿨으면 `review-preflight`가 쉬움으로 볼 수 있다.
-- Review: 비워 둔다. 리뷰는 다른 컨텍스트가 원본의 `prompts/review.md`로 한다.
+- Review: 비워 둔다. 리뷰는 이 세션이 띄운 다른 컨텍스트(하위 에이전트나 새 세션)가 원본의 `prompts/review.md`로 한다. 띄울 수 없으면 소유자에게 알린다. 어려움이고 저장소에 리뷰 봇이 연결되어 있으면 PR을 연 이 세션이 리뷰를 맡기기 전에 봇에 한 번 요청한다(POLICY §3).
 
 ## 완료 보고
 
@@ -85,7 +85,7 @@ PR: <링크>
 migrate 막힘: <없음|푼 것과 남은 것>
 doctor: <통과|문제와 고치는 명령>
 등급: <문서|쉬움|어려움(이유)>
-소유자가 할 일: <github plan·apply, 남은 막힘의 결정, 리뷰 요청, 병합>
+소유자가 할 일: <github plan·apply, 큐 토큰(App 변수·Secret), 남은 막힘의 결정, (띄울 수 없었으면) 리뷰, 어려움 PR 병합>
 제안(반영 안 함): <새 린터 등>
 확인하지 않은 것: <목록>
 ```

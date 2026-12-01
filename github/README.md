@@ -82,7 +82,7 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 
 ## CodeRabbit 설정
 
-[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고 자동 리뷰를 끈다(`reviews.auto_review.enabled: false`). 리뷰 봇은 어려움 PR에서만 PR을 연 세션이 요청한다(POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다. 저장소마다 다른 값이 없는 공통 파일이다.
+[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고 자동 리뷰를 끈다(`reviews.auto_review.enabled: false`). 리뷰 봇은 어려움 PR에서만 PR을 연 세션이 리뷰를 맡기기 전에 한 번 요청하고, 요청이 없으면 리뷰어가 한다. 지적은 리뷰어가 판정해 `review-report`로 답하고, 리뷰어가 판정하지 않은 지적은 PR을 연 세션이 판정한다(POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다. 저장소마다 다른 값이 없는 공통 파일이다.
 
 - 저장소 루트에 CodeRabbit 설정 파일이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.coderabbit.yaml .coderabbit.yaml`이 아무것도 출력하지 않아야 한다.
 - `.coderabbit.yaml`이 이미 있으면 `language: "ko-KR"` 줄, `reviews.auto_review.enabled: false`, `reviews.path_filters`의 세 줄(`!.claude/skills/**`, `!.agents/skills/**`, `!.baseline/**`)을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 파일이 있으면 `auto_review.enabled: false`를 확인한다(`path_filters`는 확인하지 않는다).

@@ -8,9 +8,9 @@ Matt Pocock 스킬이 뼈대이고, pstack은 Matt가 비우는 칸에만 쓴다
 
 | 단계 | 쓸 스킬 | 쓰지 않는 것 |
 | --- | --- | --- |
-| 접수·설계 | 작은 diff는 바로 구현. 크면 Matt `grill-with-docs`(사람), 세션 하나를 넘으면 `wayfinder`(사람). 인터페이스는 `codebase-design` | pstack `architect`(겹침) |
+| 접수·설계 | 작은 diff는 설계 없이 구현 에이전트에 맡긴다(띄울 수 없을 때만 사람이 연 세션이 직접 한다, POLICY §3). 크면 Matt `grill-with-docs`(사람), 세션 하나를 넘으면 `wayfinder`(사람). 인터페이스는 `codebase-design` | pstack `architect`(겹침) |
 | 스펙·티켓 | `to-spec` → `to-tickets`(사람). spec이 원본 Issue다. spec Issue에는 상태 라벨을 두지 않고(`to-spec`이 붙이는 `ready-for-agent`는 뗀다), 티켓 PR은 `Closes #<티켓>`으로 자기 티켓을 닫고, 마지막으로 병합하는 티켓 PR만 큐에 넣기 전에 `Closes #<spec>`을 더 적는다(티켓을 나란히 돌리면 마지막 PR은 병합 순서로 정해진다). 티켓은 GitHub blocked-by 관계와 상태 라벨을 쓴다 | |
-| 구현 | spec 뒤에는 티켓마다 새 세션. 막힘이 없는 티켓은 세션을 나란히 띄운다(세션마다 worktree·PR). `tdd`, 버그면 먼저 `diagnosing-bugs` | Matt `implement`·`implement-spec`(구현 세션이 리뷰를 짜고 판정하며 결과를 PR에 남기지 않아 POLICY §3 리뷰를 대신하지 못함. 함께 쓰면 리뷰가 두 번 돈다), pstack `tdd`(겹침), `poteto-mode`(흐름·병합 단계가 뼈대와 부딪힘) |
+| 구현 | spec 뒤에는 티켓마다 새 세션. 막힘이 없는 티켓은 세션을 나란히 띄운다(세션마다 worktree·PR). `tdd`, 버그면 먼저 `diagnosing-bugs` | Matt `implement`·`implement-spec`(구현 에이전트가 리뷰를 짜고 판정하며 결과를 PR에 남기지 않아 POLICY §3 리뷰를 대신하지 못함. 함께 쓰면 리뷰가 두 번 돈다), pstack `tdd`(겹침), `poteto-mode`(흐름·병합 단계가 뼈대와 부딪힘) |
 | 검증 | 바뀐 동작을 직접 돌려 보고 Evidence 「실행 확인」에 쓴다(POLICY §2). 돌리는 법이 까다로운 앱(화면·게임 등)은 그 절차를 pstack `create-verification-skill`(사람)로 프로젝트 스킬에 남긴다 | |
 | 리뷰 | `prompts/review.md`가 Matt `code-review`에 두 축을 맡긴다. 어려움 PR은 같은 새 세션이 보안 관점까지 본다. pstack `blast-radius`(사람, 영향 범위)·`interrogate`(사람, 보안 관점)는 소유자가 원할 때만 | |
 | PR 본문 | 칸은 PR 템플릿이 정한다. Matt `pr`은 글쓰기 지침으로만 쓴다 | pstack `ketchup`·`show-me-your-work` |
@@ -18,7 +18,7 @@ Matt Pocock 스킬이 뼈대이고, pstack은 Matt가 비우는 칸에만 쓴다
 
 pstack 스킬에 적힌 Cursor 경로는 다른 도구에서 바꿔 읽는다. `create-verification-skill`이 만드는 `.cursor/skills/verify-<app>/`는 `.claude/skills/verify-<app>/`에 두고, 그 `SKILL.md` 경로를 프로젝트 `AGENTS.md` 길잡이 표에 한 줄로 적는다(`.agents/skills/`만 읽는 도구도 찾게). 이 스킬은 프로젝트만의 스킬이다. `arena`가 읽는 `~/.cursor/rules/pstack-models.mdc`가 없으면 스킬에 적힌 기본값을 쓴다.
 
-Matt 스킬은 트래커·라벨·도메인 문서 설정을 `docs/agents/`에서 읽는다. `/setup-matt-pocock-skills`가 만드는 파일(`issue-tracker.md`는 GitHub, `triage-labels.md`는 아래 상태 라벨 5개, `domain.md`는 루트 `GLOSSARY.md`와 `docs/adr/`)을 고정한 판의 seed 그대로 둔 관리 파일이다.
+Matt 스킬은 트래커·라벨·도메인 문서 설정을 `docs/agents/`에서 읽는다. `/setup-matt-pocock-skills`가 만드는 파일(`issue-tracker.md`는 GitHub, `triage-labels.md`는 아래 상태 라벨 5개, `domain.md`는 루트 `GLOSSARY.md`와 `docs/adr/`)을 고정한 판의 seed로 둔 시작 파일이다. `init`·`migrate`가 없을 때만 쓰고, 그 뒤로는 저장소가 고친다(용어는 [GLOSSARY.md](GLOSSARY.md)).
 
 | 상태 라벨 | 뜻 |
 | --- | --- |
@@ -127,9 +127,9 @@ workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_di
 - 저장소 deny·훅은 도구마다 형식이 다르고, 코어는 `.claude/settings.json`만 둔다. 로컬에서는 Claude Code와 Grok CLI만 이 파일을 적용하고, 클라우드는 대부분 적용하지 않거나 문서가 없다. 어느 위치에서나 남는 바닥은 서버(브랜치 보호, 필수 CI, 머지 큐)와 `enqueue` 자신의 검사다. 그래서 check는 CI가 반드시 다시 돌린다.
 - 클라우드에서 브랜치 push와 PR이 된다고 확인된 것은 Claude, Codex, Cursor, Jules다. Grok Bot과 Antigravity 클라우드는 문서가 없으니 로컬에서 한다. Claude 클라우드에서는 GraphQL을 쓰는 `gh pr`·`gh issue`가 실패하고, 다른 도구는 문서가 없다. 그래서 Issue를 만들고 고치는 스펙·티켓 단계는 내 기기에서 한다. `enqueue`는 로컬에서는 직접 넣고, 클라우드에서는 `github/enqueue.yml` workflow에 댓글로 요청한다(검사는 같다). 클라우드에서도 도는 명령(`check`, `review-preflight`, `budget`)은 GitHub REST만 쓴다.
 - 태그 push는 Claude 클라우드가 거부하고 다른 도구는 문서가 없다. 그래서 repo-baseline의 태그는 도구가 내지 않는다. 릴리스 PR이 `main`에 병합되면 `.github/workflows/release-tag.yml`이 `baseline.py`의 `VERSION`으로 주석 태그 `v<판>`을 낸다(그 commit에 릴리스 노트 `docs/releases/v<판>.md`가 없으면 내지 않고 실패한다).
-- 다른 모델 패밀리 리뷰(POLICY §3 선택)는 내 기기 단계다. 클라우드 세션에는 다른 회사 CLI와 그 키가 없다(POLICY §7). 어려움 PR이고 내 기기가 온라인이면 구현 세션이 Remote Control로 내 기기 폴더를 붙여, 그 기기에 로그인된 다른 회사 도구(Codex·Antigravity/Gemini CLI·Grok CLI·Cursor CLI 가운데 되는 것)로 `prompts/review.md` 리뷰를 받는다. 모델은 층 표의 리뷰 층으로 고르고, 층 표가 없으면 그 도구의 가장 무거운 모델을 쓴다. 결과는 외부 리뷰처럼 판정한다. 붙일 수 없으면 하지 않은 사실과 이유를 보고에 적는다. Claude Code 클라우드 세션은 처음 붙일 때 저장소 신뢰 카드와 폴더 연결 카드를 한 번씩 띄우고, 예약(`send_later` 등)이 걸려 있으면 붙지 않는다(2026-12-01 실측, #298).
+- 다른 모델 패밀리 리뷰(POLICY §3 선택)는 내 기기 단계다. 클라우드 세션에는 다른 회사 CLI와 그 키가 없다(POLICY §7). 조율 세션의 보고가 내 기기 리뷰가 필요하다고 하면 사람이 내 기기에서 세션을 시작한다(데스크톱 앱, `claude remote-control`). 그 세션이 그 기기에 로그인된 다른 회사 도구(Codex·Antigravity/Gemini CLI·Grok CLI·Cursor CLI 가운데 되는 것)로 `prompts/review.md` 리뷰를 하고, 지적마다 PR 리뷰 댓글(인라인)로 남긴다. 판정하지 않고, Review 칸도 쓰지 않는다(`review-report`는 칸 전체를 다시 써서 어려움 리뷰 새 세션의 보고를 덮는다). 조율 세션은 내 기기를 붙이지 않는다. 조율 세션(PR을 연 세션)이 POLICY §3대로 그 지적을 외부 지적으로 `review-report --thread`로 판정하고 `review-status`를 돈다. 모델은 사용자 전역 층 표에서 그 도구 행의 리뷰 층(무거움·높음)으로 고른다. 그 행이 없으면 바닥을 확인할 수 없으므로 (선택인) 다른 모델 패밀리 리뷰를 하지 않고, 조율 세션이 하지 않은 사실과 이유를 보고에 적는다. Claude Code 클라우드 세션이 내 기기 폴더를 붙이면 처음에 저장소 신뢰 카드와 폴더 연결 카드가 한 번씩 뜨고, 예약(`send_later` 등)이 걸려 있으면 붙지 않는다. 붙인 뒤 그 세션이 내 기기에서 부르는 명령은 내 기기의 `bypassPermissions`·`permissions.allow`와 상관없이 명령마다 승인을 받고, 그 세션은 신뢰 기기 전용이 되어 내 기기에서 도는 다른 세션에 메시지를 보낼 수 없게 된다(2026-12-01 실측, #298·#301). 그래서 조율 세션은 내 기기를 붙이지 않고, 내 기기 단계는 모아서 내 기기에서 시작한 세션이 한다. 클라우드 조율 세션이 내 기기의 상주 세션에 메시지로 일을 맡길 수 있는지는 확인하지 않았다.
 - 비밀값이 필요한 일은 내 기기에서 한다. 큐 넣기는 클라우드에서도 `enqueue`가 workflow에 요청해 된다. 클라우드에는 병합 권한이 없는 비밀값만 둔다(POLICY §7).
-- 사람이 연 세션은 코디네이터다(POLICY §3). 설계·구현·수정·리뷰는 층 표의 층으로 띄운다. 층 표는 사용자 전역 지시가 가리키는 곳에서 읽고, 클라우드 세션은 그 사본(예: 계정 스킬)에서 읽는다.
+- 사람이 연 세션은 코디네이터(조율 세션)다(POLICY §3). 설계·구현·수정·리뷰는 층 표의 층으로 띄운다. PR은 코디네이터가 연다. 구현 에이전트는 커밋하고 push하지만 PR을 열지 않는다. 그래서 POLICY의 「PR을 연 세션」은 코디네이터다. 층 표는 사용자 전역 지시가 가리키는 곳에서 읽고, 클라우드 세션은 그 사본(예: 계정 스킬)에서 읽는다.
 - 여러 저장소 작업은 저장소마다, 그 저장소를 주 작업 폴더로 연 세션 하나에서 한다. Claude Code 세션은 주 작업 폴더 저장소의 `.claude/settings.json`만 적용하므로, 한 세션에 붙인 다른 저장소에는 그 저장소의 deny가 걸리지 않는다(2026-12-01 실측). 에이전트 설정 자체를 바꾸는 일도 예외가 아니다. 자기 권한을 넓히는 편집은 사용자가 그 세션에서 직접 요청해야 하므로(2026-12-01 실측: 띄운 세션들이 settings.json ask 삭제에서 사용자 승인을 기다리며 멈췄다), 그 저장소의 세션에서 사용자가 한 번 승인한다.
 - 다중(코디네이터가 세션을 띄우는 것)이 기본이다. 세션마다 위 단독 칸을 따른다. 띄울 수 없는 도구에서는 사람이 연 세션이 설계·구현·수정을 직접 하고 리뷰는 사람에게 알리므로(POLICY §3) 흐름은 돈다. 리뷰를 맡기는 세션이 구현 대화를 물려받는지(fork 등)는 도구마다 확인한다.
 
