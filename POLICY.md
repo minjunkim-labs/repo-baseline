@@ -106,7 +106,7 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 남는 틈:
 
 - `enqueue`는 리뷰 보고의 글을 읽을 뿐이다. 다른 컨텍스트가 실제로 리뷰했는지는 기계로 증명하지 못한다. 문서·쉬움 등급에서만 생기고, 필수 CI·머지 큐·revert가 뒤를 받친다.
-- 클라우드의 `/enqueue` 댓글은 쓰기 권한자의 계정으로 달린다. 에이전트가 그 계정으로 직접 댓글을 달아도 workflow가 같은 검사를 하므로 `enqueue` 명령과 다르지 않다. 큐 넣기에는 workflow의 `GITHUB_TOKEN`(contents·pull-requests·issues 쓰기)을 쓴다. 이 토큰으로 큐에 넣을 수 있는지는 저장소 설정에 달려 있고, 안 되면 workflow가 실패 이유를 PR에 답한다.
+- 클라우드의 `/enqueue` 댓글은 쓰기 권한자의 계정으로 달린다. 에이전트가 그 계정으로 직접 댓글을 달아도 workflow가 같은 검사를 하므로 `enqueue` 명령과 다르지 않다. 큐 호출에는 GitHub App 토큰을 쓰고, 검사와 답 댓글은 workflow의 `GITHUB_TOKEN`으로 한다. `GITHUB_TOKEN`으로 넣은 항목에는 `merge_group` CI가 돌지 않아 큐 시간 제한 뒤 빠지기 때문이다. App 변수가 없으면 `GITHUB_TOKEN`으로 넣고 답에 알림 줄을 붙이며, 토큰을 만들지 못하면 넣지 않고 `error`로 답한다(`github/README.md` 「큐 토큰」).
 - "어려움 PR은 사람이 병합"은 서버가 막지 않는다. 에이전트가 소유자 계정의 `gh` 토큰을 쓰기 때문이다. 로컬 deny와 `enqueue`의 거부가 막지만 우회할 수 있고, 일부러 한 우회는 규칙 위반이다. 훅의 고정값도 Bash가 `.claude/`에 쓰는 명령(`git checkout -- .claude`, `cp`)으로는 바뀔 수 있다. 서버에서 막아야 하면 에이전트용 봇 계정과 `CODEOWNERS` 필수 리뷰를 쓴다.
 
 ## 6. 회고

@@ -21,7 +21,7 @@ Claude Code 클라우드의 프록시는 GitHub GraphQL을 막아서 `enqueue`�
 4. workflow가 `<!-- baseline-enqueue:<요청 댓글 id> result=queued|refused|error -->`로 시작하는 댓글에 결과와 이유를 쓴다. `enqueue`는 `github-actions[bot]`이 쓴 그 댓글만 믿고 100초까지 기다려(에이전트 셸의 기본 제한 120초 안) 출력하고 종료 코드(0 넣음, 1 거절, 2 오류)로 돌려준다.
 5. 요청 댓글과 workflow의 답은 「리뷰 보고 뒤의 판정하지 않은 외부 리뷰」로 세지 않는다. 요청 댓글은 `/enqueue <SHA>` 한 줄(과 위 서명)일 때만 그렇다. 다른 글이 붙으면 지적으로 센다.
 
-- 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. 권한은 `contents: write`(협업자 권한 조회), `pull-requests: write`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다.
+- 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. 권한은 `contents: write`(협업자 권한 조회, App 변수가 없을 때의 큐 호출), `pull-requests: write`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다.
 - 소비 레포가 이 workflow보다 먼저 `upgrade`로 `enqueue-comment` 명령이 있는 판(이 기능이 들어간 태그 이후)을 받아야 한다.
 - 에이전트가 쓰기 권한자의 계정으로 `/enqueue` 댓글을 직접 달아도 같은 검사를 거친다. `main`·큐·필수 CI는 그대로 막는다.
 - 어려움 PR, fork PR은 이 길로도 넣어지지 않는다.
