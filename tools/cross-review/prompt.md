@@ -15,6 +15,5 @@
 
 ```json
 {"findings": [{"path": "<경로>", "line": 1, "severity": "P0|P1|P2", "axis": "Spec|Standards|보안",
-  "text": "<지적과 고칠 방향, 한국어>", "evidence": "재현함|불확실"}],
- "model": "<너의 모델 ID>"}
+  "text": "<지적과 고칠 방향, 한국어>", "evidence": "재현함|불확실"}]}
 ```

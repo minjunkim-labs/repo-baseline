@@ -7,6 +7,7 @@
 """
 import argparse
 import hashlib
+import os
 import re
 import shutil
 import sys
@@ -165,6 +166,18 @@ def backup(path, keep=10, stamp=None):
         old.unlink()
 
 
+def write_table(table, text):
+    """층 표를 바꾼다. 심볼릭 링크면 링크를 두고 대상 파일을 바꾸며, 원래 파일 모드를 지킨다."""
+    target = Path(os.path.realpath(table))
+    mode = target.stat().st_mode & 0o7777
+    backup(target)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, mode)
+    tmp.replace(target)
+    return target
+
+
 def fetch_docs(urls, log):
     from urllib.request import Request, urlopen
     docs = {}
@@ -211,11 +224,7 @@ def main(argv=None):
     for note in notes:
         log(note)
     if edits and not args.dry_run:
-        new_text = apply_edits(text, tiers, edits, time.strftime("%Y-%m-%d"))
-        backup(table)
-        tmp = table.with_name(table.name + ".tmp")
-        tmp.write_text(new_text, encoding="utf-8")
-        tmp.replace(table)
+        write_table(table, apply_edits(text, tiers, edits, time.strftime("%Y-%m-%d")))
     summary = "; ".join(f"{row} {col}: {old} → {new}" for row, col, old, new in edits)
     for row, col, old, new in edits:
         log(f"{'계획' if args.dry_run else '바꿈'}: {row} {col}: {old} → {new}")

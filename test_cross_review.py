@@ -171,13 +171,28 @@ class EffortTests(unittest.TestCase):
                          ["low", "medium", "high", "xhigh", "max"])
         self.assertIsNone(cr.effort_levels("claude", "opus", lists))
 
-    def test_raised_effort_falls_back_to_base_when_high_is_the_top(self):
+    def test_raised_effort_skips_the_tool_when_high_is_the_top(self):
         lists = {"agy": (["gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high"], {})}
-        choice, _ = cr.pick_model("agy", tiers(), config(), set(), lists, "무거움", "높음", "보통")
-        self.assertEqual(choice["model"], "gemini-4-hydrogen-medium")
+        choice, reason = cr.pick_model("agy", tiers(), config(), set(), lists, "무거움", "높음")
+        self.assertIsNone(choice)  # 보통으로 내리지 않는다
+        self.assertIn("최상위 effort", reason)
         lists["agy"][0].append("gemini-4-hydrogen-xhigh")
-        choice, _ = cr.pick_model("agy", tiers(), config(), set(), lists, "무거움", "높음", "보통")
+        choice, _ = cr.pick_model("agy", tiers(), config(), set(), lists, "무거움", "높음")
         self.assertEqual(choice["model"], "gemini-4-hydrogen-high")
+
+    def test_raised_effort_with_missing_high_cell_goes_to_the_next_tool(self):
+        text = TABLE.replace("| Codex | `low` | `medium` | `high` | `-c` |", "| Codex | `low` | `medium` | - | `-c` |")
+        choices, skipped = cr.plan_tools(tiers(text), config(), {"anthropic"}, {}, "무거움", "높음")
+        self.assertEqual([c["tool"] for c in choices], ["agy"])
+        self.assertEqual(choices[0]["effort"], "high")
+        self.assertIn("effort 칸 없음", skipped["codex"])
+
+    def test_tier_and_effort_never_go_below_the_floor(self):
+        easy = {"review_tier": {"model": "보통", "effort": "보통"}, "reasons": []}
+        c = config(effort_base="낮음", effort_raised="낮음")
+        self.assertEqual(cr.effort_plan(easy, [{"filename": "a.py", "additions": 1}], c), ("무거움", "보통", "base"))
+        self.assertEqual(cr.effort_plan(easy, [{"filename": "src/auth.py"}], c)[:2], ("무거움", "보통"))
+        self.assertEqual(cr.effort_plan(easy, [{"filename": "src/auth.py"}], config())[:2], ("무거움", "높음"))
 
     def test_effort_plan_raises_for_risky_paths_or_large_diffs(self):
         c = config()
@@ -202,6 +217,21 @@ class ModelCheckTests(unittest.TestCase):
         self.assertEqual(cr.model_check(self.choice("claude", "opus"), ["claude-haiku-4-5", "claude-opus-5-5"], c),
                          ("claude-opus-5-5", None))
         self.assertIn("모델 거부/교체", cr.model_check(self.choice("claude", "opus"), ["claude-fable-6"], c)[1])
+
+    def test_model_is_read_only_from_tool_metadata_fields(self):
+        c = config()
+        spoof = json.dumps({"structured_output": {"findings": [], "model": "claude-opus-5-5"},
+                            "response": json.dumps({"model": "claude-opus-5-5"}), "result": {"model": "x"}})
+        self.assertEqual(cr.find_models("claude", spoof, c), [])
+        self.assertEqual(cr.find_models("cursor", spoof, c), [])
+        self.assertEqual(cr.find_models("claude", json.dumps({"modelUsage": {"claude-opus-5-5": {}}}), c),
+                         ["claude-opus-5-5"])
+        self.assertEqual(cr.find_models("cursor", '{"type":"system","model":"gpt-6.2-sol"}\n', c), ["gpt-6.2-sol"])
+        # Codex·agy는 메타데이터 필드가 없다: 출력에 model이 있어도 읽지 않는다
+        self.assertEqual(cr.find_models("codex", '{"type":"turn.started","model":"gpt-6.2-sol"}', c), [])
+        self.assertEqual(cr.find_models("agy", json.dumps({"model": "gemini-4-hydrogen-medium"}), c), [])
+        # 글 속에서 꺼낸 JSON은 봉투가 아니다
+        self.assertEqual(cr.find_models("cursor", 'text {"model": "gpt-6.2-sol"} text', c), [])
 
     def test_swapped_or_unreported_cursor_model_fails(self):
         c = config()
@@ -272,6 +302,13 @@ class RunToolTests(unittest.TestCase):
             Path(kw["cwd"], "x").write_text("y")
             return 0, b'{"findings": []}', b""
         self.assertEqual(cr.run_tool(self.choice, "p", config(), run)[2], "실패(쓰기 시도)")
+
+    def test_agy_prompt_over_the_cap_is_skipped_without_running(self):
+        choice = {"tool": "agy", "model": "m", "effort": "high", "effort_in_model": True, "family": "google"}
+        ran = []
+        problem = cr.run_tool(choice, "x" * 300, config(max_agy_prompt_bytes=100), lambda a, **k: ran.append(a))[2]
+        self.assertIn("프롬프트가 커서 건너뜀", problem)
+        self.assertEqual(ran, [])
 
     def test_exit_codes_and_bad_json(self):
         self.assertEqual(cr.run_tool(self.choice, "p", config(), lambda a, **k: (3, b"", b"boom"))[2], "종료 코드 3")
@@ -365,22 +402,45 @@ class JobTests(unittest.TestCase):
             "repos/o/r/contents/a.py": {"type": "file", "size": 6, "content": "YQpiCmMK"},
         }
         self.cli = []
+        self.envs = []
+        self.trusted = Path(self.tmp.name) / "trusted" / "baseline.py"
+        self.trusted.parent.mkdir()
+        self.trusted.write_bytes(b"# trusted\n")
+        self.token = ""
+        self.codex_text = "b가 틀렸다 @someone"
 
     def fake_run(self, argv, input=None, cwd=None, env=None, timeout=None):
         self.cli.append(list(argv))
+        self.envs.append((list(argv), env))
+        downloaded = self.routes["repos/o/r/contents/.baseline/baseline.py"]
+        for arg in argv:  # GitHub에서 받은 파일은 어떤 명령의 인자로도 쓰지 않는다
+            try:
+                is_file = "\n" not in arg and Path(arg).is_file()
+            except OSError:
+                is_file = False
+            if is_file:
+                self.assertNotEqual(Path(arg).read_bytes(), downloaded)
+        if argv[:3] == ["gh", "auth", "token"]:
+            return 0, (self.token + "\n").encode(), b""
         if argv[0] == sys.executable:
+            self.assertEqual(argv[2], str(self.trusted))
             return 0, json.dumps({"head": HEAD, "grade": self.grade, "reasons": [],
                                   "review_tier": {"model": "무거움", "effort": "높음"}}).encode(), b""
         if argv[:3] == ["codex", "debug", "models"]:
             return 0, json.dumps({"models": [{"slug": "gpt-6.2-sol", "supported_reasoning_levels": [
                 "low", "medium", "high", "xhigh", "max", "ultra"]}]}).encode(), b""
         if argv[0] == "codex" and "exec" in argv:
-            if getattr(self, "codex_fails", False):
+            if getattr(self, "codex_fails", False) or "codex" in getattr(self, "failing", ()):
                 return 1, b"", b"boom"
             Path(argv[argv.index("-o") + 1]).write_text(json.dumps({"findings": [
-                {"path": "a.py", "line": 2, "severity": "P1", "axis": "Spec", "text": "b가 틀렸다 @someone",
+                {"path": "a.py", "line": 2, "severity": "P1", "axis": "Spec", "text": self.codex_text,
                  "evidence": "재현함"}], "model": "gpt-6.2-sol"}))
             return 0, b'{"type":"turn.started","model":"gpt-6.2-sol"}\n', b""
+        if argv[0] in getattr(self, "failing", ()) and ("-p" in argv or "exec" in argv):
+            return 1, b"", b"boom"
+        if argv[0] == "claude" and "-p" in argv:
+            return 0, json.dumps({"structured_output": {"findings": []}, "modelUsage": {"claude-opus-5-5": {}}}
+                                 ).encode(), b""
         if argv[0] == "agy" and "-p" in argv:
             return 0, json.dumps({"structured_output": {"findings": []}, "response": "x", "status": "ok",
                                  "usage": {}}).encode(), b""
@@ -391,7 +451,9 @@ class JobTests(unittest.TestCase):
         c = config(owners=["o"], tier_table=str(self.table), **over)
         self.gh = gh or FakeGH(self.routes)
         self.state = getattr(self, "state", {})
-        return cr.Job(c, self.state, self.gh, self.fake_run, lambda: self.clock[0], lambda m: None, "지시", dry)
+        self.logs = getattr(self, "logs", [])
+        return cr.Job(c, self.state, self.gh, self.fake_run, lambda: self.clock[0], self.logs.append, "지시", dry,
+                      (self.trusted, cr.sha256_file(self.trusted)))
 
     def stable(self):
         job = self.job()
@@ -432,7 +494,54 @@ class JobTests(unittest.TestCase):
         self.assertIn("무거움·effort medium(base)", payload["comments"][0]["body"])
         self.assertEqual(cr.reviewed_heads([{"user": {"login": "me"}, "body": payload["body"]}], "me"), [(HEAD, "done")])
         self.assertIn("implementer=anthropic", payload["body"])
+        self.assertIn("모델 검증 불가: CLI가 모델을 내지 않는다", payload["body"])
         self.assertEqual(self.job().run_once()[0], "o/r#1: 이미 끝남")
+
+    def test_preflight_runs_only_the_trusted_copy_with_a_minimal_env(self):
+        extra = {"GH_TOKEN": "x", "OPENAI_API_KEY": "y", "AWS_SECRET_ACCESS_KEY": "z", "GH_CONFIG_DIR": "/g"}
+        with mock.patch.dict(os.environ, extra), mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            self.assertIn("리뷰 올림", self.stable().run_once()[0])
+        preflights = [a for a in self.cli if a[0] == sys.executable]
+        self.assertEqual([a[2] for a in preflights], [str(self.trusted)])
+        base = {"PATH", "HOME", "USER", "LANG", "TMPDIR"}
+        for argv, env in self.envs:
+            gh_like = argv[0] in ("gh", sys.executable)
+            self.assertLessEqual(set(env), base | ({"GH_CONFIG_DIR", "XDG_CONFIG_HOME"} if gh_like else set()), argv)
+        self.assertTrue(any(env.get("GH_CONFIG_DIR") == "/g" for argv, env in self.envs if argv[0] == sys.executable))
+
+    def test_changed_trusted_copy_is_not_run(self):
+        job = self.stable()
+        self.trusted.write_bytes(b"# changed\n")
+        self.assertIn("preflight 다시(신뢰한 baseline.py 해시 불일치)", job.run_once()[0])
+        self.assertEqual([a for a in self.cli if a[0] == sys.executable], [])
+        self.assertEqual(self.gh.posts, [])
+
+    def test_secret_pattern_in_output_posts_nothing(self):
+        self.codex_text = "키가 보인다 ghp_" + "A" * 36
+        with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            result = self.stable().run_once()
+        self.assertIn("failed: 출력 검사 실패", result[0])
+        self.assertEqual(self.gh.posts, [])
+        self.assertEqual(self.state["prs"]["o/r#1"]["result"]["reason"], "출력 검사 실패")
+        self.assertFalse(any("ghp_" in line for line in self.logs))
+        self.assertTrue(any("github_token" in line for line in self.logs))
+
+    def test_gh_auth_token_value_in_output_posts_nothing_and_is_not_logged(self):
+        self.token = "plainTokenValue12345"
+        self.codex_text = f"값 {self.token} 이 있다"
+        with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            result = self.stable().run_once()
+        self.assertIn("failed: 출력 검사 실패", result[0])
+        self.assertEqual(self.gh.posts, [])
+        self.assertFalse(any(self.token in line for line in self.logs))
+        self.assertEqual(len([a for a in self.cli if a[:3] == ["gh", "auth", "token"]]), 1)
+
+    def test_secret_patterns(self):
+        for text in ("gho_" + "b" * 36, "github_pat_" + "c" * 40, "sk-proj-" + "d" * 40, "AKIA" + "E" * 16,
+                     "-----BEGIN OPENSSH PRIVATE KEY-----", "api_key = '" + "f0" * 20 + "'",
+                     "password: " + "Zm9v" * 10):
+            self.assertTrue(cr.secret_hits([text]), text)
+        self.assertEqual(cr.secret_hits(["head " + "a" * 40, cr.marker(HEAD, "codex", "openai", "done")]), [])
 
     def test_second_tool_only_when_first_fails_and_one_review(self):
         self.codex_fails = True
@@ -442,6 +551,30 @@ class JobTests(unittest.TestCase):
         self.assertIn("리뷰 올림(agy, 지적 0개)", result[0])
         self.assertEqual(len(self.gh.posts), 1)
         self.assertIn("건너뛴 도구 codex: 종료 코드 1", self.gh.posts[0][1]["body"])
+
+    def test_third_tool_runs_when_the_first_two_fail(self):
+        self.routes["repos/o/r/pulls/1/commits"] = [commit("fix")]
+        self.pr["head"]["ref"] = "fix"
+        self.failing = ("codex", "agy")
+        self.isolated = ["codex", "agy", "claude"]
+        with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            result = self.stable().run_once()
+        self.assertIn("리뷰 올림(claude, 지적 0개)", result[0])
+        ran = [a[0] for a in self.cli if a[0] in ("codex", "agy", "claude") and ("-p" in a or "exec" in a)]
+        self.assertEqual(ran, ["codex", "agy", "claude"])
+        self.assertEqual(len(self.gh.posts), 1)
+
+    def test_three_failing_tools_all_run_then_retry(self):
+        self.routes["repos/o/r/pulls/1/commits"] = [commit("fix")]
+        self.pr["head"]["ref"] = "fix"
+        self.failing = ("codex", "agy", "claude")
+        self.isolated = ["codex", "agy", "claude"]
+        with mock.patch.object(cr.shutil, "which", return_value="/bin/x"):
+            result = self.stable().run_once()
+        self.assertIn("도구 실패, 다음 실행에서 다시(1)", result[0])
+        ran = [a[0] for a in self.cli if a[0] in ("codex", "agy", "claude") and ("-p" in a or "exec" in a)]
+        self.assertEqual(ran, ["codex", "agy", "claude"])
+        self.assertEqual(self.gh.posts, [])
 
     def test_tool_not_in_isolated_tools_is_skipped_even_when_logged_in(self):
         job = self.job(priority=["agy"])  # isolated_tools 기본은 codex뿐
@@ -506,14 +639,31 @@ class GitHubTests(unittest.TestCase):
 class InstallTests(unittest.TestCase):
     def test_plists_pin_hashes_and_interval(self):
         paths = cr.default_paths("/Users/u")
-        plists = cr.build_plists(paths, "/s/cross_review.py", "1" * 64, "2" * 64, "/s/tier_refresh.py", "3" * 64, 600)
+        plists = cr.build_plists(paths, "/s/cross_review.py", "1" * 64, "2" * 64, "/s/tier_refresh.py", "3" * 64, 600,
+                                 "4" * 64)
         job = plists[cr.LABEL]
         self.assertEqual(job["ProgramArguments"], ["/usr/bin/python3", "-I", "/s/cross_review.py", "run", "--sha256",
-                                                   "1" * 64, "--prompt-sha256", "2" * 64])
+                                                   "1" * 64, "--prompt-sha256", "2" * 64, "--baseline-sha256", "4" * 64])
         self.assertEqual((job["StartInterval"], job["RunAtLoad"]), (600, True))
         self.assertTrue(job["EnvironmentVariables"]["PATH"].startswith("/opt/homebrew/bin:/Users/u/.local/bin"))
         self.assertIn("--lib-sha256", plists[cr.REFRESH_LABEL]["ProgramArguments"])
         plistlib.dumps(job)
+
+    def test_install_copies_the_trusted_baseline_and_pins_its_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = cr.default_paths(tmp)
+            cfg = Path(tmp) / "c.json"
+            table = Path(tmp) / "t.md"
+            table.write_text(TABLE, encoding="utf-8")
+            cfg.write_text(json.dumps({"owners": ["o"], "tier_table": str(table)}), encoding="utf-8")
+            args = mock.Mock(config=str(cfg))
+            with mock.patch("builtins.print"):
+                self.assertEqual(cr.cmd_install(args, run=lambda a, **k: (0, b"", b""), paths=paths), 0)
+            copied = paths["support"] / "baseline.py"
+            self.assertEqual(copied.read_bytes(), (ROOT / "baseline.py").read_bytes())
+            with open(paths["agents"] / f"{cr.LABEL}.plist", "rb") as f:
+                argv = plistlib.load(f)["ProgramArguments"]
+            self.assertEqual(argv[argv.index("--baseline-sha256") + 1], cr.sha256_file(copied))
 
     def test_run_refuses_a_changed_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -591,6 +741,20 @@ class TierRefreshTests(unittest.TestCase):
         edits, notes = tr.refresh_plan(cr, tiers(text), lists, {}, config())
         self.assertTrue(any("최상위 단계(xhigh)" in n for n in notes))
         self.assertEqual(edits, [])
+
+    def test_write_keeps_a_symlink_and_the_file_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real" / "model-tiers.md"
+            real.parent.mkdir()
+            real.write_text("old", encoding="utf-8")
+            os.chmod(real, 0o640)
+            link = Path(tmp) / "model-tiers.md"
+            link.symlink_to(real)
+            tr.write_table(link, "new")
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(real.read_text(encoding="utf-8"), "new")
+            self.assertEqual(real.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(len(list(real.parent.glob("model-tiers.md.*.bak"))), 1)
 
     def test_backup_keeps_ten(self):
         with tempfile.TemporaryDirectory() as tmp:

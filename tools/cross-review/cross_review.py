@@ -45,6 +45,9 @@ DEFAULT_CONFIG = {
     "model_list_commands": {"codex": ["codex", "debug", "models"], "cursor": ["cursor-agent", "models"],
                             "agy": ["agy", "models"]},
     "must_report_model": ["cursor"],
+    # 실제 모델을 읽는 CLI 출력 봉투의 최상위 필드. 모델이 쓴 구조화 출력·응답에서는 읽지 않는다.
+    # Codex·agy는 모델을 내지 않으므로 없다(모델 검증 불가).
+    "model_metadata": {"claude": ["modelUsage"], "cursor": ["model"], "grok": ["model"]},
     "isolated_tools": ["codex"],
     "families": {"anthropic": ["claude", "opus", "sonnet", "haiku", "fable"], "openai": ["gpt-", "o3", "o4", "codex-"],
                  "google": ["gemini"], "xai": ["grok"]},
@@ -92,7 +95,7 @@ DEFAULT_CONFIG = {
     "max_file_bytes": 100000,
     "cli_timeout_sec": 900,
     "max_rounds": 3,
-    "max_tools_per_head": 2,
+    "max_agy_prompt_bytes": 262144,
     "max_failed_runs": 3,
 }
 
@@ -166,6 +169,9 @@ def validate_config(config):
         for patterns in signal.values():
             for pattern in patterns:
                 re.compile(pattern)
+    bad = [t for t in config["model_metadata"] if t not in TOOLS]
+    if bad:
+        raise ConfigError(f"model_metadata에 모르는 도구: {bad}")
     if config["effort_base"] not in ("낮음", "보통", "높음") or config["effort_raised"] not in ("낮음", "보통", "높음"):
         raise ConfigError("effort_base·effort_raised는 낮음·보통·높음 중 하나다")
 
@@ -353,11 +359,21 @@ def risk_hits(reasons, paths, config):
     return hits
 
 
+TIER_ORDER = ("가벼움", "보통", "무거움")
+EFFORT_COLUMNS = ("낮음", "보통", "높음")
+FLOOR_TIER, FLOOR_EFFORT = "무거움", "보통"  # POLICY §3: 다른 모델 패밀리 리뷰의 바닥은 무거움·보통이다
+
+
+def at_least(value, floor, order):
+    return value if value in order and order.index(value) >= order.index(floor) else floor
+
+
 def effort_plan(report, files, config):
-    """preflight 보고와 변경 파일로 (모델 층, effort 열, 까닭)을 정한다."""
+    """preflight 보고와 변경 파일로 (모델 층, effort 열, 까닭)을 정한다. 층·effort는 바닥 아래로 내리지 않는다."""
     tier = (report.get("review_tier") or {}).get("model")
     if not tier:
         return None, None, "preflight에 리뷰 층이 없다"
+    tier = at_least(tier, FLOOR_TIER, TIER_ORDER)
     lines = sum(int(f.get("additions") or 0) + int(f.get("deletions") or 0) for f in files)
     hits = risk_hits(report.get("reasons") or [], [f.get("filename", "") for f in files], config)
     why = []
@@ -365,7 +381,8 @@ def effort_plan(report, files, config):
         why.append("risk:" + ",".join(hits))
     if lines >= config["large_diff_lines"]:
         why.append(f"lines:{lines}")
-    column = config["effort_raised"] if why else config["effort_base"]
+    base = at_least(config["effort_base"], FLOOR_EFFORT, EFFORT_COLUMNS)
+    column = at_least(config["effort_raised"], base, EFFORT_COLUMNS) if why else base
     return tier, column, ";".join(why) or "base"
 
 
@@ -383,8 +400,9 @@ def tool_rows(tool, tiers, config):
     return rows
 
 
-def pick_model(tool, tiers, config, excluded, lists, tier="무거움", column="보통", fallback_column=None):
-    """도구 하나의 (Choice, None) 또는 (None, 까닭)."""
+def pick_model(tool, tiers, config, excluded, lists, tier="무거움", column="보통"):
+    """도구 하나의 (Choice, None) 또는 (None, 까닭). 원하는 effort 열을 쓸 수 없으면 낮은 열로 내리지 않고
+    그 도구를 건너뛴다(다음 도구로 간다)."""
     rows = tool_rows(tool, tiers, config)
     if not rows:
         return None, "층 표 행 없음"
@@ -396,13 +414,9 @@ def pick_model(tool, tiers, config, excluded, lists, tier="무거움", column="�
             continue
         effort_row = tiers["efforts"]["rows"].get(row) or tiers["efforts"]["rows"].get(config["rows"][tool]) or {}
         levels = effort_levels(tool, template, lists)
-        effort, problem = None, None
-        for col in [column] + ([fallback_column] if fallback_column and fallback_column != column else []):
-            effort, problem = choose_effort(effort_row.get(col), levels, config)
-            if effort:
-                break
+        effort, problem = choose_effort(effort_row.get(column), levels, config)
         if not effort:
-            reason = problem
+            reason = f"effort {column}: {problem}"
             continue
         model = template.replace("<effort>", effort)
         family = family_of(model, config)
@@ -417,16 +431,15 @@ def pick_model(tool, tiers, config, excluded, lists, tier="무거움", column="�
             reason = problem
             continue
         return Choice(tool=tool, row=row, model=model, effort=effort, family=family,
-                      effort_in_model="<effort>" in template, column=col), None
+                      effort_in_model="<effort>" in template, column=column), None
     return None, reason
 
 
 def plan_tools(tiers, config, excluded, lists, tier, column):
     """우선순위대로 ([Choice], {도구: 건너뛴 까닭})."""
-    fallback = config["effort_base"] if column != config["effort_base"] else None
     choices, skipped = [], {}
     for tool in config["priority"]:
-        choice, reason = pick_model(tool, tiers, config, excluded, lists, tier, column, fallback)
+        choice, reason = pick_model(tool, tiers, config, excluded, lists, tier, column)
         if choice:
             choices.append(choice)
         else:
@@ -575,8 +588,13 @@ def build_comments(findings, right, tail):
 
 # ---------------------------------------------------------------- 실행기
 
-def child_env():
-    keep = ("PATH", "HOME", "USER", "LANG", "TMPDIR")
+CHILD_ENV = ("PATH", "HOME", "USER", "LANG", "TMPDIR")
+GH_ENV = ("GH_CONFIG_DIR", "XDG_CONFIG_HOME")  # gh가 자기 설정·로그인을 찾는 곳
+
+
+def child_env(gh=False):
+    """자식 프로세스 환경. 기본 다섯 개만 넘기고, gh(와 gh를 부르는 preflight)에는 gh 설정 위치만 더한다."""
+    keep = CHILD_ENV + (GH_ENV if gh else ())
     return {k: os.environ[k] for k in keep if k in os.environ}
 
 
@@ -605,7 +623,7 @@ class GitHub:
         if etag:
             argv += ["-H", f"If-None-Match: {etag}"]
         self.calls += 1
-        code, out, err = self.run(argv + [path], timeout=120)
+        code, out, err = self.run(argv + [path], env=child_env(gh=True), timeout=120)
         status, headers, body = parse_http(out)
         if status == 304:
             return 304, etag, None
@@ -630,7 +648,7 @@ class GitHub:
     def post(self, path, payload):
         self.calls += 1
         code, out, err = self.run(["gh", "api", "-X", "POST", path, "--input", "-"],
-                                  input=json.dumps(payload).encode(), timeout=120)
+                                  input=json.dumps(payload).encode(), env=child_env(gh=True), timeout=120)
         if code != 0:
             raise GhError(f"gh api POST {path}: {err.decode('utf-8', 'replace').strip()[:300]}")
         return json.loads(out or b"null")
@@ -656,9 +674,8 @@ def parse_http(out):
 # ---------------------------------------------------------------- CLI 호출
 
 SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["findings", "model"],
+    "type": "object", "additionalProperties": False, "required": ["findings"],
     "properties": {
-        "model": {"type": "string"},
         "findings": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "required": ["path", "line", "severity", "axis", "text", "evidence"],
@@ -764,25 +781,40 @@ def find_findings(value, depth=0):
     return None
 
 
-def find_models(value, depth=0):
-    """출력 메타데이터에 적힌 실제 모델 ID 후보(모델 자신이 쓴 findings의 model은 믿지 않는다)."""
-    found = []
-    if depth > 5:
-        return found
-    if isinstance(value, dict):
-        if isinstance(value.get("modelUsage"), dict):
-            found += list(value["modelUsage"])
-        for key, item in value.items():
-            if key == "findings":
+def envelope_values(text):
+    """CLI가 낸 JSON 봉투(출력 전체가 JSON 하나이거나 줄마다 JSON). 글 속에서 꺼낸 JSON은 넣지 않는다."""
+    text = text.strip()
+    try:
+        values = [json.loads(text)] if text else []
+    except ValueError:
+        values = []
+        for line in text.splitlines():
+            try:
+                values.append(json.loads(line))
+            except ValueError:
                 continue
-            if key == "model" and isinstance(item, str) and not isinstance(value.get("findings"), list):
+    return [v for v in values if isinstance(v, dict)]
+
+
+def find_models(tool, stdout, config):
+    """그 도구의 알려진 메타데이터 필드(봉투 최상위)에서만 실제 모델 ID 후보를 읽는다.
+    모델이 쓴 구조화 출력·응답·findings 안의 값은 읽지 않는다. 필드가 없는 도구는 빈 목록이다."""
+    fields = config["model_metadata"].get(tool) or []
+    found = []
+    for value in envelope_values(stdout):
+        if "findings" in value:
+            continue
+        for field in fields:
+            item = value.get(field)
+            if isinstance(item, dict):
+                found += [k for k in item if isinstance(k, str)]
+            elif isinstance(item, str):
                 found.append(item)
-            elif isinstance(item, (dict, list)):
-                found += find_models(item, depth + 1)
-    elif isinstance(value, list):
-        for item in value:
-            found += find_models(item, depth + 1)
     return list(dict.fromkeys(found))
+
+
+def model_verifiable(tool, config):
+    return bool(config["model_metadata"].get(tool))
 
 
 def model_check(choice, actual_models, config):
@@ -809,6 +841,9 @@ def model_check(choice, actual_models, config):
 
 def run_tool(choice, prompt, config, run):
     """({findings 데이터}, 실제 모델, None) 또는 (None, None, 까닭)."""
+    size = len(prompt.encode("utf-8"))
+    if choice["tool"] == "agy" and size > config["max_agy_prompt_bytes"]:
+        return None, None, f"프롬프트가 커서 건너뜀({size}바이트, 한도 {config['max_agy_prompt_bytes']})"
     work = Path(tempfile.mkdtemp(prefix="cr-work-"))
     aux = Path(tempfile.mkdtemp(prefix="cr-aux-"))
     try:
@@ -832,20 +867,45 @@ def run_tool(choice, prompt, config, run):
             if re.search(r"model .*(not|un)(available|supported|found)|invalid model|unknown model", text):
                 return None, None, "모델 거부/교체"
             return None, None, f"종료 코드 {code}"
-        values = json_values(out.decode("utf-8", "replace"))
+        stdout = out.decode("utf-8", "replace")
+        values = json_values(stdout)
         out_file = aux / "out.json"
         if out_file.exists():
             values = values + json_values(out_file.read_text(encoding="utf-8", errors="replace"))
         data = find_findings(values)
         if data is None:
             return None, None, "JSON 검증 실패"
-        actual, problem = model_check(choice, find_models(values), config)
+        actual, problem = model_check(choice, find_models(choice["tool"], stdout, config), config)
         if problem:
             return None, None, problem
         return data, actual, None
     finally:
         shutil.rmtree(work, ignore_errors=True)
         shutil.rmtree(aux, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- 올리기 전 출력 검사
+
+SECRET_PATTERNS = {
+    "github_token": r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}",
+    "github_pat": r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+    "openai_key": r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}",
+    "aws_key": r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+    "private_key": r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
+    "generic_secret": r"(?i)(?:api[_-]?key|access[_-]?key|secret|token|passw(?:or)?d)[A-Za-z0-9_\-]*[\"'\s]*[:=]\s*"
+                      r"[\"']?[A-Za-z0-9+/_\-]{32,}",
+}
+
+
+def secret_hits(texts, token=None):
+    """올릴 글에서 걸린 패턴 이름 목록. 걸린 값 자체는 돌려주지 않는다."""
+    hits = []
+    for name, pattern in SECRET_PATTERNS.items():
+        if any(re.search(pattern, t) for t in texts):
+            hits.append(name)
+    if token and len(token) >= 8 and any(token in t for t in texts):
+        hits.append("gh_auth_token")
+    return hits
 
 
 # ---------------------------------------------------------------- 프롬프트
@@ -886,11 +946,29 @@ def criteria_lines(body):
 # ---------------------------------------------------------------- 작업 본체
 
 class Job:
-    def __init__(self, config, state, gh, run, now, log, prompt_text, dry=False):
+    def __init__(self, config, state, gh, run, now, log, prompt_text, dry=False, baseline=None):
         self.config, self.state, self.gh, self.run, self.now = config, state, gh, run, now
         self.log, self.prompt_text, self.dry = log, prompt_text, dry
+        self.baseline = baseline  # (신뢰한 baseline.py 경로, sha256). GitHub에서 받은 코드는 돌리지 않는다
         self.lists = None
         self.posted = []
+        self._token = None
+
+    def gh_token(self):
+        """`gh auth token`의 값. 실행마다 한 번 읽고 로그에 쓰지 않는다."""
+        if self._token is None:
+            code, out, _ = self.run(["gh", "auth", "token"], env=child_env(gh=True), timeout=60)
+            self._token = out.decode("utf-8", "replace").strip() if code == 0 and out else ""
+        return self._token
+
+    def output_blocked(self, repo, number, entry, head, texts):
+        """올리기 전에 출력을 검사한다. 걸리면 아무것도 올리지 않고 상태에 실패로 남긴다."""
+        hits = secret_hits(texts, self.gh_token())
+        if not hits:
+            return None
+        self.log(f"{repo}#{number} head {head[:7]}: 출력 검사 실패({','.join(hits)}). 올리지 않는다")
+        entry["result"] = {"head": head, "status": "failed", "reason": "출력 검사 실패"}
+        return self.finish(entry, head, "failed: 출력 검사 실패")
 
     # 공통 ---------------------------------------------------------
     def me(self):
@@ -960,8 +1038,8 @@ class Job:
                 return "새 head, 안정 대기"
         if not self.dry and self.now() - entry["first_seen"] < self.config["stable_sec"]:
             return "head 안정 대기"
-        baseline = self.gh.get(f"repos/{repo}/contents/.baseline/baseline.py?ref={pr['base']}", raw=True)[2]
-        if baseline is None:
+        # 있는지만 본다. 받은 내용은 돌리지 않는다(preflight는 설치한 신뢰본으로 돈다).
+        if self.gh.get(f"repos/{repo}/contents/.baseline/baseline.py?ref={pr['base']}", raw=True)[2] is None:
             return self.finish(entry, head, "repo-baseline 저장소 아님")
         _, _, reviews = self.gh.get(f"repos/{repo}/pulls/{number}/reviews?per_page=100")
         marks = reviewed_heads(reviews, self.me())
@@ -970,7 +1048,7 @@ class Job:
         done_heads = list(dict.fromkeys(h for h, s in marks if s == "done"))
         if len(done_heads) >= self.config["max_rounds"]:
             return self.finish(entry, head, "라운드 한도")
-        report, why = self.preflight(pr["url"], baseline)
+        report, why = self.preflight(pr["url"])
         if report is None:
             if why == "비밀값 파일":
                 return self.finish(entry, head, why)
@@ -982,13 +1060,20 @@ class Job:
             return self.finish(entry, head, f"대상 아님(등급 {report.get('grade')})")
         return self.review(repo, number, pr, entry, report, done_heads[-1] if done_heads else None)
 
-    def preflight(self, url, baseline):
+    def preflight(self, url):
+        """설치 때 복사한 신뢰본 baseline.py만 돌린다. 해시가 다르면 돌리지 않는다."""
+        if not self.baseline:
+            return None, "신뢰한 baseline.py 없음"
+        script, expected = self.baseline
+        try:
+            if sha256_file(script) != expected:
+                return None, "신뢰한 baseline.py 해시 불일치"
+        except OSError:
+            return None, "신뢰한 baseline.py 없음"
         folder = Path(tempfile.mkdtemp(prefix="cr-pf-"))
         try:
-            script = folder / "baseline.py"
-            script.write_bytes(baseline)
             code, out, _ = self.run([sys.executable, "-I", str(script), "review-preflight", url, "--json"],
-                                    cwd=str(folder), timeout=600)
+                                    cwd=str(folder), env=child_env(gh=True), timeout=600)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         if code == 1:
@@ -1031,10 +1116,9 @@ class Job:
         state_login = self.state.setdefault("login", {})
         prompt = build_prompt(self.prompt_text, self.review_md(repo, pr["base"]), criteria_lines(pr.get("body")),
                               prompt_files, contents)
+        # 고른 도구를 쓸 수 없거나 실패할 때만 다음 도구로 간다. 우선순위 끝까지 간다.
         tried = 0
         for choice in choices:
-            if tried >= self.config["max_tools_per_head"]:
-                break
             problem = self.login_problem(choice["tool"], state_login)
             if problem:
                 skipped[choice["tool"]] = problem
@@ -1133,6 +1217,9 @@ class Job:
         body = "\n".join(lines) + "\n\n" + marker(head, None, None, status, **meta)
         if self.dry:
             return f"{status}: {'; '.join(reasons)}"
+        blocked = self.output_blocked(repo, number, entry, head, [body])
+        if blocked:
+            return blocked
         if self.head_changed(repo, number, head):
             entry.pop("head", None)
             return "게시 직전 head 바뀜"
@@ -1141,7 +1228,12 @@ class Job:
         return self.finish(entry, head, status)
 
     def post(self, repo, number, entry, head, choice, actual, findings, dropped, right, skipped, notes, meta, scope):
-        model = actual or f"요청 {choice['model']}, 실제 미확인"
+        if actual:
+            model = actual
+        elif model_verifiable(choice["tool"], self.config):
+            model = f"요청 {choice['model']}, 실제 미확인"
+        else:
+            model = f"요청 {choice['model']}, 모델 검증 불가: CLI가 모델을 내지 않는다"
         tail = (f"다른 모델 패밀리 리뷰 · {choice['tool']} ({model}) · {meta['tier']}·effort {choice['effort']}"
                 f"({meta['why']}) · head {head[:7]} · 판정 전 지적이다. 조율 세션이 "
                 f"`review-report --thread <id>=<판정>`으로 판정한다.")
@@ -1152,6 +1244,9 @@ class Job:
         lines += [f"- 건너뛴 도구 {t}: {why}" for t, why in skipped.items() if t != choice["tool"]]
         body = "\n".join(lines) + "\n\n" + marker(head, choice["tool"], choice["family"], "done",
                                                     effort=choice["effort"], **meta)
+        blocked = self.output_blocked(repo, number, entry, head, [body] + [c["body"] for c in comments])
+        if blocked:
+            return blocked
         if self.head_changed(repo, number, head):
             entry.pop("head", None)
             return "게시 직전 head 바뀜"
@@ -1235,17 +1330,27 @@ def sha256_file(path):
 
 # ---------------------------------------------------------------- 설치
 
+INSTALLED = ("cross_review.py", "tier_refresh.py", "prompt.md", "baseline.py")
+SOURCE_BASELINE = HERE.parent.parent / "baseline.py"  # 저장소 checkout의 baseline.py(도구와 같은 commit)
+
+
+def trusted_baseline():
+    """설치 폴더면 그 복사본, 저장소 checkout(dry-run)이면 저장소 루트의 baseline.py."""
+    installed = HERE / "baseline.py"
+    return installed if installed.is_file() else SOURCE_BASELINE
+
+
 def launchd_path(home):
     return f"/opt/homebrew/bin:{home}/.local/bin:/usr/local/bin:/usr/bin:/bin"
 
 
-def build_plists(paths, script, script_sha, prompt_sha, refresh, refresh_sha, interval):
+def build_plists(paths, script, script_sha, prompt_sha, refresh, refresh_sha, interval, baseline_sha):
     home = str(paths["home"])
     common = {"ProcessType": "Background", "LowPriorityIO": True, "Nice": 10,
               "StandardOutPath": str(paths["launchd_log"]), "StandardErrorPath": str(paths["launchd_log"]),
               "EnvironmentVariables": {"PATH": launchd_path(home), "LANG": "en_US.UTF-8"}}
     job = {"Label": LABEL, "ProgramArguments": ["/usr/bin/python3", "-I", str(script), "run", "--sha256", script_sha,
-                                                "--prompt-sha256", prompt_sha],
+                                                "--prompt-sha256", prompt_sha, "--baseline-sha256", baseline_sha],
            "StartInterval": int(interval), "RunAtLoad": True, **common}
     weekly = {"Label": REFRESH_LABEL,
               "ProgramArguments": ["/usr/bin/python3", "-I", str(refresh), "--sha256", refresh_sha, "--lib-sha256",
@@ -1260,12 +1365,14 @@ def cmd_install(args, run=subprocess_runner, paths=None):
     problems = []
     if sys.version_info < (3, 9):
         problems.append("python3가 3.9보다 낮다")
-    if run(["gh", "auth", "status"], timeout=60)[0] != 0:
+    if run(["gh", "auth", "status"], env=child_env(gh=True), timeout=60)[0] != 0:
         problems.append("gh auth status 실패")
     try:
         read_tiers(config["tier_table"])
     except TierError as error:
         problems.append(str(error))
+    if not SOURCE_BASELINE.is_file():
+        problems.append(f"신뢰한 baseline.py가 없다: {SOURCE_BASELINE}")
     if problems:
         print("install: " + "; ".join(problems), file=sys.stderr)
         return 1
@@ -1274,16 +1381,19 @@ def cmd_install(args, run=subprocess_runner, paths=None):
         login = config["login_commands"].get(tool)
         state = "CLI 없음" if not shutil.which(binary) else (
             "확인 명령 없음(첫 호출에서 판정)" if not login else
-            ("로그인됨" if run(list(login), timeout=60)[0] == 0 else "로그인 안 됨"))
+            ("로그인됨" if run(list(login), env=child_env(), timeout=60)[0] == 0 else "로그인 안 됨"))
         print(f"{tool}: {state}")
     support = paths["support"]
     support.mkdir(parents=True, exist_ok=True)
     os.chmod(support, 0o700)
     for name in ("cross_review.py", "tier_refresh.py", "prompt.md"):
         shutil.copyfile(HERE / name, support / name)
-    shas = {name: sha256_file(support / name) for name in ("cross_review.py", "tier_refresh.py", "prompt.md")}
+    # preflight는 이 저장소 checkout(도구와 같은 commit)의 baseline.py 복사본만 돌린다.
+    shutil.copyfile(SOURCE_BASELINE, support / "baseline.py")
+    shas = {name: sha256_file(support / name) for name in INSTALLED}
     plists = build_plists(paths, support / "cross_review.py", shas["cross_review.py"], shas["prompt.md"],
-                          support / "tier_refresh.py", shas["tier_refresh.py"], config["interval_sec"])
+                          support / "tier_refresh.py", shas["tier_refresh.py"], config["interval_sec"],
+                          shas["baseline.py"])
     paths["agents"].mkdir(parents=True, exist_ok=True)
     paths["launchd_log"].parent.mkdir(parents=True, exist_ok=True)
     uid = os.getuid()
@@ -1303,7 +1413,7 @@ def cmd_uninstall(args, run=subprocess_runner, paths=None):
     for label in (LABEL, REFRESH_LABEL):
         run(["launchctl", "bootout", f"gui/{uid}/{label}"], timeout=60)
         (paths["agents"] / f"{label}.plist").unlink(missing_ok=True)
-    for name in ("cross_review.py", "tier_refresh.py", "prompt.md"):
+    for name in INSTALLED:
         (paths["support"] / name).unlink(missing_ok=True)
     if args.purge:
         shutil.rmtree(paths["support"], ignore_errors=True)
@@ -1341,6 +1451,18 @@ def cmd_run(args, run=subprocess_runner, paths=None, now=time.time, dry=False):
         if args.prompt_sha256 and sha256_file(HERE / "prompt.md") != args.prompt_sha256:
             log("run: prompt.md의 sha256이 설치 때와 다르다. 아무것도 하지 않는다")
             return 1
+    baseline_path = trusted_baseline()
+    baseline_sha = getattr(args, "baseline_sha256", None)
+    if not dry and args.sha256 and not baseline_sha:
+        log("run: --baseline-sha256이 없다. install을 다시 돌린다")
+        return 1
+    try:
+        actual_sha = sha256_file(baseline_path)
+    except OSError:
+        actual_sha = None
+    if baseline_sha and actual_sha != baseline_sha:
+        log("run: baseline.py의 sha256이 설치 때와 다르다. 아무것도 하지 않는다")
+        return 1
     lock = acquire_lock(paths["lock"]) if not dry else True
     if not lock:
         log("run: 다른 run이 돈다")
@@ -1348,7 +1470,8 @@ def cmd_run(args, run=subprocess_runner, paths=None, now=time.time, dry=False):
     try:
         config = load_config(args.config or paths["config"])
         state = load_state(paths["state"])
-        job = Job(config, state, GitHub(run), run, now, log, (HERE / "prompt.md").read_text(encoding="utf-8"), dry)
+        job = Job(config, state, GitHub(run), run, now, log, (HERE / "prompt.md").read_text(encoding="utf-8"), dry,
+                  (baseline_path, actual_sha) if actual_sha else None)
         results = job.run_once()
         for line in results:
             (print if dry else log)(line)
@@ -1374,6 +1497,7 @@ def main(argv=None):
     run_parser = sub.add_parser("run", help="launchd가 부른다")
     run_parser.add_argument("--sha256")
     run_parser.add_argument("--prompt-sha256")
+    run_parser.add_argument("--baseline-sha256")
     sub.add_parser("dry-run", help="대상과 고를 도구만 출력한다. CLI를 부르지 않고 쓰지 않는다")
     sub.add_parser("install", help="복사하고 launchd에 등록한다")
     uninstall = sub.add_parser("uninstall", help="launchd에서 빼고 복사본을 지운다")
@@ -1383,7 +1507,7 @@ def main(argv=None):
     if args.command == "run":
         return cmd_run(args)
     if args.command == "dry-run":
-        args.sha256 = args.prompt_sha256 = None
+        args.sha256 = args.prompt_sha256 = args.baseline_sha256 = None
         return cmd_run(args, dry=True)
     if args.command == "install":
         return cmd_install(args)
