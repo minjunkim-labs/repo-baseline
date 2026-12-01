@@ -2675,6 +2675,16 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual(code, 0 if ready else 1, out)
             self.assertEqual("Review 칸에 없다" in out, not ready, out)
 
+    def test_a_short_sha_that_names_two_later_commits_covers_neither(self):
+        reviewed, twin = "b" * 40, HEAD[:7] + "0" * 33
+        for line, ready in ((f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n", False),
+                            (f"재리뷰 예외: {HEAD} 문서만 고쳤다\n재리뷰 예외: {twin} 문서만 고쳤다\n", True)):
+            gh = self.hard(reviewed=reviewed)
+            gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": [{"sha": twin}, {"sha": HEAD}]}
+            gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", "외부 리뷰 판정: 없음\n" + line)
+            code, out = self.status(gh)
+            self.assertEqual(code, 0 if ready else 1, out)
+
     def test_more_threads_than_one_page_is_an_error_not_ready(self):
         gh = self.resolved(self.gh())
         gh.thread_total = 101
@@ -2732,9 +2742,9 @@ class ReviewReportTests(unittest.TestCase):
         os.unlink(f.name)
         return code, out.getvalue()
 
-    def gh(self):
+    def gh(self, changes=None):
         tree = core_tree()
-        gh = EnqueueGitHub(tree, dict(tree, **{"src/app.py": b"x\n"}), body=self.BODY)
+        gh = EnqueueGitHub(tree, dict(tree, **(changes or {"src/app.py": b"x\n"})), body=self.BODY)
         gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}}]
         old = {"user": {"login": "coderabbitai[bot]", "type": "Bot"}, "created_at": "2026-01-01T00:05:00Z"}
         gh.extra["repos/o/r/pulls/7/comments"] = [dict(old, id=5), dict(old, id=9, in_reply_to_id=5)]
@@ -2755,8 +2765,8 @@ class ReviewReportTests(unittest.TestCase):
     HARD = ("리뷰어(구현과 다른 컨텍스트): 새 세션\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 어려움\n"
             "고친 것: 없음\n남은 지적: 없음\n")
 
-    def hard(self, commits=(HEAD,), status="ahead", grade="어려움"):
-        gh = self.gh()
+    def hard(self, commits=(HEAD,), status="ahead", grade="어려움", changes=None):
+        gh = self.gh(changes)
         gh.body = ("## Summary\n완료 기준: x\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
                    + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
         gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
@@ -2768,21 +2778,23 @@ class ReviewReportTests(unittest.TestCase):
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
         report = self.HARD.format(head=self.REVIEWED)
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + report + f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n"
-                         "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + report + f"재리뷰 예외: {HEAD} 문서만 고쳤다\n"
+                         "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
         code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
-        self.assertIn(f"재리뷰 예외: {HEAD[:7]} 리뷰 지적 1을 그대로 고쳤다\n", gh.body)
+        self.assertIn(f"재리뷰 예외: {HEAD} 리뷰 지적 1을 그대로 고쳤다\n", gh.body)
         import baseline as b
         self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)  # still the head the reviewer saw
 
     def test_an_exception_is_refused_unless_every_later_commit_of_a_hard_pr_has_one(self):
-        other = "e" * 40
+        other, twin = "e" * 40, HEAD[:7] + "0" * 33  # twin: a different commit with the same first 7 characters
         for gh, given, reason in (
                 (self.hard(commits=(other, HEAD)), [f"{HEAD[:7]}=문서"], f"빠진 커밋: {other[:7]}"),
                 (self.hard(), [f"{other[:7]}=문서", f"{HEAD[:7]}=문서"], f"--exception {other[:7]}는 리뷰한 head 뒤 커밋이 아니다"),
-                (self.hard(grade="쉬움"), [f"{HEAD[:7]}=문서"], "「등급: 어려움」 PR만"),
+                (self.hard(), [f"{twin}=문서"], f"--exception {twin}는 리뷰한 head 뒤 커밋이 아니다"),
+                (self.hard(commits=(twin, HEAD)), [f"{HEAD[:7]}=문서"], "커밋 2개와 겹친다"),
+                (self.hard(grade="쉬움"), [f"{HEAD[:7]}=문서"], "어려움 PR만"),
                 (self.hard(status="diverged"), [f"{HEAD[:7]}=문서"], "조상이 아니다")):
             body = gh.body
             code, out = self.exception(gh, *[x for g in given for x in ("--exception", g)])
@@ -2790,10 +2802,31 @@ class ReviewReportTests(unittest.TestCase):
             self.assertIn(reason, out)
             self.assertEqual((gh.body, gh.writes), (body, []), out)
 
+    def test_an_exception_follows_the_diff_grade_like_review_status(self):
+        gh = self.hard(grade="쉬움", changes={".github/workflows/x.yml": b"x\n"})  # the report says 쉬움, the diff is 어려움
+        code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
+
+    def test_an_exception_does_not_write_over_a_report_written_during_the_run(self):
+        gh = self.hard()
+        newer = gh.body.replace("새 세션", "다른 새 세션")
+        answer = gh.answer
+
+        def rewrite(path):  # another review-report writes a report while this one compares the commits
+            if "/compare/" in path:
+                gh.body = newer
+            return answer(path)
+        gh.answer = rewrite
+        code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
+        self.assertEqual(code, 1, out)
+        self.assertIn("실행 중에 Review 칸이 바뀌었다", out)
+        self.assertEqual((gh.body, gh.writes), (newer, []))
+
     def test_file_and_exception_go_alone(self):
         gh = self.hard()
         for extra in ((), ("--file", "x.md", "--exception", f"{HEAD[:7]}=문서"), ("--exception", "zzz=문서"),
-                      ("--exception", f"{HEAD[:7]}=")):
+                      ("--exception", f"{HEAD[:7]}="), ("--exception", f"{HEAD[:7]}=문서", "--exception", f"{HEAD[:7]}=또")):
             code, out = self.exception(gh, *extra)
             self.assertEqual(code, 2, (extra, out))
         self.assertEqual(gh.writes, [])
