@@ -109,7 +109,7 @@ class InitCheckTests(unittest.TestCase):
         self.assertIn(".claude/skills/tdd/SKILL.md", skills)
         self.assertEqual([rel for rel in written if rel not in skills], [
             ".baseline/baseline.json", ".baseline/baseline.py", ".baseline/commands.json",
-            ".claude/hooks/allow_enqueue.py", ".claude/hooks/check.py", ".claude/settings.json",
+            ".claude/agents/comment-sicko.md", ".claude/hooks/allow_enqueue.py", ".claude/hooks/check.py", ".claude/settings.json",
             ".gitattributes", ".github/pull_request_template.md", ".gitignore", ".mise.toml", "AGENTS.md", "CLAUDE.md",
             "REVIEW.md",
             "docs/agents/LICENSE", "docs/agents/domain.md", "docs/agents/issue-tracker.md",
@@ -308,6 +308,14 @@ class InitCheckTests(unittest.TestCase):
         self.assertCheck(0)
         (self.repo / ".claude/skills/tdd/extra.md").write_text("x\n", encoding="utf-8")
         self.assertCheck(1, ".claude/skills/tdd/extra.md: 이 판의 스킬 사본에 없는 파일이다")
+
+    def test_an_agent_copy_is_managed_and_a_project_agent_passes(self):
+        self.init()
+        (self.repo / ".claude/agents/mine.md").write_text("mine\n", encoding="utf-8")
+        self.assertCheck(0)
+        with (self.repo / ".claude/agents/comment-sicko.md").open("a", encoding="utf-8") as f:
+            f.write("x\n")
+        self.assertCheck(1, ".claude/agents/comment-sicko.md: 파일이 이 판과 다르다")
 
     def test_a_linked_skill_copy_fails_without_walking_the_link(self):
         self.init()
@@ -1058,6 +1066,10 @@ class SourceTests(unittest.TestCase):
         for name in lock["skills"]:
             self.assertIn(f"{name}/SKILL.md", managed)
             self.assertIn(f"{name}/LICENSE", managed)
+        for bad in ({"source": "nope", "path": "a.md"}, {"source": "pstack", "path": "../a.md"}, {"source": "pstack", "path": "a"}):
+            self.assertTrue(b.lock_problems(dict(lock, agents={"x": bad})), bad)
+        agents = sorted(rel for rel in b.MANAGED if rel.startswith(b.AGENT_COPIES))
+        self.assertEqual(agents, sorted(f"{b.AGENT_COPIES}{name}.md" for name in lock.get("agents", {})))
 
     def test_core_agents_md_shows_the_default_commands(self):
         import baseline as b
@@ -3421,7 +3433,8 @@ class SkillsBumpTests(unittest.TestCase):
              "s/grill/SKILL.md": b"grill 1\n", "s/grilling/SKILL.md": b"grilling 1\n",
              "s/grilling/old.md": b"old\n", "s/other/SKILL.md": b"other\n"}
         self.gh.commit("m/s", "1" * 40, 60, m, tag="v1.0.0")
-        p = {"pstack/LICENSE": b"MIT p\n", "pstack/plugin.json": plugin("0.1.0"), "pstack/skills/blast/SKILL.md": b"b1\n"}
+        p = {"pstack/LICENSE": b"MIT p\n", "pstack/plugin.json": plugin("0.1.0"), "pstack/skills/blast/SKILL.md": b"b1\n",
+             "pstack/agents/sicko.md": b"sicko 1\n"}
         self.gh.commit("c/p", "a" * 40, 60, p)
         self.lock = {
             "sources": {
@@ -3432,7 +3445,8 @@ class SkillsBumpTests(unittest.TestCase):
             "skills": {
                 "grill": {"source": "m", "path": "s/grill", "requires": ["grilling"]},
                 "grilling": {"source": "m", "path": "s/grilling", "requires": []},
-                "blast": {"source": "p", "path": "pstack/skills/blast", "requires": []}}}
+                "blast": {"source": "p", "path": "pstack/skills/blast", "requires": []}},
+            "agents": {"sicko": {"source": "p", "path": "pstack/agents/sicko.md"}}}
         self.write_lock()
         self.git("init", "-q")
         code, out = self.bump()  # the copies of the pins
@@ -3498,6 +3512,22 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertEqual((lock["commit"], lock["version"]), ("b" * 40, "0.2.0"))
         self.assertEqual(self.read("skills/blast/SKILL.md"), b"b2\n")
         self.assertEqual(self.read(".claude/skills/blast/LICENSE"), b"MIT p\n")
+
+    def test_an_agent_moves_with_its_source_pin(self):
+        files = dict(self.gh.trees["c/p", "a" * 40])
+        self.gh.commit("c/p", "b" * 40, 10, dict(files, **{"pstack/agents/sicko.md": b"sicko 2\n"}))
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read("core/.claude/agents/sicko.md"), b"sicko 2\n")
+        self.assertEqual(self.read(".claude/agents/sicko.md"), b"sicko 2\n")
+        self.assertIsNone(self.read("skills/sicko.md"))
+        self.assertEqual(self.b.embedded_managed(self.read("baseline.py"))[".claude/agents/sicko.md"],
+                         {"sha256": self.b.sha256(b"sicko 2\n")})
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "bump")
+        (self.root / "core/.claude/agents/sicko.md").write_bytes(b"edited\n")
+        code, out = self.bump("--check")  # an edited copy is found at the pin
+        self.assertEqual(code, 1, out)
 
     def test_a_commit_source_never_goes_back(self):
         self.lock["sources"]["p"]["commit"] = "b" * 40

@@ -1,4 +1,10 @@
 {
+  "agents": {
+    "comment-sicko": {
+      "path": "pstack/agents/comment-sicko.md",
+      "source": "pstack"
+    }
+  },
   "skills": {
     "architect": {
       "path": "pstack/skills/architect",
