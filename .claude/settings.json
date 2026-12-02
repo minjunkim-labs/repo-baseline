@@ -8,7 +8,7 @@
               "-I",
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py",
               "--sha256",
-              "c1d48cf36c3f53dd614e96e4a2733349f92b6af7a2782df261015d3a7ab6e868"
+              "31efe286d2ecafc1df7259cfafebfe55f8c25b666f1fb0241727116b97d94c30"
             ],
             "command": "python3",
             "timeout": 15,
@@ -65,6 +65,14 @@
       "Bash(gh api *-XDELETE*)",
       "Bash(gh api *--method DELETE*)",
       "Bash(gh api *--method=DELETE*)",
+      "Bash(gh api *X DELETE*)",
+      "Bash(gh api *XDELETE*)",
+      "Bash(gh api *X=DELETE*)",
+      "Bash(gh api *X delete*)",
+      "Bash(gh api *Xdelete*)",
+      "Bash(gh api *X=delete*)",
+      "Bash(gh api *--method delete*)",
+      "Bash(gh api *--method=delete*)",
       "Bash(gh secret *)",
       "Bash(gh repo edit *)",
       "Bash(gh repo delete *)",
@@ -73,7 +81,19 @@
       "Bash(gh api *mergePullRequest*)",
       "Bash(gh api *enqueuePullRequest*)",
       "Bash(gh api *enablePullRequestAutoMerge*)",
-      "Bash(*baseline.py*github*apply*)"
+      "Bash(*baseline.py*github*apply*)",
+      "Bash(gh api *=@*.env*)",
+      "Bash(gh api *=@*.pem*)",
+      "Bash(gh api *=@*.key*)",
+      "Bash(gh api *=@*.p12*)",
+      "Bash(gh api *=@*.ssh/*)",
+      "Bash(gh api *=@*.aws/*)",
+      "Bash(gh api *--input*.env*)",
+      "Bash(gh api *--input*.pem*)",
+      "Bash(gh api *--input*.key*)",
+      "Bash(gh api *--input*.p12*)",
+      "Bash(gh api *--input*.ssh/*)",
+      "Bash(gh api *--input*.aws/*)"
     ]
   }
 }
