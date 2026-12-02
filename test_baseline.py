@@ -2720,6 +2720,137 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn("base가 other로 바뀌었다", out)
 
 
+class CrossReviewTests(unittest.TestCase):
+    CLAUDE = "x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
+
+    def gh(self, changes=None, messages=(CLAUDE,), bot_author=False, author="owner"):
+        tree = core_tree()
+        gh = EnqueueGitHub(tree, dict(tree, **(changes or {".mcp.json": b"{}\n"})), author=author)
+        gh.extra["user"] = {"login": "owner"}
+        commits = [{"sha": "e" * 39 + str(i), "author": {"login": "app[bot]", "type": "Bot"} if bot_author else {"login": "owner"},
+                    "commit": {"message": m, "author": {"name": "Min", "email": "min@example.com"},
+                               "committer": {"date": "2026-01-01T00:00:00Z"}}} for i, m in enumerate(messages)]
+        commits.append({"sha": HEAD, "author": {"login": "owner"}, "commit": {
+            "message": "fix", "author": {"name": "Min", "email": "min@example.com"}, "committer": {"date": "2026-01-01T00:30:00Z"}}})
+        orig = gh.answer
+        gh.answer = lambda path: commits if path.split("?")[0] == "repos/o/r/pulls/7/commits" and "page=1" in path else orig(path)
+        gh.commits.update({c["sha"]: [] for c in commits[:-1]})  # preflight reads each commit's files
+        return gh
+
+    def run_cmd(self, gh, *argv):
+        import baseline as b
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        out = StringIO()
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
+                redirect_stdout(out), redirect_stderr(out):
+            code = b.main([argv[0], PR_URL, *argv[1:]])
+        return code, out.getvalue()
+
+    def cross(self, gh, app="codex", *extra):
+        return self.run_cmd(gh, "cross-review", "--app", app, "--why", "Claude가 구현해 OpenAI로 본다", *extra)
+
+    def posts(self, gh):
+        return [w for w in gh.writes if w[:2] == ("POST", "repos/o/r/issues/7/comments")]
+
+    def test_refuses_a_pr_that_is_not_hard(self):
+        gh = self.gh(changes={"src/app.py": b"x\n"})
+        code, out = self.cross(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("쉬움 등급이다", out)
+        self.assertEqual(self.posts(gh), [])
+
+    def test_posts_one_trigger_with_the_marker_for_another_family(self):
+        gh = self.gh()
+        code, out = self.cross(gh)
+        self.assertEqual(code, 0, out)
+        (_, _, sent), = self.posts(gh)
+        body = sent["body"]
+        first, blank, marker = body.split("\n")
+        self.assertEqual((first, blank), ("@codex review", ""))
+        self.assertEqual(marker, f'<!-- baseline:cross-review head={HEAD} app=codex effort=- implementers=anthropic '
+                                 'why="Claude가 구현해 OpenAI로 본다" -->')
+        import baseline as b
+        self.assertEqual(b.cross_reviews_on(HEAD, "9", [{"id": 1, "body": body, "user": {"login": "x[bot]"}}], []),
+                         {"codex": "표시 댓글 1"})
+
+    def test_dry_run_prints_without_posting(self):
+        gh = self.gh()
+        code, out = self.cross(gh, "gemini", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("/gemini review\n\n<!-- baseline:cross-review", out)
+        self.assertEqual(self.posts(gh), [])
+
+    def test_refuses_the_implementers_family(self):
+        gh = self.gh(messages=("x\n\nCo-authored-by: Codex <codex@openai.com>",))
+        code, out = self.cross(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("구현자 패밀리(openai)", out)
+        for app in ("cursor", "gemini"):  # cursor: Bugbot may run an OpenAI model
+            code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Codex <codex@openai.com>",)), app, "--dry-run")
+            self.assertEqual(code, 1 if app == "cursor" else 0, out)
+
+    def test_an_unknown_implementer_family_posts_nothing(self):
+        for kwargs in ({"messages": ("x",), "bot_author": True},
+                       {"messages": ("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>",)}):
+            gh = self.gh(**kwargs)
+            code, out = self.cross(gh)
+            self.assertEqual(code, 1, out)
+            self.assertIn("구현자 패밀리를 알 수 없다", out)
+            self.assertEqual(self.posts(gh), [])
+        code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\nModel: x\n"
+                                                 "Generated-By: Cursor (Gemini 3 Pro)",)), "codex", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=google", out)
+        code, out = self.cross(self.gh(messages=("x",)), "codex", "--dry-run")  # a person's commit adds no family
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=-", out)
+
+    def test_effort_only_below_the_top_for_an_app_that_takes_one(self):
+        for app, effort, code in (("codex", "low", 1), ("cursor", "high", 1), ("cursor", "low", 0)):
+            gh = self.gh(messages=("x\n\nCo-authored-by: Gemini <g@google.com>",))
+            got, out = self.cross(gh, app, "--effort", effort, "--dry-run")
+            self.assertEqual(got, code, out)
+
+    def test_cursor_only_on_a_pr_the_gh_account_opened(self):
+        code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Gemini <g@google.com>",), author="helper"), "cursor")
+        self.assertEqual(code, 1, out)
+        self.assertIn("gh 계정(owner)이 연 PR", out)
+
+    def test_one_app_per_head(self):
+        bot = {"login": "gemini-code-assist[bot]", "type": "Bot"}
+        cases = {"repos/o/r/issues/7/comments": [{"id": 3, "body": "/gemini review", "created_at": "2026-01-01T01:00:00Z",
+                                                  "user": {"login": "owner"}}],
+                 "repos/o/r/pulls/7/reviews": [{"id": 4, "commit_id": HEAD, "user": bot, "state": "COMMENTED"}]}
+        for route, items in cases.items():
+            gh = self.gh()
+            gh.extra[route] = items
+            code, out = self.cross(gh)
+            self.assertEqual(code, 0, out)
+            self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
+            self.assertEqual(self.posts(gh), [])
+        gh = self.gh()  # a trigger for an older head does not count
+        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "body": "/gemini review", "created_at": "2026-01-01T00:10:00Z",
+                                                    "user": {"login": "owner"}}]
+        code, out = self.cross(gh)
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+
+    def test_review_status_blocks_two_apps_on_one_head(self):
+        gh = self.gh()
+        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 3, "body": "@codex review", "created_at": "2026-01-01T01:00:00Z", "user": {"login": "owner"}}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertNotIn("둘 이상", out)
+        gh.extra["repos/o/r/pulls/7/reviews"] = [
+            {"id": 4, "commit_id": HEAD, "user": {"login": "cursor[bot]", "type": "Bot"}, "state": "COMMENTED"}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 1, out)
+        self.assertIn("다른 모델 패밀리 리뷰가 head에 둘 이상이다: codex(트리거 댓글 3), cursor(리뷰 4)", out)
+        self.assertIn("병합 준비: 아니요", out)
+
+
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
     BODY = "## Summary\n완료 기준: x\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"

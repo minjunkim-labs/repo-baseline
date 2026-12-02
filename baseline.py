@@ -2087,7 +2087,10 @@ def cmd_review_status(args):
             raise OSError(f"실행 중에 head가 {pr['head']['sha']}로 바뀌었다. 다시 실행한다")
         if pr["base"]["ref"] != report["base_branch"] or pr["base"]["sha"] != report["base"]:
             raise OSError(f"실행 중에 base가 {pr['base']['ref']}로 바뀌었다({pr['base']['sha']}). 다시 실행한다")
-        blocked = changes_requested(pages(f"repos/{repo}/pulls/{number}/reviews"))
+        reviews = pages(f"repos/{repo}/pulls/{number}/reviews")
+        blocked = changes_requested(reviews)
+        crossed = cross_reviews_on(head, head_date(pages(f"repos/{repo}/pulls/{number}/commits"), head),
+                                   pages(f"repos/{repo}/issues/{number}/comments"), reviews)
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, ahead = fields["리뷰한 head"], None
@@ -2116,6 +2119,9 @@ def cmd_review_status(args):
         left.append("draft PR이다. 리뷰를 맡길 준비가 되면 ready로 바꾼다")
     if blocked:
         left.append("사람의 변경 요청이 남아 있다: " + ", ".join(blocked))
+    if len(crossed) > 1:
+        left.append("다른 모델 패밀리 리뷰가 head에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(crossed.items()))
+                    + ". head마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
     print(f"review-status: {repo}#{number} head {head} 등급 {grade}")
     if runs:
         print("CodeRabbit: " + ", ".join(f"{name} {state}" for name, state, _ in runs))
@@ -2167,6 +2173,135 @@ def cmd_review_status(args):
     for item in left:
         print(f"  - {show(item)}")
     return 1 if left else 0
+
+
+# The cross-family review apps (POLICY §3): app -> (family, trigger, bot login, efforts below the top one).
+# family None: Bugbot's model is set in Cursor, not seen here. Its effort is only recorded in the marker:
+# shortcut: the trigger comment does not set Bugbot's effort (unverified whether a comment can); set it in Cursor too.
+CROSS_APPS = {"codex": ("openai", "@codex review", "chatgpt-codex-connector[bot]", ()),
+              "cursor": (None, "@cursor review", "cursor[bot]", ("low", "default")),
+              "gemini": ("google", "/gemini review", "gemini-code-assist[bot]", ())}
+CROSS_TOP_EFFORT = {"cursor": "high"}
+CROSS_MARK = re.compile(r"<!-- baseline:cross-review head=([0-9a-f]{40}) app=(\w+)[^>]*-->")
+# Model families by name, read from commit trailers and the author's name and email only (not the message text,
+# which may name an app it is about). Cursor and Grok Build run several families, so they need a model name too.
+FAMILY_SIGNS = {"anthropic": re.compile(r"claude|anthropic", re.I), "openai": re.compile(r"codex|openai|chatgpt|\bgpt", re.I),
+                "google": re.compile(r"gemini|google|\bagy\b|antigravity|jules", re.I),
+                "xai": re.compile(r"grok|\bxai\b|x\.ai", re.I)}
+MULTI_FAMILY_TOOL = re.compile(r"cursor|grok build", re.I)
+TRAILER = re.compile(r"^(?:co-authored-by|generated-by|assisted-by|made-with|[\w-]*-session):.*$", re.I | re.M)
+
+
+def commit_families(commit):
+    """The model families that wrote a PR commit (a REST pulls/<n>/commits item). None when a bot, Cursor or
+    Grok Build wrote it and no model name shows the family. A person's commit with no sign adds none."""
+    info = commit.get("commit") or {}
+    who = info.get("author") or {}
+    text = "\n".join([who.get("name") or "", who.get("email") or "", *TRAILER.findall(info.get("message") or "")])
+    families = {f for f, sign in FAMILY_SIGNS.items() if sign.search(MULTI_FAMILY_TOOL.sub("", text))}
+    tool = MULTI_FAMILY_TOOL.search(text)
+    bot = is_bot(commit.get("author")) or (who.get("name") or "").endswith("[bot]")
+    return None if (tool or bot) and not families else families
+
+
+def cross_reviews_on(head, since, comments, reviews):
+    """{app: what shows it} of the cross-family review apps asked or heard on head: a marker for head, a person's
+    trigger line after since (the head commit's date; "" counts every one), or an app bot's review of head."""
+    found = {}
+    for c in comments:
+        body = c.get("body") or ""
+        for mark in CROSS_MARK.finditer(body):
+            if mark[1] == head and mark[2] in CROSS_APPS:
+                found.setdefault(mark[2], f"표시 댓글 {c.get('id')}")
+        if not is_bot(c.get("user")) and (c.get("created_at") or "") > since:
+            lines = {line.strip().lower() for line in body.splitlines()}
+            for app, (_, trigger, _, _) in CROSS_APPS.items():
+                if trigger in lines:
+                    found.setdefault(app, f"트리거 댓글 {c.get('id')}")
+    for r in reviews:
+        for app, (_, _, bot, _) in CROSS_APPS.items():
+            if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot:
+                found.setdefault(app, f"리뷰 {r.get('id')}")
+    return found
+
+
+def head_date(commits, head):
+    """The head commit's committer date from the PR's commit list; "" when it is not there (every comment counts)."""
+    return next((((c.get("commit") or {}).get("committer") or {}).get("date") or ""
+                 for c in commits if c.get("sha") == head), "")
+
+
+def cmd_cross_review(args):
+    """POLICY §3: post the one cross-family review trigger of a hard PR's head, for the app the PR's session chose.
+    It only checks the rules and never picks the app."""
+    family, trigger, _, efforts = CROSS_APPS[args.app]
+    effort = (args.effort or "").lower()
+    if effort and effort == CROSS_TOP_EFFORT.get(args.app):
+        print(f"cross-review: 달지 않는다: {effort}는 {args.app}의 최상위 effort다(POLICY §3)", file=sys.stderr)
+        return 1
+    if effort and effort not in efforts:
+        print(f"cross-review: 달지 않는다: {args.app}는 "
+              + (f"effort로 {'·'.join(efforts)}만 받는다" if efforts else "effort를 고를 수 없다"), file=sys.stderr)
+        return 1
+    why = " ".join(args.why.split())
+    if not why or "--" in why:  # the reason goes inside an HTML comment
+        print("cross-review: --why는 `--`가 없는 빈칸 아닌 한 줄이다", file=sys.stderr)
+        return 2
+    try:
+        repo, number = pr_target(args.pr, args.remote)
+        login = gh_api("user")["login"]  # fails when gh is not logged in
+        report = preflight(repo, number, args.remote)
+        if report is None:
+            raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+        if report["env_file_hits"]:
+            raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
+        head = report["head"]
+        pr = gh_api(f"repos/{repo}/pulls/{number}")
+        fields = review_fields(pr.get("body") or "")
+        grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+        commits = pages(f"repos/{repo}/pulls/{number}/commits")
+        families = [commit_families(c) for c in commits]
+        found = cross_reviews_on(head, head_date(commits, head), pages(f"repos/{repo}/issues/{number}/comments"),
+                                 pages(f"repos/{repo}/pulls/{number}/reviews"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        print(f"cross-review: 실행 실패: {error}", file=sys.stderr)
+        return 2
+    if grade != "어려움":
+        print(f"cross-review: 달지 않는다: {grade} 등급이다. 다른 모델 패밀리 리뷰는 어려움 PR만 한다(POLICY §3)", file=sys.stderr)
+        return 1
+    if None in families:
+        print("cross-review: 달지 않는다: 구현자 패밀리를 알 수 없다(봇이나 Cursor·Grok Build 커밋에 모델 표시가 없다). "
+              "「다른 회사 모델 리뷰 없음: 구현자 패밀리를 알 수 없다」를 적는다", file=sys.stderr)
+        return 1
+    implementers = sorted(set().union(*families))
+    # Bugbot's model is not seen here, so it is taken as possibly either family it most often runs.
+    if family in implementers or (family is None and {"anthropic", "openai"} & set(implementers)):
+        print(f"cross-review: 달지 않는다: {args.app}의 패밀리({family or 'Cursor 설정의 모델, anthropic·openai일 수 있다'})가 "
+              f"구현자 패밀리({', '.join(implementers)})와 같을 수 있다(POLICY §3)", file=sys.stderr)
+        return 1
+    if args.app == "cursor" and pr["user"]["login"] != login:
+        print(f"cross-review: 달지 않는다: Bugbot은 gh 계정({login})이 연 PR에서만 부른다(작성자 {pr['user']['login']})",
+              file=sys.stderr)
+        return 1
+    if found:
+        print("cross-review: 달지 않는다: 이 head에 이미 다른 모델 패밀리 리뷰가 있다(head마다 앱 하나): "
+              + ", ".join(f"{app}({how})" for app, how in sorted(found.items())))
+        return 0
+    marker = (f"<!-- baseline:cross-review head={head} app={args.app} effort={effort or '-'} "
+              f"implementers={','.join(implementers) or '-'} why={json.dumps(why, ensure_ascii=False)} -->")
+    body = f"{trigger}\n\n{marker}"
+    if args.dry_run:
+        print(f"cross-review: --dry-run이라 달지 않는다. 달 댓글:\n{body}")
+        return 0
+    try:
+        if gh_api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != head:
+            raise OSError("실행 중에 head가 바뀌었다. 다시 실행한다")
+        posted = github_post(f"repos/{repo}/issues/{number}/comments", {"body": body})
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"cross-review: 실행 실패: {error}", file=sys.stderr)
+        return 2
+    print(f"cross-review: {args.app}(`{trigger}`)를 head {head}에 요청했다(댓글 {posted.get('id')})")
+    return 0
 
 
 def enqueue_problems(repo, number, sha, remote, notes=None):
@@ -4071,6 +4206,13 @@ def main(argv=None):
     report_parser.add_argument("--thread", action="append", default=[], metavar="ID=판정",
                                help="판정한 리뷰 스레드 댓글 id와 답글(여러 번)")
     report_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
+    cross_parser = sub.add_parser("cross-review", help="어려움 PR head에 고른 다른 모델 패밀리 리뷰 앱의 트리거 댓글 하나를 단다(규칙만 검사한다)")
+    cross_parser.add_argument("pr", help="PR URL 또는 번호")
+    cross_parser.add_argument("--app", required=True, choices=tuple(CROSS_APPS), help="PR을 연 세션이 POLICY §3대로 고른 앱")
+    cross_parser.add_argument("--effort", help="앱이 effort를 받을 때만(cursor: low·default)")
+    cross_parser.add_argument("--why", required=True, help="고른 까닭 한 줄(표시 댓글에 남는다)")
+    cross_parser.add_argument("--dry-run", action="store_true", help="검사만 하고 달 댓글을 출력한다")
+    cross_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
     status_parser = sub.add_parser("review-status", help="PR의 CodeRabbit check, 열린 리뷰 스레드, Review 칸의 head를 한 번에 보여 준다(읽기만 한다)")
     status_parser.add_argument("pr", help="PR URL 또는 번호")
     status_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
@@ -4081,7 +4223,7 @@ def main(argv=None):
                    ).add_argument("action", choices=("plan", "apply"))
     args = parser.parse_args(argv)
     return {"init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade, "fix-settings": cmd_fix_settings,
-            "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "review-status": cmd_review_status,
+            "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "review-status": cmd_review_status, "cross-review": cmd_cross_review,
             "skills-bump": cmd_skills_bump, "doctor": cmd_doctor, "github": cmd_github}[args.command](args)
 
 
