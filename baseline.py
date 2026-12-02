@@ -2206,14 +2206,16 @@ def commit_families(commit):
 
 def cross_reviews_on(head, since, comments, reviews):
     """{app: what shows it} of the cross-family review apps asked or heard on head: a marker for head, a person's
-    trigger line after since (the head commit's date; "" counts every one), or an app bot's review of head."""
+    trigger line after since (the head commit's date; "" counts every one) in a comment with no marker, or an app
+    bot's review of head. A marker names its own head, so its trigger line never counts for another head."""
     found = {}
     for c in comments:
         body = c.get("body") or ""
         for mark in CROSS_MARK.finditer(body):
             if mark[1] == head and mark[2] in CROSS_APPS:
                 found.setdefault(mark[2], f"표시 댓글 {c.get('id')}")
-        if not is_bot(c.get("user")) and (c.get("created_at") or "") > since:
+        marked = "<!-- baseline:cross-review " in body
+        if not marked and not is_bot(c.get("user")) and (c.get("created_at") or "") > since:
             lines = {line.strip().lower() for line in body.splitlines()}
             for app, (_, trigger, _, _) in CROSS_APPS.items():
                 if trigger in lines:

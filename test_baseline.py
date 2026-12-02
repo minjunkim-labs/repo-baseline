@@ -2839,6 +2839,12 @@ class CrossReviewTests(unittest.TestCase):
                                                     "user": {"login": "owner"}}]
         code, out = self.cross(gh)
         self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+        gh = self.gh()  # a marker for an older head does not count, even after the head commit's date
+        gh.extra["repos/o/r/issues/7/comments"] = [{
+            "id": 5, "created_at": "2026-01-01T01:00:00Z", "user": {"login": "owner"},
+            "body": f'/gemini review\n\n<!-- baseline:cross-review head={"b" * 40} app=gemini effort=- implementers=anthropic why="x" -->'}]
+        code, out = self.cross(gh)
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
 
     def test_review_status_blocks_two_apps_on_one_head(self):
         gh = self.gh()
