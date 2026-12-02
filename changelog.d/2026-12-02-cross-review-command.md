@@ -1,0 +1,2 @@
+- 다른 모델 패밀리 리뷰 트리거는 `baseline.py cross-review <PR> --app <앱> --why <까닭>`로만 단다(PR을 연 세션이 POLICY §3대로 고르고, 명령은 등급·커밋 trailer의 모델 이름으로 본 패밀리(표시 없는 커밋이 있으면 거절, 그 커밋을 사람이 썼으면 `--implementer human`)·head마다 앱 하나·Bugbot effort(높음→`default`, 보통→`low`)를 검사한다). `review-status`는 한 head에 앱이 둘 이상이면 막고, 표시는 OWNER·MEMBER·COLLABORATOR 댓글에서만 센다. 손으로 단 트리거는 세지 않는다.
+  이 명령과 검사는 이 태그로 `upgrade`한 뒤에 쓴다. 쓸 앱이 없거나 15분 안에 답이 없으면 「외부 리뷰 판정」 줄에 「다른 회사 모델 리뷰 없음: <이유>」를 적는다. 코어 `AGENTS.md` 관리 블록이 바뀌었으니 `upgrade`로 받는다.

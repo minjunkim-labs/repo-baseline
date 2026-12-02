@@ -2732,6 +2732,189 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn("base가 other로 바뀌었다", out)
 
 
+class CrossReviewTests(unittest.TestCase):
+    CLAUDE = "x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
+
+    def gh(self, changes=None, messages=(CLAUDE,), bot_author=False, author="owner"):
+        tree = core_tree()
+        gh = EnqueueGitHub(tree, dict(tree, **(changes or {".mcp.json": b"{}\n"})), author=author)
+        gh.extra["user"] = {"login": "owner"}
+        who = {"login": "app[bot]", "type": "Bot"} if bot_author else {"login": "owner"}
+        commits = [{"sha": "e" * 39 + str(i), "author": who,
+                    "commit": {"message": m, "author": {"name": "Min", "email": "min@example.com"},
+                               "committer": {"date": "2026-01-01T00:00:00Z"}}} for i, m in enumerate(messages[:-1])]
+        commits.append({"sha": HEAD, "author": who, "commit": {
+            "message": messages[-1], "author": {"name": "Min", "email": "min@example.com"},
+            "committer": {"date": "2026-01-01T00:30:00Z"}}})  # the head commit is the last message's
+        orig = gh.answer
+        gh.answer = lambda path: commits if path.split("?")[0] == "repos/o/r/pulls/7/commits" and "page=1" in path else orig(path)
+        gh.commits.update({c["sha"]: [] for c in commits[:-1]})  # preflight reads each commit's files
+        return gh
+
+    def run_cmd(self, gh, *argv):
+        import baseline as b
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        out = StringIO()
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
+                redirect_stdout(out), redirect_stderr(out):
+            code = b.main([argv[0], PR_URL, *argv[1:]])
+        return code, out.getvalue()
+
+    def cross(self, gh, app="codex", *extra):
+        return self.run_cmd(gh, "cross-review", "--app", app, "--why", "Claude가 구현해 OpenAI로 본다", *extra)
+
+    def posts(self, gh):
+        return [w for w in gh.writes if w[:2] == ("POST", "repos/o/r/issues/7/comments")]
+
+    def test_refuses_a_pr_that_is_not_hard(self):
+        gh = self.gh(changes={"src/app.py": b"x\n"})
+        code, out = self.cross(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("쉬움 등급이다", out)
+        self.assertEqual(self.posts(gh), [])
+
+    def test_posts_one_trigger_with_the_marker_for_another_family(self):
+        gh = self.gh()
+        code, out = self.cross(gh)
+        self.assertEqual(code, 0, out)
+        (_, _, sent), = self.posts(gh)
+        body = sent["body"]
+        first, blank, marker = body.split("\n")
+        self.assertEqual((first, blank), ("@codex review", ""))
+        self.assertEqual(marker, f'<!-- baseline:cross-review head={HEAD} app=codex effort=- implementers=anthropic '
+                                 'why="Claude가 구현해 OpenAI로 본다" -->')
+        import baseline as b
+        self.assertEqual(b.cross_reviews_on(HEAD, [{"id": 1, "body": body, "author_association": "MEMBER"}], []),
+                         {"codex": "표시 댓글 1"})
+        for association in ("NONE", "CONTRIBUTOR", None):  # only the trusted associations /enqueue accepts
+            self.assertEqual(b.cross_reviews_on(HEAD, [{"id": 1, "body": body, "author_association": association}], []), {})
+
+    def test_dry_run_prints_without_posting(self):
+        gh = self.gh()
+        code, out = self.cross(gh, "gemini", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("/gemini review\n\n<!-- baseline:cross-review", out)
+        self.assertEqual(self.posts(gh), [])
+        for why in ("a -- b", "a > b"):  # either would break the marker comment
+            code, out = self.run_cmd(gh, "cross-review", "--app", "gemini", "--why", why, "--dry-run")
+            self.assertEqual(code, 2, out)
+            self.assertNotIn("baseline:cross-review", out)
+
+    def test_refuses_the_implementers_family(self):
+        gh = self.gh(messages=("x\n\nCo-authored-by: Codex <codex@openai.com>",))
+        code, out = self.cross(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("구현자 패밀리(openai)", out)
+        for app in ("cursor", "gemini"):  # cursor: Bugbot may run an OpenAI model
+            code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Codex <codex@openai.com>",)), app, "--dry-run")
+            self.assertEqual(code, 1 if app == "cursor" else 0, out)
+
+    def test_an_unknown_implementer_family_posts_nothing(self):
+        for kwargs in ({"messages": ("x",), "bot_author": True},
+                       {"messages": ("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>",)}):
+            gh = self.gh(**kwargs)
+            code, out = self.cross(gh)
+            self.assertEqual(code, 1, out)
+            self.assertIn("구현자 패밀리를 알 수 없다", out)
+            self.assertEqual(self.posts(gh), [])
+        code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\nModel: x\n"
+                                                 "Generated-By: Cursor (Gemini 3 Pro)",)), "codex", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=google", out)
+        for message in ("x", "x\n\nCo-authored-by: Grok Build <bot@x.ai>", "x\n\nCo-authored-by: Claude Dupont <c@anthropic.com>"):
+            gh = self.gh(messages=(message,))  # no model name in any trailer: unknown unless a person wrote every commit
+            code, out = self.cross(gh, "codex", "--dry-run")
+            self.assertEqual(code, 1, out)
+            self.assertIn("구현자 패밀리를 알 수 없다", out)
+        for app in ("codex", "cursor", "gemini"):
+            code, out = self.cross(self.gh(messages=("x",)), app, "--implementer", "human", "--dry-run")
+            self.assertEqual(code, 0, out)
+            self.assertIn("implementers=human ", out)
+        code, out = self.cross(self.gh(), "gemini", "--implementer", "human", "--dry-run")
+        self.assertEqual(code, 1, out)
+        self.assertIn("--implementer human을 받지 않는다", out)
+        # one commit names a model and one has none (an agent that adds no trailer, or only "Claude <...>"):
+        # the unsigned one is unknown, so neither codex nor Bugbot passes on the signed family alone
+        mixed = ("x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>", "y\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
+        for app in ("codex", "cursor"):
+            code, out = self.cross(self.gh(messages=mixed), app, "--dry-run")
+            self.assertEqual(code, 1, out)
+            self.assertIn("구현자 패밀리를 알 수 없다(커밋 1개", out)
+        code, out = self.cross(self.gh(messages=mixed), "codex", "--implementer", "human", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=google,human ", out)
+
+    def test_families_come_only_from_model_names_and_session_links(self):
+        import baseline as b
+
+        def families(message, name="Min", email="min@example.com"):
+            return b.commit_families({"author": {"login": "owner"},
+                                      "commit": {"message": message, "author": {"name": name, "email": email}}})
+        self.assertEqual(families("x\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), {"anthropic"})
+        self.assertIsNone(families("x\n\nCo-authored-by: Grok Build <bot@x.ai>"))
+        self.assertEqual(families("x\n\nCo-authored-by: Claude Dupont <claude@example.com>"), set())
+        self.assertEqual(families("x", name="Claude", email="noreply@anthropic.com"), set())
+        self.assertEqual(families("x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"), {"xai"})
+        self.assertEqual(families("x\n\nCo-authored-by: gpt-5 <a@b.c>"), {"openai"})
+        self.assertEqual(families("x\n\nCodex-Session: https://chatgpt.com/codex/tasks/t"), {"openai"})
+        self.assertEqual(families("x\n\nClaude-Session: https://claude.ai/code/s"), {"anthropic"})
+
+    def test_effort_only_below_the_top_for_an_app_that_takes_one(self):
+        for app, effort, code in (("codex", "low", 1), ("cursor", "high", 1), ("cursor", "low", 0)):
+            gh = self.gh(messages=("x\n\nCo-authored-by: Gemini <g@google.com>",))
+            got, out = self.cross(gh, app, "--effort", effort, "--dry-run")
+            self.assertEqual(got, code, out)
+
+    def test_cursor_only_on_a_pr_the_gh_account_opened(self):
+        code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Gemini <g@google.com>",), author="helper"), "cursor")
+        self.assertEqual(code, 1, out)
+        self.assertIn("트리거를 다는 gh 계정(owner)일 때만", out)
+
+    def test_one_app_per_head(self):
+        bot = {"login": "gemini-code-assist[bot]", "type": "Bot"}
+        mark = "/gemini review\n\n<!-- baseline:cross-review head={} app=gemini effort=- implementers=anthropic why=\"x\" -->"
+        cases = {"repos/o/r/issues/7/comments": [{"id": 3, "body": mark.format(HEAD), "created_at": "2026-01-01T00:10:00Z",
+                                                  "user": {"login": "owner"}, "author_association": "OWNER"}],
+                 "repos/o/r/pulls/7/reviews": [{"id": 4, "commit_id": HEAD, "user": bot, "state": "COMMENTED"}]}
+        for route, items in cases.items():
+            gh = self.gh()
+            gh.extra[route] = items
+            code, out = self.cross(gh)
+            self.assertEqual(code, 0, out)
+            self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
+            self.assertEqual(self.posts(gh), [])
+        gh = self.gh()  # a trigger without a marker does not count, whatever its date
+        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "body": "/gemini review", "created_at": "2026-01-01T01:00:00Z",
+                                                    "user": {"login": "owner"}}]
+        code, out = self.cross(gh)
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+        gh = self.gh()  # a marker for an older head does not count, even after the head commit's date
+        gh.extra["repos/o/r/issues/7/comments"] = [{
+            "id": 5, "created_at": "2026-01-01T01:00:00Z", "user": {"login": "owner"}, "author_association": "OWNER",
+            "body": f'/gemini review\n\n<!-- baseline:cross-review head={"b" * 40} app=gemini effort=- implementers=anthropic why="x" -->'}]
+        code, out = self.cross(gh)
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+
+    def test_review_status_blocks_two_apps_on_one_head(self):
+        gh = self.gh()
+        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+             "created_at": "2026-01-01T00:10:00Z", "user": {"login": "owner"}, "author_association": "OWNER"}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertNotIn("둘 이상", out)
+        self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)를 이 head에 요청했고 앱 리뷰가 아직 없다", out)  # pending, not blocking
+        self.assertNotIn("codex)를 이 head에 요청했고", out.split("병합 준비:")[1])
+        gh.extra["repos/o/r/pulls/7/reviews"] = [
+            {"id": 4, "commit_id": HEAD, "user": {"login": "cursor[bot]", "type": "Bot"}, "state": "COMMENTED"}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 1, out)
+        self.assertIn("다른 모델 패밀리 리뷰가 head에 둘 이상이다: codex(표시 댓글 3), cursor(리뷰 4)", out)
+        self.assertIn("병합 준비: 아니요", out)
+
+
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
     BODY = "## Summary\n완료 기준: x\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
@@ -3360,6 +3543,22 @@ class GitReadTests(unittest.TestCase):
         self.assertIn(f"p: {self.shas['pin'][:7]} → {self.shas['old'][:7]} (c/p, 스킬: blast)", out)
         self.assertIn("p: REST가 막혀 git으로 읽는다", out)
 
+    def test_git_reports_a_new_upstream_skill_beside_a_new_version(self):
+        self.commit("pin", "2026-10-01T00:00:00Z", {"pstack/LICENSE": b"MIT p\n", "pstack/skills/blast/SKILL.md": b"blast 1\n",
+                                                    "pstack/agents/sicko.md": b"sicko 1\n"})
+        self.commit("old", "2026-11-10T00:00:00Z", {"pstack/skills/blast/SKILL.md": b"blast 2\n",
+                                                    "pstack/skills/fresh/SKILL.md": b"fresh\n"})
+        self.publish()
+        from unittest import mock
+        pins, real = [], self.b.git_pin
+        with mock.patch.object(self.b, "git_pin", lambda *a: pins.append(real(*a)) or pins[-1]):
+            code, out = self.bump("pin")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"p: lock에 없는 스킬이 {self.shas['old'][:7]}에 있다: fresh.", out)
+        fresh = [e for e in pins[0][1]["tree"] if e["path"] == "pstack/skills/fresh/SKILL.md"]
+        self.assertEqual(fresh, [{"path": "pstack/skills/fresh/SKILL.md", "type": "blob"}])  # its name only: no blob sha or size
+        self.assertIn(f"p: {self.shas['pin'][:7]} → {self.shas['old'][:7]} (c/p, 스킬: blast)", out)
+
     def test_an_agent_change_alone_is_found_without_REST(self):
         self.history()
         self.commit("agent", "2026-11-11T00:00:00Z", {"pstack/agents/sicko.md": b"sicko 2\n"})
@@ -3411,6 +3610,14 @@ class GitReadTests(unittest.TestCase):
             self.assertEqual(code, 2, out)
             self.assertIn("40자 SHA", out)
 
+    def test_a_new_upstream_skill_is_found_without_REST(self):
+        self.history()
+        self.commit("fresh", "2026-11-11T00:00:00Z", {"pstack/skills/fresh/SKILL.md": b"fresh\n", "pstack/other/x/SKILL.md": b"x\n"})
+        self.publish()
+        code, out = self.bump("fresh")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"p: lock에 없는 스킬이 {self.shas['fresh'][:7]}에 있다: fresh.", out)  # not x: another folder
+
     def test_other_refusals_do_not_go_to_git(self):
         self.history()
         self.publish()
@@ -3453,7 +3660,7 @@ class SkillsBumpTests(unittest.TestCase):
         self.lock = {
             "sources": {
                 "m": {"repo": "m/s", "update": "tag", "days": 7, "license": "LICENSE", "plugin": "p.json",
-                      "tag": "v1.0.0", "commit": "1" * 40, "version": "1.0.0"},
+                      "tag": "v1.0.0", "commit": "1" * 40, "version": "1.0.0", "skip": ["other"]},
                 "p": {"repo": "c/p", "update": "commit", "branch": "main", "days": 7, "license": "pstack/LICENSE",
                       "plugin": "pstack/plugin.json", "commit": "a" * 40, "version": "0.1.0"}},
             "skills": {
@@ -3542,6 +3749,21 @@ class SkillsBumpTests(unittest.TestCase):
         (self.root / "core/.claude/agents/sicko.md").write_bytes(b"edited\n")
         code, out = self.bump("--check")  # an edited copy is found at the pin
         self.assertEqual(code, 1, out)
+
+    def test_an_agent_dropped_from_the_lock_is_removed(self):
+        del self.lock["agents"]
+        self.write_lock()
+        code, out = self.bump("--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("lock에서 뺀 에이전트 사본을 지운다: .claude/agents/sicko.md", out)
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(self.read("core/.claude/agents/sicko.md"))
+        self.assertIsNone(self.read(".claude/agents/sicko.md"))
+        self.assertNotIn(".claude/agents/sicko.md", self.b.embedded_managed(self.read("baseline.py")))
+        self.assertNotIn(".claude/agents/sicko.md", json.loads(self.read(".baseline/baseline.json"))["managed"])
+        code, out = self.bump("--check")
+        self.assertEqual(code, 0, out)
 
     def test_a_commit_source_never_goes_back(self):
         self.lock["sources"]["p"]["commit"] = "b" * 40
@@ -3656,6 +3878,9 @@ class SkillsBumpTests(unittest.TestCase):
         self.lock = json.loads(self.read("skills/skills.lock.json"))
         self.lock["skills"]["other"] = {"source": "m", "path": "s/other", "requires": []}
         self.write_lock()
+        self.assertIn("skip과 skills에 함께 있다: other", self.bump()[1])  # adding it means taking it off skip
+        self.lock["sources"]["m"]["skip"].remove("other")
+        self.write_lock()
         code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read(".claude/skills/other/SKILL.md"), b"other\n")
@@ -3670,6 +3895,61 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertIn("m: v1.0.0 → v1.1.0", out)
         self.assertEqual(self.read("skills/skills.lock.json"), before)
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
+
+    def test_a_new_upstream_skill_is_reported_but_not_copied(self):
+        files = dict(self.gh.trees["c/p", "a" * 40], **{"pstack/skills/fresh/SKILL.md": b"fresh\n",
+                                                       "pstack/skills/grill/SKILL.md": b"pstack grill\n"})
+        self.gh.commit("c/p", "b" * 40, 10, files)
+        code, out = self.bump("--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("p: lock에 없는 스킬이 bbbbbbb에 있다: fresh.", out)  # grill is in the lock under m
+        self.assertIn("새 판이 없다", out)
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(self.read("skills/fresh/SKILL.md"))
+
+    def test_skip_keeps_an_upstream_skill_unreported_and_must_be_a_list(self):
+        self.lock["sources"]["m"]["skip"] = []
+        self.write_lock()
+        code, out = self.bump("--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("m: lock에 없는 스킬이 v1.0.0에 있다: other.", out)
+        self.lock["sources"]["m"]["skip"] = "other"
+        self.write_lock()
+        code, out = self.bump("--check")
+        self.assertEqual(code, 2, out)
+        self.assertIn("skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다", out)
+        for skip, want in ((["Other`"], "skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다"),
+                           (["grill"], "skip과 skills에 함께 있다: grill")):  # a name the lock could not hold; a copied skill
+            self.lock["sources"]["m"]["skip"] = skip
+            self.write_lock()
+            code, out = self.bump("--check")
+            self.assertEqual(code, 2, out)
+            self.assertIn(want, out)
+        self.lock["sources"]["m"]["skip"] = ["other"]
+        self.lock["skills"]["other"] = "s/other"  # malformed entry: reported, not an AttributeError
+        self.write_lock()
+        code, out = self.bump("--check")
+        self.assertEqual(code, 2, out)
+        self.assertIn("other: 이름(소문자·숫자·-), source, path, requires가 맞지 않다", out)
+
+    def test_unlisted_ignores_a_top_level_skill_and_names_the_lock_cannot_hold(self):
+        lock = {"sources": {"m": {}}, "skills": {"top": {"source": "m", "path": "top"},
+                                                  "deep": {"source": "m", "path": "s/deep"}}}
+        tree = {"tree": [{"path": p} for p in ("top/x/SKILL.md", "s/new/SKILL.md", "s/Bad`\nname/SKILL.md", "s/SKILL.md")]}
+        self.assertEqual(self.b.unlisted(lock, "m", tree), ["new"])
+
+    def test_a_new_upstream_skill_beside_a_new_version_is_reported_and_not_copied(self):
+        self.m_release("2" * 40, 10, "1.1.0")
+        self.gh.trees["m/s", "2" * 40]["s/fresh/SKILL.md"] = b"fresh\n"
+        code, out = self.bump("--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("m: lock에 없는 스킬이 v1.1.0에 있다: fresh.", out)
+        self.assertIn("m: v1.0.0 → v1.1.0", out)
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1.1.0\n")
+        self.assertIsNone(self.read("skills/fresh/SKILL.md"))
 
     def test_a_new_version_without_changes_to_our_skills_is_no_update(self):
         files = dict(self.gh.trees["m/s", "1" * 40], **{"p.json": plugin("1.0.1")})

@@ -1,0 +1,1 @@
+- `skills-bump`가 원본에 새로 생겼는데 lock에 없는 스킬을 알리고, lock 출처에 일부러 두지 않는 스킬 목록 `skip`을 둔다. pstack `reframe`을 사본에 더했다. 소비 레포는 다음 판 `upgrade`로 받는다.
