@@ -92,7 +92,7 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 
 ## Gemini Code Assist 설정
 
-[.gemini/config.yaml](.gemini/config.yaml)은 Gemini Code Assist(GitHub 앱)가 PR이 열릴 때 리뷰·요약·도움말을 달지 않게 한다(`code_review.pull_request_opened`). 리뷰 봇은 어려움 PR에서만 PR을 연 세션이 PR 댓글 `/gemini review` 한 줄로 요청한다(POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. Google Cloud 콘솔의 연결 설정에는 자동 리뷰만 끄는 스위치가 없고, 「코드 검토 에이전트 사용 설정」을 끄면 댓글 요청도 받지 않는다고 본다(2026-12-01 콘솔에서 확인). 저장소마다 다른 값이 없는 공통 파일이다.
+[.gemini/config.yaml](.gemini/config.yaml)은 Gemini Code Assist(GitHub 앱)가 PR이 열릴 때 리뷰·요약·도움말을 달지 않게 한다(`code_review.pull_request_opened`). 리뷰는 어려움 PR에서만 PR을 연 세션이 `baseline.py cross-review <PR> --app gemini`로 요청한다(트리거 `/gemini review`, POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. Google Cloud 콘솔의 연결 설정에는 자동 리뷰만 끄는 스위치가 없고, 「코드 검토 에이전트 사용 설정」을 끄면 댓글 요청도 받지 않는다고 본다(2026-12-01 콘솔에서 확인). 저장소마다 다른 값이 없는 공통 파일이다.
 
 - 앱을 설치한 저장소에만 넣는다. `.gemini/config.yaml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.gemini/config.yaml .gemini/config.yaml`이 아무것도 출력하지 않아야 한다.
 - 이미 있으면 `code_review.pull_request_opened`의 세 줄(`help`·`summary`·`code_review`를 `false`)과 `ignore_patterns`의 세 줄을 합친다. `check`는 이 파일을 보지 않는다.
