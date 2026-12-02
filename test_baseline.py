@@ -2781,6 +2781,10 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("/gemini review\n\n<!-- baseline:cross-review", out)
         self.assertEqual(self.posts(gh), [])
+        for why in ("a -- b", "a > b"):  # either would break the marker comment
+            code, out = self.run_cmd(gh, "cross-review", "--app", "gemini", "--why", why, "--dry-run")
+            self.assertEqual(code, 2, out)
+            self.assertNotIn("baseline:cross-review", out)
 
     def test_refuses_the_implementers_family(self):
         gh = self.gh(messages=("x\n\nCo-authored-by: Codex <codex@openai.com>",))

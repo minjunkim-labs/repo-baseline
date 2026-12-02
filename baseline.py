@@ -2244,8 +2244,8 @@ def cmd_cross_review(args):
               + (f"effort로 {'·'.join(efforts)}만 받는다" if efforts else "effort를 고를 수 없다"), file=sys.stderr)
         return 1
     why = " ".join(args.why.split())
-    if not why or "--" in why:  # the reason goes inside an HTML comment
-        print("cross-review: --why는 `--`가 없는 빈칸 아닌 한 줄이다", file=sys.stderr)
+    if not why or "--" in why or ">" in why:  # the reason goes inside an HTML comment that CROSS_MARK ends at ">"
+        print("cross-review: --why는 `--`·`>`가 없는 빈칸 아닌 한 줄이다", file=sys.stderr)
         return 2
     try:
         repo, number = pr_target(args.pr, args.remote)
