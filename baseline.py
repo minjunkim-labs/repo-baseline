@@ -68,6 +68,7 @@ MANAGED = {
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "55b4aeb5b60231948c9f6fe5190878ce9955114d4a8d87e55be33d9f27f3b5e7"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
+    ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
     "docs/agents/triage-labels.md": {"seed_sha256": "ae512af838c78b8750471c42cd2b20fa32319553e61d84c9a23d171b40ce14aa"},
     "docs/agents/domain.md": {"seed_sha256": "593a7042218689f1d24df89df14eaf0a20e19e0d0a7d479a01947ac78f0784b9"},
@@ -297,6 +298,8 @@ SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.
 AGENTS_SKILLS = ".agents/skills"
 AGENTS_LINK = "../.claude/skills"
+# Agent copies a skill spawns (the lock's "agents"): managed core files that skills-bump moves with their source's pin.
+AGENT_COPIES = ".claude/agents/"
 COMMANDS = ("setup", "check", "test", "build")
 DEFAULT_COMMANDS = {
     "setup": "N/A: 아직 정하지 않았다",
@@ -2712,6 +2715,14 @@ def lock_problems(lock):
             problems.append(f"출처 {name}: skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다")
         elif both := sorted(n for n in src.get("skip", []) if source_of(n) == name):
             problems.append(f"출처 {name}: skip과 skills에 함께 있다: {', '.join(both)}")
+    agents = lock.get("agents", {})
+    if not isinstance(agents, dict):
+        return problems + ["agents는 객체여야 한다"]
+    for name, agent in agents.items():
+        if not SKILL_NAME.fullmatch(name) or not isinstance(agent, dict) \
+                or agent.get("source") not in lock["sources"] or not isinstance(agent.get("path"), str) \
+                or ".." in agent["path"].split("/") or not agent["path"].endswith(".md"):
+            problems.append(f"에이전트 {name}: 이름(소문자·숫자·-), source, path(.md)가 맞지 않다")
     for name, skill in lock["skills"].items():
         if not SKILL_NAME.fullmatch(name) or not isinstance(skill, dict) \
                 or skill.get("source") not in lock["sources"] or not isinstance(skill.get("path"), str) \
@@ -2756,7 +2767,7 @@ def newest_pin(src, cutoff):
 GIT_HOST = "https://github.com"
 
 
-def git_pin(src, cutoff, names, skills):
+def git_pin(src, cutoff, names, skills, agents=None):
     """(pin, tree) of an `update: commit` source read over anonymous git, never REST: an org's IP allow list
     refuses the Actions token, and anonymous REST shares an hourly limit with every runner on that IP (#175).
     The lock needs the pin as a full SHA. pin is what newest_pin or the lock's own pin would give; tree has
@@ -2792,7 +2803,7 @@ def git_pin(src, cutoff, names, skills):
         # never back, never sideways: the found commit has to descend from the pin
         newer = found and found != pinned and git("merge-base", "--is-ancestor", pinned, found, check=False).returncode == 0
         commit = found if newer else pinned
-        paths = [skills[name]["path"].rstrip("/") for name in names] + [src["license"]]
+        paths = [skills[name]["path"].rstrip("/") for name in names] + [src["license"]] + list((agents or {}).values())
         listing = git("ls-tree", "-r", "-z", commit, "--", *paths).stdout.decode("utf-8", "surrogateescape")
         entries = []
         for record in filter(None, listing.split("\0")):
@@ -2817,9 +2828,10 @@ def git_pin(src, cutoff, names, skills):
     return (None, commit) if newer else (src.get("tag"), commit), {"truncated": False, "tree": entries}
 
 
-def snapshot(src, names, skills, commit, tree=None):
-    """{"<skill>/<rel>": (path in the source, tree entry)} at the commit, with the source LICENSE in each skill.
-    tree: the REST tree shape when it was read some other way (git_pin)."""
+def snapshot(src, names, skills, commit, tree=None, agents=None):
+    """{"<skill>/<rel>": (path in the source, tree entry)} at the commit, with the source LICENSE in each skill,
+    and {".claude/agents/<agent>.md": ...} for agents ({name: path}). tree: the REST tree shape when it was read
+    some other way (git_pin)."""
     repo = src["repo"]
     tree = tree or gh_api(f"repos/{repo}/git/trees/{commit}?recursive=1")
     if tree.get("truncated"):
@@ -2840,6 +2852,12 @@ def snapshot(src, names, skills, commit, tree=None):
                 raise OSError(f"{repo}@{commit[:7]} {json.dumps(path)}: 없거나 일반 파일이 아니다(symlink·submodule, "
                               f"{MAX_READ}바이트 넘음, 쓸 수 없는 이름)")
             out[f"{name}/{rel}"] = (path, entry)
+    for name, path in (agents or {}).items():
+        entry = entries.get(path) or {}
+        if entry.get("type") != "blob" or entry.get("mode") not in ("100644", "100755") \
+                or not isinstance(entry.get("size"), int) or entry["size"] > MAX_READ:
+            raise OSError(f"{repo}@{commit[:7]} {json.dumps(path)}: 없거나 일반 파일이 아니다(symlink·submodule, {MAX_READ}바이트 넘음)")
+        out[f"{AGENT_COPIES}{name}.md"] = (path, entry)
     return out
 
 
@@ -2856,8 +2874,9 @@ def unlisted(lock, name, tree):
     return sorted(found - set(lock["skills"]) - set(lock["sources"][name].get("skip", [])))
 
 
-def local_shas(root, names):
-    found = {}
+def local_shas(root, names, agents=()):
+    found = {f"{AGENT_COPIES}{n}.md": blob_sha((root / "core" / AGENT_COPIES / f"{n}.md").read_bytes())
+             for n in agents if (root / "core" / AGENT_COPIES / f"{n}.md").is_file()}
     for name in names:
         for path in sorted((root / "skills" / name).rglob("*")):
             if path.is_file():
@@ -2889,24 +2908,31 @@ def skills_bump(root, check, now):
             # No newer version: still check the copies against the pin (a skill added to the lock).
             cutoff = now - timedelta(days=src["days"])
             names = sorted(n for n, s in lock["skills"].items() if s["source"] == name)
+            agents = {n: a["path"] for n, a in sorted(lock.get("agents", {}).items()) if a["source"] == name}
             try:
                 pin = newest_pin(src, cutoff) or ((src.get("tag"), src["commit"]) if src.get("commit") else None)
                 tree = gh_api(f"repos/{src['repo']}/git/trees/{pin[1]}?recursive=1") if pin else None
-                files = snapshot(src, names, lock["skills"], pin[1], tree) if pin else None
+                files = snapshot(src, names, lock["skills"], pin[1], tree, agents) if pin else None
             except OSError as error:
                 if not (check and src["update"] == "commit" and "IP allow list" in str(error)):
                     raise
                 print(f"skills-bump: {name}: REST가 막혀 git으로 읽는다", file=sys.stderr)
-                pin, tree = git_pin(src, cutoff, names, lock["skills"])  # the check reads only: git is enough
-                files = snapshot(src, names, lock["skills"], pin[1], tree) if pin else None
+                pin, tree = git_pin(src, cutoff, names, lock["skills"], agents)  # the check reads only: git is enough
+                files = snapshot(src, names, lock["skills"], pin[1], tree, agents) if pin else None
             if tree and (found := unlisted(lock, name, tree)):
                 new.append((name, src, pin, found))
-            if files and {rel: e["sha"] for rel, (_, e) in files.items()} != local_shas(root, names):
+            if files and {rel: e["sha"] for rel, (_, e) in files.items()} != local_shas(root, names, agents):
                 updates.append((name, src, pin, names, files))
         for name, src, (tag, commit), skills in new:
             print(f"skills-bump: {name}: lock에 없는 스킬이 {tag or commit[:7]}에 있다: {', '.join(skills)}. "
                   f"skills.lock.json의 skills에 더하거나 출처의 skip에 적는다")
-        if not updates:
+        # agent copies whose agent left the lock: their MANAGED entry and files go too
+        embedded = embedded_managed((root / "baseline.py").read_bytes()) if (root / "baseline.py").is_file() else {}
+        stale = sorted(rel for rel in embedded if rel.startswith(AGENT_COPIES)
+                       and rel[len(AGENT_COPIES):-len(".md")] not in lock.get("agents", {}))
+        if stale:
+            print(f"skills-bump: lock에서 뺀 에이전트 사본을 지운다: {', '.join(stale)}")
+        if not updates and not stale:
             print("skills-bump: 새 판이 없다")
             return 1 if check and new else 0
         for name, src, (tag, commit), names, _ in updates:
@@ -2915,6 +2941,8 @@ def skills_bump(root, check, now):
         if check:
             return 1
         folders = [base + n for base in ("skills/", SKILLS) for update in updates for n in update[3]]
+        folders += [base + rel for base in ("core/", "") for rel in
+                    stale + [rel for update in updates for rel in update[4] if rel.startswith(AGENT_COPIES)]]
         targets = folders + ["skills/skills.lock.json", "baseline.py", ".baseline/baseline.py", ".baseline/baseline.json",
                              ".claude/settings.json"]
         links = [rel for rel in targets if linked(root, rel)]
@@ -2952,15 +2980,22 @@ def skills_bump(root, check, now):
         for name in changed:
             shutil.rmtree(root / base / name, ignore_errors=True)
         for rel, data in writes.items():
-            (root / base / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / base / rel).write_bytes(data)
+            # agents go to core/ (the source) and the root copy, once each
+            path = root / ("core" if base == "skills" else ".") / rel if rel.startswith(AGENT_COPIES) else root / base / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    for rel in stale:
+        for path in (root / "core" / rel, root / rel):
+            path.unlink(missing_ok=True)
     (root / "skills/skills.lock.json").write_bytes(dump_json(lock))
     managed = {rel: spec for rel, spec in embedded_managed((root / "baseline.py").read_bytes()).items()
-               if not rel.startswith(SKILLS)}
+               if not rel.startswith((SKILLS, AGENT_COPIES))}
     for name in sorted(lock["skills"]):
         for path in sorted((root / "skills" / name).rglob("*")):
             if path.is_file():
                 managed[SKILLS + path.relative_to(root / "skills").as_posix()] = {"sha256": sha256(path.read_bytes())}
+    for name in sorted(lock.get("agents", {})):
+        managed[f"{AGENT_COPIES}{name}.md"] = {"sha256": sha256((root / "core" / AGENT_COPIES / f"{name}.md").read_bytes())}
     write_managed(root / "baseline.py", managed)
     after = sha256((root / "baseline.py").read_bytes())
     settings = root / ".claude/settings.json"  # the enqueue hook pins baseline.py; core/ keeps its placeholder
@@ -2969,7 +3004,8 @@ def skills_bump(root, check, now):
     shutil.copyfile(root / "baseline.py", root / ".baseline/baseline.py")
     recorded = json.loads((root / ".baseline/baseline.json").read_bytes())
     (root / ".baseline/baseline.json").write_bytes(dump_json(dict(recorded, managed=managed)))
-    print("skills-bump: skills/, .claude/skills/, skills.lock.json, baseline.py의 MANAGED, .baseline/을 바꿨다. "
+    print("skills-bump: skills/, .claude/skills/, 에이전트 사본(core/.claude/agents/, .claude/agents/), skills.lock.json, "
+          "baseline.py의 MANAGED, .baseline/을 바꿨다. "
           "PR을 연다(소유자가 diff를 읽고 병합한다)")
     return 0
 
