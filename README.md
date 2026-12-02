@@ -29,7 +29,7 @@
 | `review-status <PR>` | 읽기만 한다. 그 PR의 필수 CI, CodeRabbit check, 열린 리뷰 스레드(첫 댓글 id, 경로·줄, 댓글 주소), 등급별 Review 칸을 한 번에 보여 주고 "병합 준비: 예/아니요"를 낸다. 아니요면 종료 코드 1이다. 봇 리뷰는 시작한 지 15분 안일 때만 기다리고, 실패하거나 없으면 막지 않는다(건너뜀은 통과가 아니다. base에 `.coderabbit.yaml`이 있는 어려움 PR에서 봇이 돌지 않았고 요청 댓글도 없으면 막는다). 사람의 변경 요청, 닫힌·병합된·draft PR, base가 바뀐 경우도 막는다. 클라우드는 스레드를 프록시의 `ccr/` 경로로 읽는다 |
 | `enqueue <PR> <리뷰한 head>` | 문서·쉬움 PR을 다시 확인하고 머지 큐에 넣는다. 어려움 PR은 넣지 않는다. 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
 | `budget` | `AGENTS.md`·`REVIEW.md`·`prompts/review.md` 크기를 공식 문서의 상한과 비교한다 |
-| `skills-bump [--check]` | 스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다. repo-baseline 전용 |
+| `skills-bump [--check]` | 스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다. lock에 없는 새 스킬도 알린다. repo-baseline 전용 |
 | `github <plan\|apply>` | 저장소 설정과 상태 라벨을 기준과 비교한다. `apply`는 소유자만 한다 |
 
 ## 코어와 프로필

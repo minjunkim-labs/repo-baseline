@@ -3385,6 +3385,14 @@ class GitReadTests(unittest.TestCase):
             self.assertEqual(code, 2, out)
             self.assertIn("40자 SHA", out)
 
+    def test_a_new_upstream_skill_is_found_without_REST(self):
+        self.history()
+        self.commit("fresh", "2026-11-11T00:00:00Z", {"pstack/skills/fresh/SKILL.md": b"fresh\n", "pstack/other/x/SKILL.md": b"x\n"})
+        self.publish()
+        code, out = self.bump("fresh")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"p: lock에 없는 스킬이 {self.shas['fresh'][:7]}에 있다: fresh.", out)  # not x: another folder
+
     def test_other_refusals_do_not_go_to_git(self):
         self.history()
         self.publish()
@@ -3426,7 +3434,7 @@ class SkillsBumpTests(unittest.TestCase):
         self.lock = {
             "sources": {
                 "m": {"repo": "m/s", "update": "tag", "days": 7, "license": "LICENSE", "plugin": "p.json",
-                      "tag": "v1.0.0", "commit": "1" * 40, "version": "1.0.0"},
+                      "tag": "v1.0.0", "commit": "1" * 40, "version": "1.0.0", "skip": ["other"]},
                 "p": {"repo": "c/p", "update": "commit", "branch": "main", "days": 7, "license": "pstack/LICENSE",
                       "plugin": "pstack/plugin.json", "commit": "a" * 40, "version": "0.1.0"}},
             "skills": {
@@ -3626,6 +3634,30 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertIn("m: v1.0.0 → v1.1.0", out)
         self.assertEqual(self.read("skills/skills.lock.json"), before)
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
+
+    def test_a_new_upstream_skill_is_reported_but_not_copied(self):
+        files = dict(self.gh.trees["c/p", "a" * 40], **{"pstack/skills/fresh/SKILL.md": b"fresh\n",
+                                                       "pstack/skills/grill/SKILL.md": b"pstack grill\n"})
+        self.gh.commit("c/p", "b" * 40, 10, files)
+        code, out = self.bump("--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("p: lock에 없는 스킬이 bbbbbbb에 있다: fresh.", out)  # grill is in the lock under m
+        self.assertIn("새 판이 없다", out)
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertIsNone(self.read("skills/fresh/SKILL.md"))
+
+    def test_skip_keeps_an_upstream_skill_unreported_and_must_be_a_list(self):
+        self.lock["sources"]["m"]["skip"] = []
+        self.write_lock()
+        code, out = self.bump("--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("m: lock에 없는 스킬이 v1.0.0에 있다: other.", out)
+        self.lock["sources"]["m"]["skip"] = "other"
+        self.write_lock()
+        code, out = self.bump("--check")
+        self.assertEqual(code, 2, out)
+        self.assertIn("skip은 일부러 두지 않는 스킬 이름의 목록이다", out)
 
     def test_a_new_version_without_changes_to_our_skills_is_no_update(self):
         files = dict(self.gh.trees["m/s", "1" * 40], **{"p.json": plugin("1.0.1")})

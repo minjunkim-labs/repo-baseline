@@ -217,6 +217,8 @@ MANAGED = {
     ".claude/skills/recall/SKILL.md": {"sha256": "1f4eda450650a7bd3948f44489a94f6c692f6a14ab9ce56ab9ed6f60c50e2258"},
     ".claude/skills/reflect/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
     ".claude/skills/reflect/SKILL.md": {"sha256": "6f6952f91514dc86257830da93a446c732a1af906f6acd5e5783dc587a29031e"},
+    ".claude/skills/reframe/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
+    ".claude/skills/reframe/SKILL.md": {"sha256": "1e2e8a11da838c9169dae6fb71257041cf4e91d58862d1629354648b9bd458f3"},
     ".claude/skills/research/LICENSE": {"sha256": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"},
     ".claude/skills/research/SKILL.md": {"sha256": "1f629e18ab899412683bc6a1c4efb4339999e27c2fdac328f26ee10a8c031d33"},
     ".claude/skills/research/agents/openai.yaml": {"sha256": "9b4c470d63221c1f68f22df70b83e2f12401b317babe0d1b7b5f24a974474d0d"},
@@ -2556,6 +2558,8 @@ def lock_problems(lock):
                 and (src["update"] == "tag" or isinstance(src.get("branch"), str))):
             problems.append(f"출처 {name}: repo, update(tag·commit), days(7 이상), license, plugin"
                             "(commit이면 branch)가 있어야 한다")
+        elif not (isinstance(src.get("skip", []), list) and all(isinstance(s, str) for s in src.get("skip", []))):
+            problems.append(f"출처 {name}: skip은 일부러 두지 않는 스킬 이름의 목록이다")
     for name, skill in lock["skills"].items():
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not isinstance(skill, dict) \
                 or skill.get("source") not in lock["sources"] or not isinstance(skill.get("path"), str) \
@@ -2652,6 +2656,12 @@ def git_pin(src, cutoff, names, skills):
         for entry in entries:
             if entry["sha"] in sizes:
                 entry["size"] = sizes[entry["sha"]]
+        # names only (trees, no blobs) of the skill folders beside the lock's, for unlisted()
+        known = {e["path"] for e in entries}
+        parents = sorted({path.rsplit("/", 1)[0] for path in paths[:-1] if "/" in path})
+        for path in git("ls-tree", "-r", "-z", "--name-only", commit, "--", *parents).stdout.decode("utf-8", "surrogateescape").split("\0"):
+            if path.endswith("/SKILL.md") and path not in known:
+                entries.append({"path": path, "type": "blob"})
     return (None, commit) if newer else (src.get("tag"), commit), {"truncated": False, "tree": entries}
 
 
@@ -2679,6 +2689,16 @@ def snapshot(src, names, skills, commit, tree=None):
                               f"{MAX_READ}바이트 넘음, 쓸 수 없는 이름)")
             out[f"{name}/{rel}"] = (path, entry)
     return out
+
+
+def unlisted(lock, name, tree):
+    """Skills of a source at its pin that sit beside the lock's skill folders but are neither in the lock
+    (under any source: pstack's tdd is Matt's) nor in the source's `skip`: a new upstream skill is not copied
+    until someone adds it."""
+    parents = {s["path"].rstrip("/").rsplit("/", 1)[0] for s in lock["skills"].values() if s["source"] == name}
+    found = {e["path"].rsplit("/", 2)[-2] for e in tree["tree"]
+             if e["path"].endswith("/SKILL.md") and e["path"].rsplit("/", 2)[0] in parents}
+    return sorted(found - set(lock["skills"]) - set(lock["sources"][name].get("skip", [])))
 
 
 def local_shas(root, names):
@@ -2709,25 +2729,31 @@ def skills_bump(root, check, now):
         problems = lock_problems(lock)
         if problems:
             raise ValueError("; ".join(problems))
-        updates = []
+        updates, new = [], []
         for name, src in lock["sources"].items():
             # No newer version: still check the copies against the pin (a skill added to the lock).
             cutoff = now - timedelta(days=src["days"])
             names = sorted(n for n, s in lock["skills"].items() if s["source"] == name)
             try:
                 pin = newest_pin(src, cutoff) or ((src.get("tag"), src["commit"]) if src.get("commit") else None)
-                files = snapshot(src, names, lock["skills"], pin[1]) if pin else None
+                tree = gh_api(f"repos/{src['repo']}/git/trees/{pin[1]}?recursive=1") if pin else None
+                files = snapshot(src, names, lock["skills"], pin[1], tree) if pin else None
             except OSError as error:
                 if not (check and src["update"] == "commit" and "IP allow list" in str(error)):
                     raise
                 print(f"skills-bump: {name}: REST가 막혀 git으로 읽는다", file=sys.stderr)
                 pin, tree = git_pin(src, cutoff, names, lock["skills"])  # the check reads only: git is enough
                 files = snapshot(src, names, lock["skills"], pin[1], tree) if pin else None
+            if tree and unlisted(lock, name, tree):
+                new.append((name, src, pin, unlisted(lock, name, tree)))
             if files and {rel: e["sha"] for rel, (_, e) in files.items()} != local_shas(root, names):
                 updates.append((name, src, pin, names, files))
+        for name, src, (tag, commit), skills in new:
+            print(f"skills-bump: {name}: lock에 없는 스킬이 {tag or commit[:7]}에 있다: {', '.join(skills)}. "
+                  f"skills.lock.json의 skills에 더하거나 출처의 skip에 적는다")
         if not updates:
             print("skills-bump: 새 판이 없다")
-            return 0
+            return 1 if check and new else 0
         for name, src, (tag, commit), names, _ in updates:
             print(f"skills-bump: {name}: {src.get('tag') or (src.get('commit') or '없음')[:7]} → {tag or commit[:7]} "
                   f"({src['repo']}, 스킬: {', '.join(names)})")
