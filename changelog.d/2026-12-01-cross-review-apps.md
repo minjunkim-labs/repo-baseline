@@ -1,1 +1,0 @@
-- 다른 모델 패밀리 리뷰(권장, 어려움 PR만)는 벤더 GitHub 리뷰 앱(Codex·Cursor Bugbot·Gemini Code Assist)을 자동 리뷰 끈 채 설치하고, PR을 연 세션이 PR head마다 하나를 골라 `baseline.py cross-review`로 부르는 방식으로 정해졌다(POLICY §3). 쓰려는 소비 레포는 소유자가 앱을 설치한다. 기기 작업·키는 없다.

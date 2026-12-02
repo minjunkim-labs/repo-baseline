@@ -1,1 +1,0 @@
-- `github/enqueue.yml`이 큐 호출에 GitHub App 토큰을 쓴다. `GITHUB_TOKEN`으로 넣으면 `merge_group` CI가 돌지 않아 큐에서 빠졌다. 소비 레포는 `upgrade` 뒤 `enqueue.yml`을 다시 복사하고, `github/README.md` 「큐 토큰」대로 App 변수·Secret을 넣는다.
