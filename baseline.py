@@ -62,7 +62,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
-    "AGENTS.md": {"block_sha256": "72e5fdb46fc2dd66eb7e1c8ea048ebe8372ff82567b3be345fee1514573be7d1"},
+    "AGENTS.md": {"block_sha256": "1f54e797b2562b8fb5f77b84b1213bd4f634d6956acc0779f00706cb94c0ffab"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "1d9fd522e56e04b807d74b6f807e8e2712ecb2ec2c3a8c83fc7eaabcdac7d9bc"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
@@ -2118,6 +2118,12 @@ def cmd_review_status(args):
         left.append("draft PR이다. 리뷰를 맡길 준비가 되면 ready로 바꾼다")
     if blocked:
         left.append("사람의 변경 요청이 남아 있다: " + ", ".join(blocked))
+    heard = {app for app, (_, _, bot, _) in CROSS_APPS.items()
+             if any(r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot for r in reviews)}
+    for app in sorted(set(crossed) - heard):  # POLICY §3: the app gets the bots' wait limit and never holds the PR
+        notes.append(f"다른 모델 패밀리 리뷰({app})를 이 head에 요청했고 앱 리뷰가 아직 없다. 요청한 지 "
+                     f"{int(BOT_WAIT.total_seconds() // 60)}분 안이면 기다리고, 넘으면 「외부 리뷰 판정」에 "
+                     "「다른 회사 모델 리뷰 없음: <이유>」를 적는다. 막지 않는다")
     if len(crossed) > 1:
         left.append("다른 모델 패밀리 리뷰가 head에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(crossed.items()))
                     + ". head마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
@@ -2205,9 +2211,12 @@ def commit_families(commit):
 
 def cross_reviews_on(head, comments, reviews):
     """{app: what shows it} of the cross-family review apps asked or heard on head: a `cross-review` marker naming
-    head, or an app bot's review of head. Trigger lines without a marker do not count (triggers go only through it)."""
+    head, or an app bot's review of head. Trigger lines without a marker do not count (triggers go only through it).
+    Markers count only in comments by OWNER, MEMBER or COLLABORATOR, the same rule enqueue.yml applies to /enqueue."""
     found = {}
     for c in comments:
+        if c.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
+            continue
         body = c.get("body") or ""
         for mark in CROSS_MARK.finditer(body):
             if mark[1] == head and mark[2] in CROSS_APPS:
@@ -2268,7 +2277,7 @@ def cmd_cross_review(args):
               f"구현자 패밀리({', '.join(implementers)})와 같을 수 있다(POLICY §3)", file=sys.stderr)
         return 1
     if args.app == "cursor" and pr["user"]["login"] != login:
-        print(f"cross-review: 달지 않는다: Bugbot은 gh 계정({login})이 연 PR에서만 부른다(작성자 {pr['user']['login']})",
+        print(f"cross-review: 달지 않는다: Bugbot은 PR 작성자가 트리거를 다는 gh 계정({login})일 때만 부른다(작성자 {pr['user']['login']})",
               file=sys.stderr)
         return 1
     if found:
@@ -4197,7 +4206,8 @@ def main(argv=None):
     cross_parser = sub.add_parser("cross-review", help="어려움 PR head에 고른 다른 모델 패밀리 리뷰 앱의 트리거 댓글 하나를 단다(규칙만 검사한다)")
     cross_parser.add_argument("pr", help="PR URL 또는 번호")
     cross_parser.add_argument("--app", required=True, choices=tuple(CROSS_APPS), help="PR을 연 세션이 POLICY §3대로 고른 앱")
-    cross_parser.add_argument("--effort", help="앱이 effort를 받을 때만(cursor: low·default)")
+    cross_parser.add_argument("--effort", help="앱이 effort를 받을 때만(cursor: 층 표의 높음은 default, 보통은 low). "
+                              "표시 댓글에 적힐 뿐 앱의 effort를 바꾸지 않으니 앱 설정의 값과 같게 준다")
     cross_parser.add_argument("--why", required=True, help="고른 까닭 한 줄(표시 댓글에 남는다)")
     cross_parser.add_argument("--dry-run", action="store_true", help="검사만 하고 달 댓글을 출력한다")
     cross_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
