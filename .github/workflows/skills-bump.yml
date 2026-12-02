@@ -53,7 +53,8 @@ jobs:
             cat "$RUNNER_TEMP/bump.txt"
             echo '```'
             echo
-            echo '로컬 세션이 repo-baseline 클론에서 `python3 -I baseline.py skills-bump`를 돌리고 PR을 연다(WORKFLOW.md 「갱신하는 법」).'
+            echo '새 판이 있으면 로컬 세션이 repo-baseline 클론에서 `python3 -I baseline.py skills-bump`를 돌리고 PR을 연다(WORKFLOW.md 「갱신하는 법」).'
+            echo '「lock에 없는 스킬」만 있으면 `skills-bump`를 돌리지 않는다. `skills/skills.lock.json`의 `skills`에 더하거나 그 출처의 `skip`에 적는 PR을 연다(WORKFLOW.md 「스킬 사본」).'
           } > "$RUNNER_TEMP/body.md"
           number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
             --jq '[.[] | select(.title == env.TITLE and .pull_request == null)][0].number // empty')
