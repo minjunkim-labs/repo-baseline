@@ -3343,6 +3343,16 @@ class GitReadTests(unittest.TestCase):
         self.assertIn(f"p: {self.shas['pin'][:7]} → {self.shas['old'][:7]} (c/p, 스킬: blast)", out)
         self.assertIn("p: REST가 막혀 git으로 읽는다", out)
 
+    def test_git_reports_a_new_upstream_skill_beside_a_new_version(self):
+        self.commit("pin", "2026-10-01T00:00:00Z", {"pstack/LICENSE": b"MIT p\n", "pstack/skills/blast/SKILL.md": b"blast 1\n"})
+        self.commit("old", "2026-11-10T00:00:00Z", {"pstack/skills/blast/SKILL.md": b"blast 2\n",
+                                                    "pstack/skills/fresh/SKILL.md": b"fresh\n"})
+        self.publish()
+        code, out = self.bump("pin")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"p: lock에 없는 스킬이 {self.shas['old'][:7]}에 있다: fresh.", out)
+        self.assertIn(f"p: {self.shas['pin'][:7]} → {self.shas['old'][:7]} (c/p, 스킬: blast)", out)
+
     def test_nothing_older_than_7_days_and_newer_than_the_pin_is_no_new_version(self):
         self.history()
         self.publish()
@@ -3620,6 +3630,9 @@ class SkillsBumpTests(unittest.TestCase):
         self.lock = json.loads(self.read("skills/skills.lock.json"))
         self.lock["skills"]["other"] = {"source": "m", "path": "s/other", "requires": []}
         self.write_lock()
+        self.assertIn("skip과 skills에 함께 있다: other", self.bump()[1])  # adding it means taking it off skip
+        self.lock["sources"]["m"]["skip"].remove("other")
+        self.write_lock()
         code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read(".claude/skills/other/SKILL.md"), b"other\n")
@@ -3657,7 +3670,30 @@ class SkillsBumpTests(unittest.TestCase):
         self.write_lock()
         code, out = self.bump("--check")
         self.assertEqual(code, 2, out)
-        self.assertIn("skip은 일부러 두지 않는 스킬 이름의 목록이다", out)
+        self.assertIn("skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다", out)
+        for skip in (["Other`"], ["grill"]):  # a name the lock could not hold; a skill the lock copies
+            self.lock["sources"]["m"]["skip"] = skip
+            self.write_lock()
+            self.assertEqual(self.bump("--check")[0], 2)
+        self.assertIn("skip과 skills에 함께 있다: grill", self.bump("--check")[1])
+
+    def test_unlisted_ignores_a_top_level_skill_and_names_the_lock_cannot_hold(self):
+        lock = {"sources": {"m": {}}, "skills": {"top": {"source": "m", "path": "top"},
+                                                  "deep": {"source": "m", "path": "s/deep"}}}
+        tree = {"tree": [{"path": p} for p in ("top/x/SKILL.md", "s/new/SKILL.md", "s/Bad`\nname/SKILL.md", "s/SKILL.md")]}
+        self.assertEqual(self.b.unlisted(lock, "m", tree), ["new"])
+
+    def test_a_new_upstream_skill_beside_a_new_version_is_reported_and_not_copied(self):
+        self.m_release("2" * 40, 10, "1.1.0")
+        self.gh.trees["m/s", "2" * 40]["s/fresh/SKILL.md"] = b"fresh\n"
+        code, out = self.bump("--check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("m: lock에 없는 스킬이 v1.1.0에 있다: fresh.", out)
+        self.assertIn("m: v1.0.0 → v1.1.0", out)
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1.1.0\n")
+        self.assertIsNone(self.read("skills/fresh/SKILL.md"))
 
     def test_a_new_version_without_changes_to_our_skills_is_no_update(self):
         files = dict(self.gh.trees["m/s", "1" * 40], **{"p.json": plugin("1.0.1")})

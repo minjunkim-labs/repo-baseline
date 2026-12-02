@@ -2558,8 +2558,11 @@ def lock_problems(lock):
                 and (src["update"] == "tag" or isinstance(src.get("branch"), str))):
             problems.append(f"출처 {name}: repo, update(tag·commit), days(7 이상), license, plugin"
                             "(commit이면 branch)가 있어야 한다")
-        elif not (isinstance(src.get("skip", []), list) and all(isinstance(s, str) for s in src.get("skip", []))):
-            problems.append(f"출처 {name}: skip은 일부러 두지 않는 스킬 이름의 목록이다")
+        elif not (isinstance(src.get("skip", []), list)
+                  and all(isinstance(s, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", s) for s in src.get("skip", []))):
+            problems.append(f"출처 {name}: skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다")
+        elif both := sorted(n for n in src.get("skip", []) if (lock["skills"].get(n) or {}).get("source") == name):
+            problems.append(f"출처 {name}: skip과 skills에 함께 있다: {', '.join(both)}")
     for name, skill in lock["skills"].items():
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not isinstance(skill, dict) \
                 or skill.get("source") not in lock["sources"] or not isinstance(skill.get("path"), str) \
@@ -2695,9 +2698,12 @@ def unlisted(lock, name, tree):
     """Skills of a source at its pin that sit beside the lock's skill folders but are neither in the lock
     (under any source: pstack's tdd is Matt's) nor in the source's `skip`: a new upstream skill is not copied
     until someone adds it."""
-    parents = {s["path"].rstrip("/").rsplit("/", 1)[0] for s in lock["skills"].values() if s["source"] == name}
+    parents = {s["path"].rstrip("/").rsplit("/", 1)[0] for s in lock["skills"].values()
+               if s["source"] == name and "/" in s["path"].rstrip("/")}  # like git_pin: a top-level skill has no parent folder
     found = {e["path"].rsplit("/", 2)[-2] for e in tree["tree"]
-             if e["path"].endswith("/SKILL.md") and e["path"].rsplit("/", 2)[0] in parents}
+             if e["path"].endswith("/SKILL.md") and e["path"].count("/") >= 2 and e["path"].rsplit("/", 2)[0] in parents}
+    # only names the lock could hold: the rest cannot be added, and these names go into an Issue code fence
+    found = {n for n in found if re.fullmatch(r"[a-z0-9][a-z0-9-]*", n)}
     return sorted(found - set(lock["skills"]) - set(lock["sources"][name].get("skip", [])))
 
 
