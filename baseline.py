@@ -2273,14 +2273,16 @@ def cmd_cross_review(args):
         print("cross-review: 달지 않는다: 구현자 패밀리를 알 수 없다(봇이나 Cursor·Grok Build 커밋에 모델 표시가 없다). "
               "「다른 회사 모델 리뷰 없음: 구현자 패밀리를 알 수 없다」를 적는다", file=sys.stderr)
         return 1
-    implementers = sorted(set().union(*families))
-    if bool(implementers) == (args.implementer == "human"):
-        print("cross-review: 달지 않는다: " + ("커밋에 모델 표시가 있어 --implementer human을 받지 않는다" if implementers else
-              "구현자 패밀리를 알 수 없다(어느 커밋 trailer에도 모델 이름이나 세션 링크가 없다). 사람이 모든 커밋을 썼으면 "
-              "--implementer human을 준다. 아니면 「다른 회사 모델 리뷰 없음: 구현자 패밀리를 알 수 없다」를 적는다"),
+    # A commit with no model sign is unknown, not a person's: an agent that adds no trailer (or only "Claude <...>")
+    # would otherwise drop out of the implementers in a PR where other commits name a model.
+    unsigned = sum(1 for f in families if not f)
+    if bool(unsigned) != (args.implementer == "human"):
+        print("cross-review: 달지 않는다: " + ("모든 커밋에 모델 표시가 있어 --implementer human을 받지 않는다" if not unsigned else
+              f"구현자 패밀리를 알 수 없다(커밋 {unsigned}개의 trailer에 모델 이름이나 세션 링크가 없다). 그 커밋을 모두 사람이 "
+              "썼으면 --implementer human을 준다. 아니면 「다른 회사 모델 리뷰 없음: 구현자 패밀리를 알 수 없다」를 적는다"),
               file=sys.stderr)
         return 1
-    implementers = implementers or ["human"]
+    implementers = sorted(set().union(*families)) + (["human"] if unsigned else [])
     # Bugbot's model is not seen here, so it is taken as possibly either family it most often runs.
     if family in implementers or (family is None and {"anthropic", "openai"} & set(implementers)):
         print(f"cross-review: 달지 않는다: {args.app}의 패밀리({family or 'Cursor 설정의 모델, anthropic·openai일 수 있다'})가 "
@@ -4218,8 +4220,8 @@ def main(argv=None):
     cross_parser.add_argument("--app", required=True, choices=tuple(CROSS_APPS), help="PR을 연 세션이 POLICY §3대로 고른 앱")
     cross_parser.add_argument("--effort", help="앱이 effort를 받을 때만(cursor: 층 표의 높음은 default, 보통은 low). "
                               "표시 댓글에 적힐 뿐 앱의 effort를 바꾸지 않으니 앱 설정의 값과 같게 준다")
-    cross_parser.add_argument("--implementer", choices=("human",), help="커밋에 모델 표시가 없을 때만: 사람이 모든 커밋을 썼다. "
-                              "그러면 어느 앱이든 고를 수 있고 표시에 implementers=human이 적힌다")
+    cross_parser.add_argument("--implementer", choices=("human",), help="모델 표시가 없는 커밋이 있을 때만: 그 커밋을 모두 사람이 썼다. "
+                              "표시에 implementers=...human이 적힌다")
     cross_parser.add_argument("--why", required=True, help="고른 까닭 한 줄(표시 댓글에 남는다)")
     cross_parser.add_argument("--dry-run", action="store_true", help="검사만 하고 달 댓글을 출력한다")
     cross_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")

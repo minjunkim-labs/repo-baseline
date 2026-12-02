@@ -2727,11 +2727,13 @@ class CrossReviewTests(unittest.TestCase):
         tree = core_tree()
         gh = EnqueueGitHub(tree, dict(tree, **(changes or {".mcp.json": b"{}\n"})), author=author)
         gh.extra["user"] = {"login": "owner"}
-        commits = [{"sha": "e" * 39 + str(i), "author": {"login": "app[bot]", "type": "Bot"} if bot_author else {"login": "owner"},
+        who = {"login": "app[bot]", "type": "Bot"} if bot_author else {"login": "owner"}
+        commits = [{"sha": "e" * 39 + str(i), "author": who,
                     "commit": {"message": m, "author": {"name": "Min", "email": "min@example.com"},
-                               "committer": {"date": "2026-01-01T00:00:00Z"}}} for i, m in enumerate(messages)]
-        commits.append({"sha": HEAD, "author": {"login": "owner"}, "commit": {
-            "message": "fix", "author": {"name": "Min", "email": "min@example.com"}, "committer": {"date": "2026-01-01T00:30:00Z"}}})
+                               "committer": {"date": "2026-01-01T00:00:00Z"}}} for i, m in enumerate(messages[:-1])]
+        commits.append({"sha": HEAD, "author": who, "commit": {
+            "message": messages[-1], "author": {"name": "Min", "email": "min@example.com"},
+            "committer": {"date": "2026-01-01T00:30:00Z"}}})  # the head commit is the last message's
         orig = gh.answer
         gh.answer = lambda path: commits if path.split("?")[0] == "repos/o/r/pulls/7/commits" and "page=1" in path else orig(path)
         gh.commits.update({c["sha"]: [] for c in commits[:-1]})  # preflight reads each commit's files
@@ -2821,6 +2823,16 @@ class CrossReviewTests(unittest.TestCase):
         code, out = self.cross(self.gh(), "gemini", "--implementer", "human", "--dry-run")
         self.assertEqual(code, 1, out)
         self.assertIn("--implementer human을 받지 않는다", out)
+        # one commit names a model and one has none (an agent that adds no trailer, or only "Claude <...>"):
+        # the unsigned one is unknown, so neither codex nor Bugbot passes on the signed family alone
+        mixed = ("x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>", "y\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
+        for app in ("codex", "cursor"):
+            code, out = self.cross(self.gh(messages=mixed), app, "--dry-run")
+            self.assertEqual(code, 1, out)
+            self.assertIn("구현자 패밀리를 알 수 없다(커밋 1개", out)
+        code, out = self.cross(self.gh(messages=mixed), "codex", "--implementer", "human", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=google,human ", out)
 
     def test_families_come_only_from_model_names_and_session_links(self):
         import baseline as b
