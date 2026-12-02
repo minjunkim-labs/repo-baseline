@@ -2608,7 +2608,7 @@ def git_pin(src, cutoff, names, skills):
     """(pin, tree) of an `update: commit` source read over anonymous git, never REST: an org's IP allow list
     refuses the Actions token, and anonymous REST shares an hourly limit with every runner on that IP (#175).
     The lock needs the pin as a full SHA. pin is what newest_pin or the lock's own pin would give; tree has
-    the REST shape, for the skill folders and the LICENSE only. Fetches commits and trees without blobs; cat-file then downloads the blobs of those
+    the REST shape, for the skill folders and the LICENSE, plus bare SKILL.md names beside them for unlisted(). Fetches commits and trees without blobs; cat-file then downloads the blobs of those
     files from the promisor remote for their sizes, so the size limit in snapshot comes after the download."""
     if src["update"] != "commit":
         raise OSError(f"{src['repo']}: git으로 읽기는 commit 출처만 된다")
@@ -2744,8 +2744,8 @@ def skills_bump(root, check, now):
                 print(f"skills-bump: {name}: REST가 막혀 git으로 읽는다", file=sys.stderr)
                 pin, tree = git_pin(src, cutoff, names, lock["skills"])  # the check reads only: git is enough
                 files = snapshot(src, names, lock["skills"], pin[1], tree) if pin else None
-            if tree and unlisted(lock, name, tree):
-                new.append((name, src, pin, unlisted(lock, name, tree)))
+            if tree and (found := unlisted(lock, name, tree)):
+                new.append((name, src, pin, found))
             if files and {rel: e["sha"] for rel, (_, e) in files.items()} != local_shas(root, names):
                 updates.append((name, src, pin, names, files))
         for name, src, (tag, commit), skills in new:
