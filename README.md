@@ -30,7 +30,7 @@
 | `cross-review <PR> --app <앱> --why <까닭>` | 어려움 PR head에 PR을 연 세션이 고른 다른 모델 패밀리 리뷰 앱(codex·cursor·gemini)의 트리거 댓글 하나를 단다. 앱을 고르지 않고 등급, 커밋 trailer의 모델 이름·세션 링크로 본 구현자 패밀리와 다름(모델 표시가 없는 커밋이 하나라도 있으면 거절. 그 커밋을 모두 사람이 썼으면 `--implementer human`), head마다 앱 하나, effort(받는 앱만, 최상위 제외. Bugbot은 높음→`default`, 보통→`low`), Bugbot은 PR 작성자가 트리거를 다는 gh 계정일 때만을 검사한다. `--effort`는 숨은 표시에 적힐 뿐 앱의 effort를 바꾸지 않으니 앱 설정과 같게 준다. 다음 릴리스 태그로 `upgrade`한 뒤 쓴다. `--dry-run`은 달지 않고 출력한다(POLICY §3) |
 | `enqueue <PR> <리뷰한 head>` | 문서·쉬움 PR을 다시 확인하고 머지 큐에 넣는다. 어려움 PR은 넣지 않는다. 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
 | `budget` | `AGENTS.md`·`REVIEW.md`·`prompts/review.md` 크기를 공식 문서의 상한과 비교한다 |
-| `skills-bump [--check]` | 스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다. repo-baseline 전용 |
+| `skills-bump [--check]` | 스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다. lock에 없는 새 스킬도 알린다. repo-baseline 전용 |
 | `github <plan\|apply>` | 저장소 설정과 상태 라벨을 기준과 비교한다. `apply`는 소유자만 한다 |
 
 ## 코어와 프로필
