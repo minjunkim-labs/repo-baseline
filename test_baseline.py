@@ -3348,9 +3348,14 @@ class GitReadTests(unittest.TestCase):
         self.commit("old", "2026-11-10T00:00:00Z", {"pstack/skills/blast/SKILL.md": b"blast 2\n",
                                                     "pstack/skills/fresh/SKILL.md": b"fresh\n"})
         self.publish()
-        code, out = self.bump("pin")
+        from unittest import mock
+        pins, real = [], self.b.git_pin
+        with mock.patch.object(self.b, "git_pin", lambda *a: pins.append(real(*a)) or pins[-1]):
+            code, out = self.bump("pin")
         self.assertEqual(code, 1, out)
         self.assertIn(f"p: lock에 없는 스킬이 {self.shas['old'][:7]}에 있다: fresh.", out)
+        fresh = [e for e in pins[0][1]["tree"] if e["path"] == "pstack/skills/fresh/SKILL.md"]
+        self.assertEqual(fresh, [{"path": "pstack/skills/fresh/SKILL.md", "type": "blob"}])  # its name only: no blob sha or size
         self.assertIn(f"p: {self.shas['pin'][:7]} → {self.shas['old'][:7]} (c/p, 스킬: blast)", out)
 
     def test_nothing_older_than_7_days_and_newer_than_the_pin_is_no_new_version(self):
@@ -3671,11 +3676,19 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump("--check")
         self.assertEqual(code, 2, out)
         self.assertIn("skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다", out)
-        for skip in (["Other`"], ["grill"]):  # a name the lock could not hold; a skill the lock copies
+        for skip, want in ((["Other`"], "skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다"),
+                           (["grill"], "skip과 skills에 함께 있다: grill")):  # a name the lock could not hold; a copied skill
             self.lock["sources"]["m"]["skip"] = skip
             self.write_lock()
-            self.assertEqual(self.bump("--check")[0], 2)
-        self.assertIn("skip과 skills에 함께 있다: grill", self.bump("--check")[1])
+            code, out = self.bump("--check")
+            self.assertEqual(code, 2, out)
+            self.assertIn(want, out)
+        self.lock["sources"]["m"]["skip"] = ["other"]
+        self.lock["skills"]["other"] = "s/other"  # malformed entry: reported, not an AttributeError
+        self.write_lock()
+        code, out = self.bump("--check")
+        self.assertEqual(code, 2, out)
+        self.assertIn("other: 이름(소문자·숫자·-), source, path, requires가 맞지 않다", out)
 
     def test_unlisted_ignores_a_top_level_skill_and_names_the_lock_cannot_hold(self):
         lock = {"sources": {"m": {}}, "skills": {"top": {"source": "m", "path": "top"},

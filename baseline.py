@@ -345,6 +345,7 @@ REVIEW_TIERS = {"문서": None, "쉬움": {"model": "보통", "effort": "보통"
 STANDING = "- 상시 지시:"
 STANDING_COMMAND = "`python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
+SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")  # a lock skill name; skip and new-skill reports use it too
 # A cloud session cannot call GraphQL, so it asks the enqueue workflow with a PR comment and reads the reply.
 ENQUEUE_WORKFLOW = ".github/workflows/enqueue.yml"
 # The request is one line. A cloud session's tooling may append a signature (a rule and one italic link line such as
@@ -2551,6 +2552,10 @@ def lock_problems(lock):
     if not isinstance(lock, dict) or not isinstance(lock.get("sources"), dict) or not isinstance(lock.get("skills"), dict):
         return ["skills.lock.json에 sources·skills 객체가 없다"]
     problems = []
+
+    def source_of(skill):  # a malformed skills entry is reported below, not raised here
+        entry = lock["skills"].get(skill)
+        return entry.get("source") if isinstance(entry, dict) else None
     for name, src in lock["sources"].items():
         if not (isinstance(src, dict) and re.fullmatch(r"[\w.-]+/[\w.-]+", str(src.get("repo")))
                 and src.get("update") in ("tag", "commit") and isinstance(src.get("days"), int) and src["days"] >= 7
@@ -2559,18 +2564,18 @@ def lock_problems(lock):
             problems.append(f"출처 {name}: repo, update(tag·commit), days(7 이상), license, plugin"
                             "(commit이면 branch)가 있어야 한다")
         elif not (isinstance(src.get("skip", []), list)
-                  and all(isinstance(s, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", s) for s in src.get("skip", []))):
+                  and all(isinstance(s, str) and SKILL_NAME.fullmatch(s) for s in src.get("skip", []))):
             problems.append(f"출처 {name}: skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다")
-        elif both := sorted(n for n in src.get("skip", []) if (lock["skills"].get(n) or {}).get("source") == name):
+        elif both := sorted(n for n in src.get("skip", []) if source_of(n) == name):
             problems.append(f"출처 {name}: skip과 skills에 함께 있다: {', '.join(both)}")
     for name, skill in lock["skills"].items():
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not isinstance(skill, dict) \
+        if not SKILL_NAME.fullmatch(name) or not isinstance(skill, dict) \
                 or skill.get("source") not in lock["sources"] or not isinstance(skill.get("path"), str) \
                 or ".." in skill["path"].split("/") or not isinstance(skill.get("requires"), list):
             problems.append(f"{name}: 이름(소문자·숫자·-), source, path, requires가 맞지 않다")
             continue
         for need in skill["requires"]:  # one source moves as one pin, so its skills change together
-            if (lock["skills"].get(need) or {}).get("source") != skill["source"]:
+            if source_of(need) != skill["source"]:
                 problems.append(f"{name}: 의존 스킬 {need}가 lock에 없거나 출처가 다르다")
     return problems
 
@@ -2703,7 +2708,7 @@ def unlisted(lock, name, tree):
     found = {e["path"].rsplit("/", 2)[-2] for e in tree["tree"]
              if e["path"].endswith("/SKILL.md") and e["path"].count("/") >= 2 and e["path"].rsplit("/", 2)[0] in parents}
     # only names the lock could hold: the rest cannot be added, and these names go into an Issue code fence
-    found = {n for n in found if re.fullmatch(r"[a-z0-9][a-z0-9-]*", n)}
+    found = {n for n in found if SKILL_NAME.fullmatch(n)}
     return sorted(found - set(lock["skills"]) - set(lock["sources"][name].get("skip", [])))
 
 
