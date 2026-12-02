@@ -3313,7 +3313,10 @@ class GitReadTests(unittest.TestCase):
         from unittest import mock
         from urllib.error import HTTPError
         files = {rel: REAL_RUN(["git", "show", f"{self.shas[pin]}:{rel}"], cwd=self.work, check=True, capture_output=True).stdout
-                 for rel in ("pstack/LICENSE", "pstack/skills/blast/SKILL.md")}
+                 for rel in ("pstack/LICENSE", "pstack/skills/blast/SKILL.md", "pstack/agents/sicko.md")}
+        agent = self.root / "core/.claude/agents/sicko.md"
+        agent.parent.mkdir(parents=True, exist_ok=True)
+        agent.write_bytes(files.pop("pstack/agents/sicko.md"))
         for rel, data in files.items():
             target = self.root / "skills" / ("blast/" + rel.rsplit("/", 1)[1] if rel.endswith("SKILL.md") else "blast/LICENSE")
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -3322,7 +3325,8 @@ class GitReadTests(unittest.TestCase):
             (self.root / "skills/blast/SKILL.md").write_bytes(edit)
         lock = {"sources": {"p": {"repo": "c/p", "update": "commit", "branch": "main", "days": 7, "license": "pstack/LICENSE",
                                   "plugin": "pstack/plugin.json", "commit": commit or self.shas[pin], "version": "0.1.0"}},
-                "skills": {"blast": {"source": "p", "path": "pstack/skills/blast", "requires": []}}}
+                "skills": {"blast": {"source": "p", "path": "pstack/skills/blast", "requires": []}},
+                "agents": {"sicko": {"source": "p", "path": "pstack/agents/sicko.md"}}}
         (self.root / "skills/skills.lock.json").write_bytes(self.b.dump_json(lock))
         seen = []
 
@@ -3342,7 +3346,8 @@ class GitReadTests(unittest.TestCase):
         return code, out.getvalue() + err.getvalue()
 
     def history(self):
-        blast = lambda n: {"pstack/LICENSE": b"MIT p\n", "pstack/skills/blast/SKILL.md": b"blast %d\n" % n}
+        blast = lambda n: {"pstack/LICENSE": b"MIT p\n", "pstack/skills/blast/SKILL.md": b"blast %d\n" % n,
+                           "pstack/agents/sicko.md": b"sicko 1\n"}
         self.commit("pin", "2026-10-01T00:00:00Z", blast(1))
         self.commit("old", "2026-11-10T00:00:00Z", blast(2))  # 13 days before NOW: older than the 7 days
         self.commit("new", "2026-11-22T00:00:00Z", blast(3))  # 1 day: too new
@@ -3353,6 +3358,15 @@ class GitReadTests(unittest.TestCase):
         code, out = self.bump("pin")
         self.assertEqual(code, 1, out)
         self.assertIn(f"p: {self.shas['pin'][:7]} → {self.shas['old'][:7]} (c/p, 스킬: blast)", out)
+        self.assertIn("p: REST가 막혀 git으로 읽는다", out)
+
+    def test_an_agent_change_alone_is_found_without_REST(self):
+        self.history()
+        self.commit("agent", "2026-11-11T00:00:00Z", {"pstack/agents/sicko.md": b"sicko 2\n"})
+        self.publish()
+        code, out = self.bump("old")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"p: {self.shas['old'][:7]} → {self.shas['agent'][:7]}", out)
         self.assertIn("p: REST가 막혀 git으로 읽는다", out)
 
     def test_nothing_older_than_7_days_and_newer_than_the_pin_is_no_new_version(self):
