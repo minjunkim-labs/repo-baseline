@@ -2809,9 +2809,33 @@ class CrossReviewTests(unittest.TestCase):
                                                  "Generated-By: Cursor (Gemini 3 Pro)",)), "codex", "--dry-run")
         self.assertEqual(code, 0, out)
         self.assertIn("implementers=google", out)
-        code, out = self.cross(self.gh(messages=("x",)), "codex", "--dry-run")  # a person's commit adds no family
-        self.assertEqual(code, 0, out)
-        self.assertIn("implementers=-", out)
+        for message in ("x", "x\n\nCo-authored-by: Grok Build <bot@x.ai>", "x\n\nCo-authored-by: Claude Dupont <c@anthropic.com>"):
+            gh = self.gh(messages=(message,))  # no model name in any trailer: unknown unless a person wrote every commit
+            code, out = self.cross(gh, "codex", "--dry-run")
+            self.assertEqual(code, 1, out)
+            self.assertIn("구현자 패밀리를 알 수 없다", out)
+        for app in ("codex", "cursor", "gemini"):
+            code, out = self.cross(self.gh(messages=("x",)), app, "--implementer", "human", "--dry-run")
+            self.assertEqual(code, 0, out)
+            self.assertIn("implementers=human ", out)
+        code, out = self.cross(self.gh(), "gemini", "--implementer", "human", "--dry-run")
+        self.assertEqual(code, 1, out)
+        self.assertIn("--implementer human을 받지 않는다", out)
+
+    def test_families_come_only_from_model_names_and_session_links(self):
+        import baseline as b
+
+        def families(message, name="Min", email="min@example.com"):
+            return b.commit_families({"author": {"login": "owner"},
+                                      "commit": {"message": message, "author": {"name": name, "email": email}}})
+        self.assertEqual(families("x\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), {"anthropic"})
+        self.assertIsNone(families("x\n\nCo-authored-by: Grok Build <bot@x.ai>"))
+        self.assertEqual(families("x\n\nCo-authored-by: Claude Dupont <claude@example.com>"), set())
+        self.assertEqual(families("x", name="Claude", email="noreply@anthropic.com"), set())
+        self.assertEqual(families("x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"), {"xai"})
+        self.assertEqual(families("x\n\nCo-authored-by: gpt-5 <a@b.c>"), {"openai"})
+        self.assertEqual(families("x\n\nCodex-Session: https://chatgpt.com/codex/tasks/t"), {"openai"})
+        self.assertEqual(families("x\n\nClaude-Session: https://claude.ai/code/s"), {"anthropic"})
 
     def test_effort_only_below_the_top_for_an_app_that_takes_one(self):
         for app, effort, code in (("codex", "low", 1), ("cursor", "high", 1), ("cursor", "low", 0)):
