@@ -2089,8 +2089,7 @@ def cmd_review_status(args):
             raise OSError(f"실행 중에 base가 {pr['base']['ref']}로 바뀌었다({pr['base']['sha']}). 다시 실행한다")
         reviews = pages(f"repos/{repo}/pulls/{number}/reviews")
         blocked = changes_requested(reviews)
-        crossed = cross_reviews_on(head, head_date(pages(f"repos/{repo}/pulls/{number}/commits"), head),
-                                   pages(f"repos/{repo}/issues/{number}/comments"), reviews)
+        crossed = cross_reviews_on(head, pages(f"repos/{repo}/issues/{number}/comments"), reviews)
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, ahead = fields["리뷰한 head"], None
@@ -2204,33 +2203,20 @@ def commit_families(commit):
     return None if (tool or bot) and not families else families
 
 
-def cross_reviews_on(head, since, comments, reviews):
-    """{app: what shows it} of the cross-family review apps asked or heard on head: a marker for head, a person's
-    trigger line after since (the head commit's date; "" counts every one) in a comment with no marker, or an app
-    bot's review of head. A marker names its own head, so its trigger line never counts for another head."""
+def cross_reviews_on(head, comments, reviews):
+    """{app: what shows it} of the cross-family review apps asked or heard on head: a `cross-review` marker naming
+    head, or an app bot's review of head. Trigger lines without a marker do not count (triggers go only through it)."""
     found = {}
     for c in comments:
         body = c.get("body") or ""
         for mark in CROSS_MARK.finditer(body):
             if mark[1] == head and mark[2] in CROSS_APPS:
                 found.setdefault(mark[2], f"표시 댓글 {c.get('id')}")
-        marked = "<!-- baseline:cross-review " in body
-        if not marked and not is_bot(c.get("user")) and (c.get("created_at") or "") > since:
-            lines = {line.strip().lower() for line in body.splitlines()}
-            for app, (_, trigger, _, _) in CROSS_APPS.items():
-                if trigger in lines:
-                    found.setdefault(app, f"트리거 댓글 {c.get('id')}")
     for r in reviews:
         for app, (_, _, bot, _) in CROSS_APPS.items():
             if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot:
                 found.setdefault(app, f"리뷰 {r.get('id')}")
     return found
-
-
-def head_date(commits, head):
-    """The head commit's committer date from the PR's commit list; "" when it is not there (every comment counts)."""
-    return next((((c.get("commit") or {}).get("committer") or {}).get("date") or ""
-                 for c in commits if c.get("sha") == head), "")
 
 
 def cmd_cross_review(args):
@@ -2263,7 +2249,7 @@ def cmd_cross_review(args):
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         commits = pages(f"repos/{repo}/pulls/{number}/commits")
         families = [commit_families(c) for c in commits]
-        found = cross_reviews_on(head, head_date(commits, head), pages(f"repos/{repo}/issues/{number}/comments"),
+        found = cross_reviews_on(head, pages(f"repos/{repo}/issues/{number}/comments"),
                                  pages(f"repos/{repo}/pulls/{number}/reviews"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"cross-review: 실행 실패: {error}", file=sys.stderr)

@@ -2772,7 +2772,7 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual(marker, f'<!-- baseline:cross-review head={HEAD} app=codex effort=- implementers=anthropic '
                                  'why="Claude가 구현해 OpenAI로 본다" -->')
         import baseline as b
-        self.assertEqual(b.cross_reviews_on(HEAD, "9", [{"id": 1, "body": body, "user": {"login": "x[bot]"}}], []),
+        self.assertEqual(b.cross_reviews_on(HEAD, [{"id": 1, "body": body, "user": {"login": "x[bot]"}}], []),
                          {"codex": "표시 댓글 1"})
 
     def test_dry_run_prints_without_posting(self):
@@ -2824,7 +2824,8 @@ class CrossReviewTests(unittest.TestCase):
 
     def test_one_app_per_head(self):
         bot = {"login": "gemini-code-assist[bot]", "type": "Bot"}
-        cases = {"repos/o/r/issues/7/comments": [{"id": 3, "body": "/gemini review", "created_at": "2026-01-01T01:00:00Z",
+        mark = "/gemini review\n\n<!-- baseline:cross-review head={} app=gemini effort=- implementers=anthropic why=\"x\" -->"
+        cases = {"repos/o/r/issues/7/comments": [{"id": 3, "body": mark.format(HEAD), "created_at": "2026-01-01T00:10:00Z",
                                                   "user": {"login": "owner"}}],
                  "repos/o/r/pulls/7/reviews": [{"id": 4, "commit_id": HEAD, "user": bot, "state": "COMMENTED"}]}
         for route, items in cases.items():
@@ -2834,8 +2835,8 @@ class CrossReviewTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
             self.assertEqual(self.posts(gh), [])
-        gh = self.gh()  # a trigger for an older head does not count
-        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "body": "/gemini review", "created_at": "2026-01-01T00:10:00Z",
+        gh = self.gh()  # a trigger without a marker does not count, whatever its date
+        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "body": "/gemini review", "created_at": "2026-01-01T01:00:00Z",
                                                     "user": {"login": "owner"}}]
         code, out = self.cross(gh)
         self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
@@ -2850,14 +2851,15 @@ class CrossReviewTests(unittest.TestCase):
         gh = self.gh()
         gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
         gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 3, "body": "@codex review", "created_at": "2026-01-01T01:00:00Z", "user": {"login": "owner"}}]
+            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+             "created_at": "2026-01-01T00:10:00Z", "user": {"login": "owner"}}]
         code, out = self.run_cmd(gh, "review-status")
         self.assertNotIn("둘 이상", out)
         gh.extra["repos/o/r/pulls/7/reviews"] = [
             {"id": 4, "commit_id": HEAD, "user": {"login": "cursor[bot]", "type": "Bot"}, "state": "COMMENTED"}]
         code, out = self.run_cmd(gh, "review-status")
         self.assertEqual(code, 1, out)
-        self.assertIn("다른 모델 패밀리 리뷰가 head에 둘 이상이다: codex(트리거 댓글 3), cursor(리뷰 4)", out)
+        self.assertIn("다른 모델 패밀리 리뷰가 head에 둘 이상이다: codex(표시 댓글 3), cursor(리뷰 4)", out)
         self.assertIn("병합 준비: 아니요", out)
 
 
