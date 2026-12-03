@@ -51,6 +51,9 @@ jobs:
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Review only: the Claude GitHub app can write, so deny editing and committing (docs/security.md, 2026-12-03).
+          claude_args: >-
+            --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,mcp__github_file_ops,Bash(git add:*),Bash(git rm:*),Bash(git commit:*),Bash(git push:*)"
       # always(): written even when checkout or the action failed. The action can exit 0 without running Claude (fork
       # PRs, workflow validation mismatch), so only its `conclusion` output `success` counts as completed.
       - name: State comment for the head

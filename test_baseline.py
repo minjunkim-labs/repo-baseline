@@ -3013,6 +3013,20 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual((code, self.posts(gh)), (0, []), out)
         self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
 
+    def test_a_silent_app_that_answers_late_stays_failed_once_the_next_app_is_asked(self):
+        def mark(i, app, minutes):
+            return {"id": i, "body": f"@{app} review\n\n<!-- baseline:cross-review head={HEAD} app={app} effort=- why=\"x\" -->",
+                    "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}
+        gh = self.gh(messages=(self.CODEX,))
+        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            mark(3, "claude", 20), mark(4, "codex", 3),
+            {"id": 5, "user": {"login": "github-actions[bot]"},
+             "body": '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertNotIn("둘 이상", out)
+        self.assertIn("알림: 다른 모델 패밀리 리뷰(claude)가 이 head에서 실패했거나", out)
+
     def test_every_app_skipped_or_failed_says_there_is_no_cross_family_review(self):
         gh = self.gh(messages=(self.GEMINI, self.GROK, self.CODEX))
         gh.extra["repos/o/r/issues/7/comments"] = [

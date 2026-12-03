@@ -2269,11 +2269,15 @@ def cross_marks_on(head, comments):
 def cross_failed_on(head, comments, reviews, now=None):
     """The apps that failed on head and gave no review of it: a state comment says so (e.g. a usage limit), or the app
     was asked BOT_WAIT or more ago and has neither a review nor a state comment (missing or blocked).
+    A silent app stays failed even if it answers late, once a later app in priority has a marker on head.
     POLICY §3: the next app in priority may be asked on the same head and a failed one is not counted."""
     now = now or datetime.now(timezone.utc)
-    silent = {app for app, c in cross_marks_on(head, comments)
+    marks = cross_marks_on(head, comments)
+    silent = {app for app, c in marks
               if parse_time(c.get("created_at")) is not None and now - parse_time(c.get("created_at")) >= BOT_WAIT}
-    return (set(state_comment_apps(head, comments, "failed")) | silent) - cross_heard_on(head, comments, reviews)
+    order = list(CROSS_APPS)
+    passed = {app for app in silent if any(order.index(o) > order.index(app) for o, _ in marks)}
+    return ((set(state_comment_apps(head, comments, "failed")) | silent) - cross_heard_on(head, comments, reviews)) | passed
 
 
 def cross_reviews_on(head, comments, reviews):
