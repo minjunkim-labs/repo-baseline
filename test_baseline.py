@@ -2937,6 +2937,7 @@ class CrossReviewTests(unittest.TestCase):
              "created_at": "2026-01-01T00:10:00Z", "user": {"login": "owner"}, "author_association": "OWNER"},
             {"id": 4, "body": state, "created_at": "2026-01-01T00:20:00Z", "user": {"login": "chatgpt-codex-connector[bot]"}}]
         code, out = self.run_cmd(gh, "review-status")
+        self.assertIn("병합 준비:", out)  # the command ran to the end, so the missing note is not a failed run
         self.assertNotIn("앱 리뷰가 아직 없다", out)
 
 
