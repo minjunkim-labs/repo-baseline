@@ -1905,7 +1905,7 @@ def findings_block(body, relax=False, required=False):
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
     stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---",))
-    soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P(?:1[: ]|2:)" if relax else "P2:"))
+    soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:"))
     marked = any(mark in item for item in items for mark in ("보안 지적", "외부 리뷰 미판정"))  # a marker blocks at any severity
     return stray or marked or not items or not all(soft.match(item) for item in items), items
 

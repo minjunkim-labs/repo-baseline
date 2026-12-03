@@ -2583,7 +2583,7 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_p0_security_unjudged_and_unrecognized_findings_block_even_with_the_exception(self):
         for left in ("\n- [Spec] P0: 깨진다", "\n- 보안 지적(비공개 전달)", "보안 지적(비공개 전달)", "\n- 외부 리뷰 미판정 댓글 5",
-                     "\n- [Spec] 심각도 없음", "\n- [Spec] P1: 틀렸다\n- 그냥 의견", "\n- [Spec] P1: 틀렸다\n보안 지적(비공개 전달)",
+                     "\n- [Spec] 심각도 없음", "\n- [Spec] P1 a.py:1 x", "\n- [Spec] P1: 틀렸다\n- 그냥 의견", "\n- [Spec] P1: 틀렸다\n보안 지적(비공개 전달)",
                      "\n- [Spec] P1: 보안 지적(비공개 전달)", "\n- [Spec] P2: 외부 리뷰 미판정 댓글 5"):
             code, out = self.exempt(left)
             self.assertEqual(code, 1, out + left)
