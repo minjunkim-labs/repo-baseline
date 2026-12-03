@@ -2696,6 +2696,15 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual(code, 0 if ready else 1, out)
             self.assertEqual("Review 칸에 없다" in out, not ready, out)
 
+    def test_more_later_commits_than_compare_lists_are_never_an_exception(self):
+        reviewed = "b" * 40  # compare lists at most 250 commits
+        gh = self.hard(reviewed=reviewed)
+        gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 251, "commits": [{"sha": HEAD}]}
+        gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD} 문서만 고쳤다\n")
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("「리뷰한 head」가 지금 head가 아니다", out)
+
     def test_a_short_sha_that_names_two_later_commits_covers_neither(self):
         reviewed, twin = "b" * 40, HEAD[:7] + "0" * 33
         for line, ready in ((f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n", False),
@@ -3031,6 +3040,25 @@ class ReviewReportTests(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn(reason, out)
             self.assertEqual((gh.body, gh.writes), (body, []), out)
+
+    def test_an_exception_is_refused_when_compare_lists_fewer_commits_than_there_are(self):
+        gh = self.hard()
+        gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"]["total_commits"] = 251
+        body = gh.body
+        code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서")
+        self.assertEqual(code, 1, out)
+        self.assertIn("251개를 다 읽지 못했다", out)
+        self.assertEqual((gh.body, gh.writes), (body, []), out)
+
+    def test_exception_lines_after_a_list_are_separated_by_a_blank_line(self):
+        gh = self.hard()
+        gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n- [Spec] P2 a.py:1 x\n")
+        code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"- [Spec] P2 a.py:1 x\n\n재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
+        code, out = self.exception(gh, "--exception", f"{HEAD}=지적을 고쳤다")  # the rerun still finds and replaces the line
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
 
     def test_an_exception_follows_the_diff_grade_like_review_status(self):
         gh = self.hard(grade="쉬움", changes={".github/workflows/x.yml": b"x\n"})  # the report says 쉬움, the diff is 어려움

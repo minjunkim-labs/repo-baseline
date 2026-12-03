@@ -2102,14 +2102,9 @@ def cmd_review_status(args):
         crossed = cross_reviews_on(head, issue_comments, reviews)
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
-        reported, ahead = fields["리뷰한 head"], None
-        extra = []  # the commits after the reviewed head, for the 재리뷰 exception check below
-        if grade == "어려움" and reported and reported != head and SHA_RE.fullmatch(reported):
-            compared = gh_api(f"repos/{repo}/compare/{reported}...{head}")
-            ahead = compared["status"] in ("ahead", "identical")
-            extra = [c["sha"] for c in compared.get("commits") or []] or [head]
-            if compared.get("total_commits", len(extra)) > len(extra):  # compare lists at most 250 commits
-                ahead = None
+        reported, extra = fields["리뷰한 head"], None  # extra: the commits after the reviewed head (POLICY §5 exception check below)
+        if grade == "어려움" and reported != head:
+            extra, _ = after_review(repo, reported, head)
         requested, bot_config = False, False
         if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
             bot_config = contents(repo, ".coderabbit.yaml", report["base"]) is not None
@@ -2168,7 +2163,7 @@ def cmd_review_status(args):
     else:
         print("Review 칸의 리뷰한 head: " + ("일치" if reported == head else "비어 있음" if not reported else f"다름({show(reported)})"))
         if reported != head:
-            if ahead:  # POLICY §5: after the review only docs changed or the reported findings were fixed
+            if extra is not None:  # POLICY §5: after the review only docs changed or the reported findings were fixed
                 named = excepted(extra, exception_reasons(section((pr.get("body") or "").encode("utf-8"), "Review")))
                 missing = [sha[:7] for sha in extra if sha not in named]
                 if missing:  # the tool cannot judge the exception, but the commit and its reason must be written down
@@ -2717,7 +2712,9 @@ def cmd_review_report(args):
             problems += [] if problems else report_problems(text, fields["리뷰한 head"])
             text = "\n".join(line for line in text.split("\n")  # a rerun replaces the line of that commit, not repeats it
                              if not ((m := EXCEPTION_RE.fullmatch(line.strip())) and excepted(resolved, [m[1]])))
-            text = text.rstrip("\n") + "\n" + "".join(f"재리뷰 예외: {sha} {reason}\n" for sha, reason in resolved.items())
+            text = text.rstrip("\n")
+            text += ("\n\n" if text.split("\n")[-1].lstrip().startswith(("- ", "* ")) else "\n")  # a list would swallow the lines
+            text += "".join(f"재리뷰 예외: {sha} {reason}\n" for sha, reason in resolved.items())
         else:
             problems = report_problems(text, head) + scope_problems(text, paths) + cite_problems(repo, head, text, paths)
         if problems:
