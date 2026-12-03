@@ -2927,6 +2927,18 @@ class CrossReviewTests(unittest.TestCase):
         self.assertIn("다른 모델 패밀리 리뷰가 head에 둘 이상이다: codex(표시 댓글 3), cursor(리뷰 4)", out)
         self.assertIn("병합 준비: 아니요", out)
 
+    def test_review_status_hears_codex_by_its_comment_state(self):  # #312: no review object, only the state comment
+        gh = self.gh()
+        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
+        state = ('<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","has_any_findings":false,'
+                 '"has_unresolved_findings":false,"status":"completed"},"security_review":{}} -->' % HEAD)
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+             "created_at": "2026-01-01T00:10:00Z", "user": {"login": "owner"}, "author_association": "OWNER"},
+            {"id": 4, "body": state, "created_at": "2026-01-01T00:20:00Z", "user": {"login": "chatgpt-codex-connector[bot]"}}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertNotIn("앱 리뷰가 아직 없다", out)
+
 
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"

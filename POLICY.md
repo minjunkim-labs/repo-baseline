@@ -1,21 +1,21 @@
 # 규칙
 
-repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이름·스택을 고르지 않는다. 일마다 모델 층만 정한다. 각 저장소의 `AGENTS.md`·`REVIEW.md`가 이 규칙을 그 저장소에 맞게 채운다.
+repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이름·스택을 고르지 않고 일마다 모델 층만 정한다. 각 저장소의 `AGENTS.md`·`REVIEW.md`가 이 규칙을 맞게 채운다.
 
 옮기는 동안: `.baseline/`이 없는 저장소(v1)는 [v1 판 규칙](https://github.com/minjunkim-labs/repo-baseline/blob/4b556dd2a893efddae2805d3533ee80d5d2862e7/POLICY.md)을 따른다. v1 문서가 가리키는 `POLICY.md`의 절도 그 판의 절이다.
 
 ## 1. 트렁크
 
 - 기준 브랜치는 `main` 하나다. 장기 브랜치는 두지 않는다.
-- 작업 브랜치는 짧게 산다. 병합은 squash 하나이고, 병합하면 브랜치를 지운다. PR 없이 남은 원격 브랜치는 내용이 `main`에 있는지(squash면 트리를 비교) 확인하고 지운다. 없으면 지우지 않고 소유자에게 알린다.
+- 작업 브랜치는 짧게 산다. 병합은 squash 하나이고, 병합하면 브랜치를 지운다. PR 없이 남은 원격 브랜치는 내용이 `main`에 있는지(squash면 트리 비교) 확인하고 지운다. 없으면 지우지 않고 소유자에게 알린다.
 - PR은 작게 만든다. 되돌리기는 revert 한 번이어야 한다.
 - 끝나지 않은 기능은 꺼진 피처 플래그 뒤에 두고 `main`에 넣는다. 플래그마다 담당자, 켜는 조건, 지우는 조건을 적는다. 쓰는 곳이 없으면 플래그 체계를 새로 만들지 않는다.
 
 ## 2. 완료
 
-- 완료는 주장이 아니라 명령의 실제 출력이다. 명령은 `.baseline/commands.json`의 setup·check·test·build이고, `AGENTS.md`의 명령 칸이 그 사본이다. 없는 칸은 `N/A: <이유>`다. 사람, 훅, CI가 모두 `python3 -I .baseline/baseline.py run <명령>`으로 부른다.
-- 시작 전에 완료 기준을 정해 PR 본문 Summary에 쓴다. Evidence에는 실행한 명령과 결과, 확인하지 않은 범위를 쓴다.
-- 테스트 통과는 실제 실행을 대신하지 않는다. 실행할 수 있는 결과물(앱, 서버, CLI, 스크립트)의 동작을 바꿨으면 바뀐 동작을 사람이 쓰는 길로 직접 돌려 보고, Evidence 「실행 확인」에 돌린 방법과 결과를 쓴다. 돌리지 않았거나 돌릴 동작이 없으면 `없음: <이유>`다.
+- 완료는 주장이 아니라 명령의 실제 출력이다. 명령은 `.baseline/commands.json`의 setup·check·test·build이고 `AGENTS.md`의 명령 칸이 사본이다. 없는 칸은 `N/A: <이유>`다. 사람, 훅, CI가 모두 `python3 -I .baseline/baseline.py run <명령>`으로 부른다.
+- 시작 전에 완료 기준을 정해 PR 본문 Summary에 쓴다. Evidence에는 실행한 명령과 결과, 확인 못 한 범위를 쓴다.
+- 테스트 통과는 실제 실행을 대신하지 않는다. 실행할 수 있는 결과물(앱, 서버, CLI, 스크립트)의 동작을 바꿨으면 그 동작을 사람이 쓰는 길로 직접 돌려 보고, Evidence 「실행 확인」에 돌린 방법과 결과를 쓴다. 안 돌렸거나 돌릴 동작이 없으면 `없음: <이유>`다.
 - 반복되는 결정적 작업은 스크립트와 CI가 한다. 에이전트는 판단만 한다.
 
 ## 3. 리뷰 등급
@@ -35,15 +35,15 @@ repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이�
 
 - 등급은 `baseline.py review-preflight`가 바뀐 경로, 관리 블록 해시, 위 예외로 먼저 정한다. 리뷰어는 보고의 「등급」 칸으로 올릴 수만 있다. `enqueue`는 높은 쪽을 쓴다.
 - 등급 입력(`AGENTS.md`의 상시 지시 줄, `REVIEW.md`의 「민감한 파일」 절)은 PR 트리가 아니라 base(`main`)에서 읽는다. upgrade 예외의 sha256은 baseline 저장소의 그 태그에서 읽는다. 상시 지시 줄을 만들거나 넓히는 변경과 「민감한 파일」 줄을 지우는 변경은 어려움이다. 시작 파일(`docs/agents/`의 `issue-tracker.md`·`domain.md`·`triage-labels.md`)도 스킬에 지시하므로 거기에 `상시 지시`나 `enqueue`가 든 줄을 새로 쓰는 변경도 어려움이다. 도구는 이 글자만 본다. 그 말이 없어도 큐에 넣으라는 지시를 더했으면 리뷰어가 올린다.
-- 리뷰어는 하위 에이전트나 새 세션이다(fork 아님). 리뷰어는 구현 에이전트와 다른 작업 폴더(worktree·임시 clone)에서 head를 연다.
+- 리뷰어는 하위 에이전트나 새 세션이다(fork 아님). 구현 에이전트와 다른 작업 폴더(worktree·임시 clone)에서 head를 연다.
 - 리뷰어에게는 프롬프트 경로, PR 링크, head가 바뀌었다는 한 줄만 준다. Spec(완료 기준)과 Standards(`REVIEW.md`) 두 축으로 따로 본다.
 - 확실한 결함은 리뷰어가 고쳐 커밋한다. 리뷰는 최대 3라운드, 2라운드부터는 바뀐 부분만 본다.
 - 다른 모델 패밀리 리뷰(권장, 어려움만): 리뷰 앱(Codex, Bugbot, Gemini)은 자동 리뷰를 끄고 설치한다. PR을 연 세션이 head마다 구현자와 다른 패밀리의 앱 하나를 골라 `baseline.py cross-review`로만 부르고, 명령은 규칙만 검사해 소유자 계정의 PR 댓글을 단다. Bugbot은 모델(Cursor 설정)을 도구가 못 봐 구현자가 anthropic·openai면 거절되고, PR 작성자가 트리거를 다는 gh 계정(소유자)일 때만 쓴다. `review-status`는 한 head에 앱이 둘 이상이면 막는다. 쓸 앱이 없거나 봇처럼 15분 안에 답이 없으면 「외부 리뷰 판정」에 「다른 회사 모델 리뷰 없음: <이유>」를 적고 기다리지 않는다. 지적은 외부 지적처럼 판정한다. 층 바닥은 없고, Bugbot effort는 높음→`default`, 보통→`low`다(최상위 `high`는 안 쓴다).
 - 리뷰 봇은 자동 리뷰를 끈다. 어려움 PR은 PR을 연 세션이 리뷰를 맡기기 전에 봇에 한 번 요청한다(댓글 `@coderabbitai review`). 안 했으면 리뷰어가 한다. 외부 지적은 리뷰어가 판정한 것만 센다.
 - 리뷰어는 Review 칸의 「리뷰한 head」「등급」「남은 지적」을 채운다. `enqueue`가 이 세 칸을 읽는다.
-- 리뷰 결과는 PR(Review 칸, 스레드 답글)에만 남긴다. 리뷰어는 띄운 세션에 짧은 끝 보고만 하고 다른 세션에 메시지를 보내지 않는다. 취약점은 예외다. 「남은 지적」에는 "보안 지적(비공개 전달)"만 적고 내용은 §7의 비공개 경로로 소유자에게 넘긴다(§8).
+- 리뷰 결과는 PR(Review 칸, 스레드 답글)에만 남긴다. 리뷰어는 띄운 세션에 짧은 끝 보고만 하고 다른 세션에는 보내지 않는다. 취약점은 예외다. 「남은 지적」에는 "보안 지적(비공개 전달)"만 적고 내용은 §7의 비공개 경로로 소유자에게 넘긴다(§8).
 - 권한 때문에 리뷰어가 push나 댓글을 못 하면 우회하지 않고 고칠 내용을 「남은 지적」에 적는다. 띄운 세션이 고치고 재리뷰는 §5를 따른다.
-- 리뷰어가 본문을 고칠 수 없으면 Review 칸을 보고에 남긴다. PR을 연 세션이 `--thread`와 함께 `review-report`로 옮긴다. 이미 같은 판정으로 답한 스레드는 해결만 한다(클라우드는 권한 조회가 막혀 `author_association`이 OWNER·MEMBER·COLLABORATOR인지 본다. 쓰기 권한 없는 구성원의 글도 통과하나 `enqueue`는 읽지 않는다). head가 「리뷰한 head」와 다르면 이 명령이 쓰지 않으므로 새 head를 다시 리뷰받는다.
+- 리뷰어가 본문을 고칠 수 없으면 Review 칸을 보고에 남긴다. PR을 연 세션이 `--thread`와 함께 `review-report`로 옮긴다. 이미 같은 판정으로 답한 스레드는 해결만 한다(클라우드는 권한 조회가 막혀 `author_association`이 OWNER·MEMBER·COLLABORATOR인지 본다. 쓰기 권한 없는 구성원 글도 통과하나 `enqueue`는 읽지 않는다). head가 「리뷰한 head」와 다르면 이 명령이 쓰지 않으니 새 head를 다시 리뷰받는다.
 
 PR 완료의 정의: PR을 여는 세션은 외부 리뷰 마무리까지가 일이다. 아래를 모두 끝낸 뒤에만 "병합 준비"라고 보고한다.
 
@@ -69,6 +69,7 @@ PR 완료의 정의: PR을 여는 세션은 외부 리뷰 마무리까지가 일
 - 바닥: 어려움 리뷰는 무거움·높음이다. 리뷰어의 층은 구현자의 층 이상이고 층은 올릴 수만 있다. `review-preflight`가 리뷰 층을 출력한다.
 - 사람이 연 세션은 조율한다. 설계·구현·수정·리뷰는 이 표의 층으로 띄워 맡기고 직접은 판정·보고·기계적 작업만 한다. 띄울 수 없으면 설계·구현·수정만 직접 하고 리뷰는 사람에게 알린다.
 - 띄우는 에이전트는 사용자 전역 지시의 층 표에서 모델과 effort를 찾아 둘 다 명시한다. 칸이 없는 층이나 effort 단계는 한 단계 위를 쓴다.
+- 커밋 trailer는 프롬프트에 붙이지 않는다. 띄운 에이전트가 자기 실제 모델 이름으로 쓴다.
 - 층 표가 없거나 모델을 못 바꾸면 부른 세션의 모델을 물려받고 보고에 적는다. 바닥보다 낮으면 리뷰하지 않고 사람에게 알린다.
 - 리뷰어는 실제 돈 모델을 Review 칸 「리뷰한 모델」에 적는다(도구가 바꿀 수 있다).
 
@@ -98,9 +99,9 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 
 - 상시 지시: 코어 `AGENTS.md`의 한 줄이다. 문서·쉬움 PR은 에이전트가 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`로 머지 큐에 넣는다. 소유자가 그 저장소에서 끄려면 이 줄을 지운다.
 - `enqueue`는 넣기 직전에 등급, PR이 fork가 아니고 작성자와 모든 커밋 작성자(GitHub이 커밋 이메일로 이은 계정)가 쓰기 권한이 있는 계정(Dependabot 예외는 `dependabot[bot]`)인지(클라우드 세션의 커밋 이메일 `noreply@anthropic.com`은 커밋 작성자 검사만 건너뛴다. fork가 아니고 PR 작성자가 쓰기 권한자라 그 브랜치에 push한 사람도 쓰기 권한자다. 이메일은 누구나 쓸 수 있어 이 검사는 이름을 볼 뿐 push한 사람을 증명하지 않는다), head가 그 SHA인지, 필수 CI 통과, 해결하지 않은 리뷰 스레드가 없음, 사람이 남긴 변경 요청이 없음, (쉬움이면) 리뷰 보고의 「리뷰한 head」·「등급」·「남은 지적: 없음」과 보고 뒤에 판정하지 않은 외부 리뷰가 없음을 다시 계산하고 `expectedHeadOid`로 넣는다. 하나라도 맞지 않으면 넣지 않고 이유를 출력한다. 어려움 등급은 늘 거부하고, 건너뛰는 옵션은 없다.
-- 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기·올리기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask는 두지 않는다. `enqueue`의 allow 규칙은 두지 않는다. 자동 모드가 버리고 규칙은 어떤 코드가 도는지 보지 못한다. 대신 `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)이 `enqueue <번호> <40자 SHA>` 꼴이고 사본의 sha256이 `settings.json`에 고정한 값과 같을 때만 허용한다. `enqueue`는 GraphQL을 써서 로컬에서는 직접 부르고, 클라우드(프록시가 GraphQL을 막는다)에서는 `github/enqueue.yml` workflow에 `/enqueue <리뷰한 head>` 댓글로 요청한다. workflow는 같은 검사를 GitHub 쪽에서 돌려 큐에 넣고 PR에 댓글로 답한다. `issue_comment` 실행은 늘 기본 브랜치의 workflow 파일과 `.baseline/` 사본으로 돌아 PR이 그 코드를 바꾸지 못한다. 요청한 사람이 쓰기 권한자여야 한다. 이 workflow를 더하거나 바꾸는 PR은 어려움이다(`REVIEW.md`의 민감한 파일 목록에 `github/enqueue.yml`이 있다).
+- 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기·올리기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask는 두지 않는다. `enqueue`의 allow 규칙은 두지 않는다. 자동 모드가 버리고 규칙은 어떤 코드가 도는지 보지 못한다. `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)이 `enqueue <번호> <40자 SHA>` 꼴이고 사본의 sha256이 `settings.json`에 고정한 값과 같을 때만 허용한다. `enqueue`는 GraphQL을 써서 로컬에서는 직접 부르고, 클라우드(프록시가 GraphQL을 막는다)에서는 `github/enqueue.yml` workflow에 `/enqueue <리뷰한 head>` 댓글로 요청한다. workflow는 같은 검사를 GitHub 쪽에서 돌려 큐에 넣고 PR에 댓글로 답한다. `issue_comment` 실행은 늘 기본 브랜치의 workflow 파일과 `.baseline/` 사본으로 돌아 PR이 그 코드를 바꾸지 못한다. 요청한 사람이 쓰기 권한자여야 한다. 이 workflow를 더하거나 바꾸는 PR은 어려움이다(`REVIEW.md` 민감한 파일 목록에 `github/enqueue.yml`이 있다).
 - 에이전트가 머지 큐에 넣는 길은 `enqueue` 하나다. 어려움 PR(§3)과 fork PR(`enqueue`가 거부한다)은 소유자가 GitHub 화면에서 넣는다. `gh pr merge`, 큐를 우회하는 병합, 자동 병합은 쓰지 않는다(저장소 설정 `allow_auto_merge: false`).
-- 큐는 최신 `main` 위에서 필수 CI를 다시 돌리고 squash로 병합한다. 그래서 PR에 base를 합치지 않고 최신 브랜치 요구(`strict`)는 끈다.
+- 큐는 최신 `main` 위에서 필수 CI를 다시 돌리고 squash로 병합한다. 그래서 PR에 base를 합치지 않고 `strict`는 끈다.
 - head가 바뀌면 다시 리뷰한다. 쉬움 PR은 늘 그렇다(`enqueue`가 리뷰한 head를 확인한다). 어려움 PR은 리뷰 뒤 바뀐 부분이 문서뿐이거나 리뷰 보고의 지적을 그대로 고친 것이면 다시 리뷰하지 않는다. 소유자가 병합 전에 diff로 본다. 그 커밋과 까닭은 PR 본문 Review 칸에 적는다. 바뀐 부분이 새 동작을 더하면 다시 리뷰한다.
 - GitHub 저장소는 조직 소유 공개 저장소로 두고 PR 필수, 필수 CI, 머지 큐, force push·삭제 금지를 켠다. 머지 큐는 그때만 쓸 수 있다([문서](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), 2026-11-16 확인).
 - 클라우드 에이전트에게 주는 비밀값에는 병합 권한이 없다.
@@ -108,7 +109,7 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 남는 틈:
 
 - `enqueue`는 리뷰 보고의 글을 읽을 뿐이다. 다른 컨텍스트가 실제로 리뷰했는지는 기계로 증명하지 못한다. 문서·쉬움 등급에서만 생기고, 필수 CI·머지 큐·revert가 뒤를 받친다.
-- 클라우드의 `/enqueue` 댓글은 쓰기 권한자의 계정으로 달린다. 에이전트가 그 계정으로 직접 댓글을 달아도 workflow가 같은 검사를 하므로 `enqueue` 명령과 다르지 않다. 큐 호출만 GitHub App 토큰으로 한다. `GITHUB_TOKEN`으로 넣으면 `merge_group` CI가 돌지 않는다(`github/README.md` 「큐 토큰」).
+- 클라우드의 `/enqueue` 댓글은 쓰기 권한자의 계정으로 달린다. 에이전트가 그 계정으로 직접 달아도 workflow가 같은 검사를 하므로 `enqueue` 명령과 다르지 않다. 큐 호출만 GitHub App 토큰으로 한다. `GITHUB_TOKEN`으로 넣으면 `merge_group` CI가 돌지 않는다(`github/README.md` 「큐 토큰」).
 - "어려움 PR은 사람이 병합"은 서버가 막지 않는다. 에이전트가 소유자 계정의 `gh` 토큰을 쓰기 때문이다. 로컬 deny와 `enqueue`의 거부가 막지만 우회할 수 있고, 일부러 한 우회는 규칙 위반이다. 훅의 고정값도 Bash가 `.claude/`에 쓰는 명령(`git checkout -- .claude`, `cp`)으로는 바뀔 수 있다. 서버에서 막아야 하면 에이전트용 봇 계정과 `CODEOWNERS` 필수 리뷰를 쓴다.
 
 ## 6. 회고
@@ -128,9 +129,9 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 ## 8. 작업 추적
 
 - 시작 전에 열린 PR과 Issue에서 같은 일을 찾는다. 있으면 그 PR을 잇거나 소유자에게 묻는다.
-- 작업의 원본은 GitHub Issue 한 곳이다. 계획 도구(예: Linear)는 Issue와 동기화로만 붙인다.
+- 작업의 원본은 GitHub Issue 한 곳이다. 계획 도구(예: Linear)는 동기화로만 붙인다.
 - 우선순위·일정·내부 판단과 취약점 설명은 공개 Issue·PR·커밋에 적지 않는다.
-- PR 본문에 원본 Issue를 닫는 키워드와 함께 적는다. 예: `Closes #12`.
+- PR 본문에 원본 Issue를 닫는 키워드와 적는다. 예: `Closes #12`.
 
 ## 9. 바닥
 
