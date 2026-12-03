@@ -1894,7 +1894,7 @@ def findings_block(body, relax=False, required=False):
     commits all carry a 재리뷰 예외, POLICY §5) `P1` items do not block either. P0, 보안 지적, 외부 리뷰 미판정 and
     items without a recognizable severity always do. required: a missing line blocks too. A line right after the list
     that is not the next field (or the `---` before the footer) blocks: `보안 지적(비공개 전달)` written without `- `
-    is still a finding."""
+    is still a finding, and so is `- [Spec] P2: 보안 지적(비공개 전달)`."""
     left = review_fields(body)["남은 지적"]
     if left == "없음":
         return False, []
@@ -1906,7 +1906,8 @@ def findings_block(body, relax=False, required=False):
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
     stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---",))
     soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P(?:1[: ]|2:)" if relax else "P2:"))
-    return stray or not items or not all(soft.match(item) for item in items), items
+    marked = any(mark in item for item in items for mark in ("보안 지적", "외부 리뷰 미판정"))  # a marker blocks at any severity
+    return stray or marked or not items or not all(soft.match(item) for item in items), items
 
 
 def required_checks(repo, branch):
