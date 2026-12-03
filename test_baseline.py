@@ -2804,6 +2804,11 @@ class CrossReviewTests(unittest.TestCase):
             code = b.main([argv[0], PR_URL, *argv[1:]])
         return code, out.getvalue()
 
+    @staticmethod
+    def ago(minutes):
+        from datetime import datetime, timedelta, timezone
+        return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     def cross(self, gh, app="codex", *extra):
         return self.run_cmd(gh, "cross-review", "--app", app, "--why", "Claude가 구현해 OpenAI로 본다", *extra)
 
@@ -2987,7 +2992,26 @@ class CrossReviewTests(unittest.TestCase):
             {"id": 5, "commit_id": HEAD, "user": {"login": "gemini-code-assist[bot]", "type": "Bot"}, "state": "COMMENTED"}]
         code, out = self.run_cmd(gh, "review-status")
         self.assertNotIn("둘 이상", out)
-        self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)가 이 head에서 실패로 끝났다", out)
+        self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)가 이 head에서 실패했거나 요청한 지 15분이", out)
+
+    def test_an_app_that_stays_silent_past_the_bot_wait_is_skipped(self):
+        def asked(minutes):  # an openai implementer; `@claude review` posted, no review and no state comment
+            gh = self.gh(messages=(self.CODEX,))
+            gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
+            gh.extra["repos/o/r/issues/7/comments"] = [
+                {"id": 3, "body": f"@claude review\n\n<!-- baseline:cross-review head={HEAD} app=claude effort=- why=\"x\" -->",
+                 "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}]
+            return gh
+        gh = asked(20)
+        code, out = self.cross(gh, "gemini")
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+        code, out = self.run_cmd(asked(20), "review-status")
+        self.assertNotIn("둘 이상", out)
+        self.assertIn("알림: 다른 모델 패밀리 리뷰(claude)가 이 head에서 실패했거나", out)
+        gh = asked(5)
+        code, out = self.cross(gh, "gemini")
+        self.assertEqual((code, self.posts(gh)), (0, []), out)
+        self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
 
     def test_every_app_skipped_or_failed_says_there_is_no_cross_family_review(self):
         gh = self.gh(messages=(self.GEMINI, self.GROK, self.CODEX))
@@ -3002,7 +3026,7 @@ class CrossReviewTests(unittest.TestCase):
     def test_one_app_per_head(self):
         bot = {"login": "gemini-code-assist[bot]", "type": "Bot"}
         mark = "/gemini review\n\n<!-- baseline:cross-review head={} app=gemini effort=- implementers=anthropic why=\"x\" -->"
-        cases = {"repos/o/r/issues/7/comments": [{"id": 3, "body": mark.format(HEAD), "created_at": "2026-01-01T00:10:00Z",
+        cases = {"repos/o/r/issues/7/comments": [{"id": 3, "body": mark.format(HEAD), "created_at": self.ago(1),
                                                   "user": {"login": "owner"}, "author_association": "OWNER"}],
                  "repos/o/r/pulls/7/reviews": [{"id": 4, "commit_id": HEAD, "user": bot, "state": "COMMENTED"}]}
         for route, items in cases.items():
@@ -3029,7 +3053,7 @@ class CrossReviewTests(unittest.TestCase):
         gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
         gh.extra["repos/o/r/issues/7/comments"] = [
             {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-             "created_at": "2026-01-01T00:10:00Z", "user": {"login": "owner"}, "author_association": "OWNER"}]
+             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"}]
         code, out = self.run_cmd(gh, "review-status")
         self.assertNotIn("둘 이상", out)
         self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)를 이 head에 요청했고 앱 리뷰가 아직 없다", out)  # pending, not blocking
@@ -3048,7 +3072,7 @@ class CrossReviewTests(unittest.TestCase):
                  '"has_unresolved_findings":false,"status":"completed"},"security_review":{}} -->' % HEAD)
         gh.extra["repos/o/r/issues/7/comments"] = [
             {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-             "created_at": "2026-01-01T00:10:00Z", "user": {"login": "owner"}, "author_association": "OWNER"},
+             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"},
             {"id": 4, "body": state, "created_at": "2026-01-01T00:20:00Z", "user": {"login": "chatgpt-codex-connector[bot]"}}]
         code, out = self.run_cmd(gh, "review-status")
         self.assertIn("병합 준비:", out)  # the command ran to the end, so the missing note is not a failed run

@@ -62,7 +62,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
-    "AGENTS.md": {"block_sha256": "fc6970cc5e149a9e938d5bed67e1106dc27cc723f543690f70285910822bd196"},
+    "AGENTS.md": {"block_sha256": "c39c4b23a5a7294660ad92cc60063d48616234393924f4f21961021a79bc9fc9"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "1d9fd522e56e04b807d74b6f807e8e2712ecb2ec2c3a8c83fc7eaabcdac7d9bc"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
@@ -2132,7 +2132,7 @@ def cmd_review_status(args):
         left.append("사람의 변경 요청이 남아 있다: " + ", ".join(blocked))
     heard = cross_heard_on(head, issue_comments, reviews)
     for app in sorted(failed):
-        notes.append(f"다른 모델 패밀리 리뷰({app})가 이 head에서 실패로 끝났다. 세지 않는다. 다음 순서의 앱을 `cross-review`로 부를 수 있다(POLICY §3)")
+        notes.append(f"다른 모델 패밀리 리뷰({app})가 이 head에서 실패했거나 요청한 지 15분이 넘도록 답이 없다. 세지 않는다. 다음 순서의 앱을 `cross-review`로 부를 수 있다(POLICY §3)")
     for app in sorted(set(crossed) - heard):  # POLICY §3: the app gets the bots' wait limit and never holds the PR
         notes.append(f"다른 모델 패밀리 리뷰({app})를 이 head에 요청했고 앱 리뷰가 아직 없다. 요청한 지 "
                      f"{int(BOT_WAIT.total_seconds() // 60)}분 안이면 기다리고, 넘으면 「외부 리뷰 판정」에 "
@@ -2259,25 +2259,30 @@ def cross_heard_on(head, comments, reviews):
     return heard | set(state_comment_apps(head, comments, "completed"))
 
 
-def cross_failed_on(head, comments, reviews):
-    """The apps whose state comment says the review of head failed (e.g. a usage limit) and that gave no review of head.
+def cross_marks_on(head, comments):
+    """[(app, comment)] of the `cross-review` markers naming head. Markers count only in comments by OWNER, MEMBER or
+    COLLABORATOR, the same rule enqueue.yml applies to /enqueue."""
+    return [(mark[2], c) for c in comments if c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR")
+            for mark in CROSS_MARK.finditer(c.get("body") or "") if mark[1] == head and mark[2] in CROSS_APPS]
+
+
+def cross_failed_on(head, comments, reviews, now=None):
+    """The apps that failed on head and gave no review of it: a state comment says so (e.g. a usage limit), or the app
+    was asked BOT_WAIT or more ago and has neither a review nor a state comment (missing or blocked).
     POLICY §3: the next app in priority may be asked on the same head and a failed one is not counted."""
-    return set(state_comment_apps(head, comments, "failed")) - cross_heard_on(head, comments, reviews)
+    now = now or datetime.now(timezone.utc)
+    silent = {app for app, c in cross_marks_on(head, comments)
+              if parse_time(c.get("created_at")) is not None and now - parse_time(c.get("created_at")) >= BOT_WAIT}
+    return (set(state_comment_apps(head, comments, "failed")) | silent) - cross_heard_on(head, comments, reviews)
 
 
 def cross_reviews_on(head, comments, reviews):
     """{app: what shows it} of the cross-family review apps asked or heard on head: a `cross-review` marker naming
     head, an app bot's review of head, or a state comment that finished head (state_comment_apps). Trigger
-    lines without a marker do not count (triggers go only through it).
-    Markers count only in comments by OWNER, MEMBER or COLLABORATOR, the same rule enqueue.yml applies to /enqueue."""
+    lines without a marker do not count (triggers go only through it)."""
     found = {}
-    for c in comments:
-        if c.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"):
-            continue
-        body = c.get("body") or ""
-        for mark in CROSS_MARK.finditer(body):
-            if mark[1] == head and mark[2] in CROSS_APPS:
-                found.setdefault(mark[2], f"표시 댓글 {c.get('id')}")
+    for app, c in cross_marks_on(head, comments):
+        found.setdefault(app, f"표시 댓글 {c.get('id')}")
     for r in reviews:
         for app, (_, _, bot, _) in CROSS_APPS.items():
             if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot:

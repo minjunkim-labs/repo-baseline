@@ -34,22 +34,25 @@ jobs:
       issues: write
       id-token: write       # the action's OIDC login to the Claude GitHub app
     steps:
+      # The head is the one `cross-review` wrote in the marker (head=) of the trigger comment, not the PR head at run time.
+      - name: Head from the trigger comment
+        id: head
+        env:
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          sha=$(printf '%s' "$BODY" | sed -n 's/.*<!-- baseline:cross-review head=\([0-9a-f]\{40\}\) .*/\1/p' | head -n 1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Read the head under review
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.issue.number }}
-        run: echo "sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)" >> "$GITHUB_OUTPUT"
       - name: Claude review
         id: claude
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # always(): written even when checkout or the action failed. The action can exit 0 without running Claude (fork
+      # PRs, workflow validation mismatch), so only its `conclusion` output `success` counts as completed.
       - name: State comment for the head
         if: ${{ always() && steps.head.outputs.sha != '' }}
         env:
@@ -57,10 +60,10 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.issue.number }}
           SHA: ${{ steps.head.outputs.sha }}
-          OUTCOME: ${{ steps.claude.outcome }}
+          CONCLUSION: ${{ steps.claude.outputs.conclusion }}
         run: |
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
           status=failed
-          [ "$OUTCOME" = success ] && status=completed
+          [ "$CONCLUSION" = success ] && status=completed
           gh api "repos/$REPO/issues/$PR/comments" -f body="<!-- claude-review-state:v1 {\"code_review\":{\"commit_sha\":\"$SHA\",\"status\":\"$status\"}} -->
           Claude 리뷰가 head ${SHA}에서 ${status}로 끝났다."
