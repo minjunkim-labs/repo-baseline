@@ -2135,7 +2135,8 @@ def cmd_review_status(args):
         notes.append(f"다른 모델 패밀리 리뷰({app})가 이 head에서 실패했거나 요청한 지 15분이 넘도록 답이 없다. 세지 않는다. 다음 순서의 앱을 `cross-review`로 부를 수 있다(POLICY §3)")
     for app in sorted(set(crossed) - heard):  # POLICY §3: the app gets the bots' wait limit and never holds the PR
         notes.append(f"다른 모델 패밀리 리뷰({app})를 이 head에 요청했고 앱 리뷰가 아직 없다. 요청한 지 "
-                     f"{int(BOT_WAIT.total_seconds() // 60)}분 안이면 기다리고, 넘으면 「외부 리뷰 판정」에 "
+                     f"{int(BOT_WAIT.total_seconds() // 60)}분 안이면 기다린다. 넘도록 답이 없으면 실패로 보고 다음 순서 앱을 같은 head에 "
+                     "`cross-review`로 부른다. 쓸 수 있는 앱을 다 썼을 때만 「외부 리뷰 판정」에 "
                      "「다른 회사 모델 리뷰 없음: <이유>」를 적는다. 막지 않는다")
     if len(crossed) > 1:
         left.append("다른 모델 패밀리 리뷰가 head에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(crossed.items()))

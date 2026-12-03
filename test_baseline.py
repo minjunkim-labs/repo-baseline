@@ -3072,6 +3072,7 @@ class CrossReviewTests(unittest.TestCase):
         self.assertNotIn("둘 이상", out)
         self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)를 이 head에 요청했고 앱 리뷰가 아직 없다", out)  # pending, not blocking
         self.assertNotIn("codex)를 이 head에 요청했고", out.split("병합 준비:")[1])
+        self.assertIn("넘도록 답이 없으면 실패로 보고 다음 순서 앱을 같은 head에 `cross-review`로 부른다. 쓸 수 있는 앱을 다 썼을 때만", out)
         gh.extra["repos/o/r/pulls/7/reviews"] = [
             {"id": 4, "commit_id": HEAD, "user": {"login": "cursor[bot]", "type": "Bot"}, "state": "COMMENTED"}]
         code, out = self.run_cmd(gh, "review-status")
