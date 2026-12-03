@@ -1,1 +1,1 @@
-- `review-status`가 Codex의 PR 댓글 답(`codex-review-state:v1`)을 앱 리뷰로 세고, `review-report`의 「검토 범위」 거절에 예시가 붙는다. 조율 세션 지시는 모델과 effort를 둘 다 명시하고 trailer를 프롬프트에 붙이지 않으며 worktree 하위 에이전트를 한 번에 하나씩 띄우게 바뀐다. `upgrade`로 오고, 소비 레포가 옮길 일은 없다.
+- `review-status`가 Codex의 PR 댓글 답(`codex-review-state:v1`)을 앱 리뷰로 세고, `review-report`의 「검토 범위」 거절에 예시가 붙는다. 조율 세션 지시는 모델과 effort를 둘 다 명시하고 trailer를 프롬프트에 붙이지 않으며 worktree 하위 에이전트를 한 번에 하나씩 띄우게 바뀐다. WORKFLOW 안내 말고는 `upgrade`로 오고, 소비 레포가 옮길 일은 없다.

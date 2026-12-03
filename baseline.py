@@ -2232,17 +2232,18 @@ def codex_comment_reviews(head, comments):
             continue
         for found in CODEX_STATE.finditer(c.get("body") or ""):
             try:
-                review = json.loads(found[1]).get("code_review") or {}
+                review = json.loads(found[1]).get("code_review")
             except ValueError:
                 continue
-            if review.get("commit_sha") == head and review.get("status") == "completed":
+            if isinstance(review, dict) and review.get("commit_sha") == head and review.get("status") == "completed":
                 return {"codex": f"댓글 {c.get('id')}"}
     return {}
 
 
 def cross_reviews_on(head, comments, reviews):
     """{app: what shows it} of the cross-family review apps asked or heard on head: a `cross-review` marker naming
-    head, or an app bot's review of head. Trigger lines without a marker do not count (triggers go only through it).
+    head, an app bot's review of head, or a Codex bot comment that finished head (codex_comment_reviews). Trigger
+    lines without a marker do not count (triggers go only through it).
     Markers count only in comments by OWNER, MEMBER or COLLABORATOR, the same rule enqueue.yml applies to /enqueue."""
     found = {}
     for c in comments:

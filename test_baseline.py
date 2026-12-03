@@ -2800,7 +2800,8 @@ class CrossReviewTests(unittest.TestCase):
         ok = {"id": 7, "body": state(HEAD), "user": {"login": bot}}
         self.assertEqual(b.cross_reviews_on(HEAD, [ok], []), {"codex": "댓글 7"})
         for bad in ({**ok, "user": {"login": "someone"}}, {**ok, "body": state(HEAD[:10])},
-                    {**ok, "body": state("0" * 40)}, {**ok, "body": state(HEAD, "running")}):
+                    {**ok, "body": state("0" * 40)}, {**ok, "body": state(HEAD, "running")},
+                    {**ok, "body": '<!-- codex-review-state:v1 {"code_review":"x"} -->'}):
             self.assertEqual(b.cross_reviews_on(HEAD, [bad], []), {})
 
     def test_dry_run_prints_without_posting(self):
