@@ -62,7 +62,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
-    "AGENTS.md": {"block_sha256": "1f54e797b2562b8fb5f77b84b1213bd4f634d6956acc0779f00706cb94c0ffab"},
+    "AGENTS.md": {"block_sha256": "46e01f234362d4dee4889566760496e6329b38194676031debf283f9f363b232"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "1d9fd522e56e04b807d74b6f807e8e2712ecb2ec2c3a8c83fc7eaabcdac7d9bc"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
@@ -2095,7 +2095,8 @@ def cmd_review_status(args):
             raise OSError(f"실행 중에 base가 {pr['base']['ref']}로 바뀌었다({pr['base']['sha']}). 다시 실행한다")
         reviews = pages(f"repos/{repo}/pulls/{number}/reviews")
         blocked = changes_requested(reviews)
-        crossed = cross_reviews_on(head, pages(f"repos/{repo}/issues/{number}/comments"), reviews)
+        issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
+        crossed = cross_reviews_on(head, issue_comments, reviews)
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, ahead = fields["리뷰한 head"], None
@@ -2107,7 +2108,7 @@ def cmd_review_status(args):
         requested, bot_config = False, False
         if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
             bot_config = contents(repo, ".coderabbit.yaml", report["base"]) is not None
-            requested = bot_review_requested(pages(f"repos/{repo}/issues/{number}/comments"))
+            requested = bot_review_requested(issue_comments)
         last = gh_api(f"repos/{repo}/pulls/{number}")  # read again after the last call: a push during the reads above is caught too
         if last["head"]["sha"] != head:
             raise OSError(f"실행 중에 head가 {last['head']['sha']}로 바뀌었다. 다시 실행한다")
@@ -2126,6 +2127,7 @@ def cmd_review_status(args):
         left.append("사람의 변경 요청이 남아 있다: " + ", ".join(blocked))
     heard = {app for app, (_, _, bot, _) in CROSS_APPS.items()
              if any(r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot for r in reviews)}
+    heard |= set(codex_comment_reviews(head, issue_comments))
     for app in sorted(set(crossed) - heard):  # POLICY §3: the app gets the bots' wait limit and never holds the PR
         notes.append(f"다른 모델 패밀리 리뷰({app})를 이 head에 요청했고 앱 리뷰가 아직 없다. 요청한 지 "
                      f"{int(BOT_WAIT.total_seconds() // 60)}분 안이면 기다리고, 넘으면 「외부 리뷰 판정」에 "
@@ -2218,6 +2220,26 @@ def commit_families(commit):
     return None if (tool or bot) and not families else families
 
 
+CODEX_STATE = re.compile(r"<!-- codex-review-state:v1 (\{.*?\}) -->", re.S)
+
+
+def codex_comment_reviews(head, comments):
+    """{"codex": what shows it} when the Codex bot answered as a PR comment (no findings: no PR review is posted):
+    a codex-review-state:v1 JSON naming the full head with a completed code review. Only the bot's login counts."""
+    bot = CROSS_APPS["codex"][2]
+    for c in comments:
+        if (c.get("user") or {}).get("login") != bot:
+            continue
+        for found in CODEX_STATE.finditer(c.get("body") or ""):
+            try:
+                review = json.loads(found[1]).get("code_review") or {}
+            except ValueError:
+                continue
+            if review.get("commit_sha") == head and review.get("status") == "completed":
+                return {"codex": f"댓글 {c.get('id')}"}
+    return {}
+
+
 def cross_reviews_on(head, comments, reviews):
     """{app: what shows it} of the cross-family review apps asked or heard on head: a `cross-review` marker naming
     head, or an app bot's review of head. Trigger lines without a marker do not count (triggers go only through it).
@@ -2234,6 +2256,8 @@ def cross_reviews_on(head, comments, reviews):
         for app, (_, _, bot, _) in CROSS_APPS.items():
             if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot:
                 found.setdefault(app, f"리뷰 {r.get('id')}")
+    for app, shown in codex_comment_reviews(head, comments).items():
+        found.setdefault(app, shown)
     return found
 
 
@@ -2502,7 +2526,8 @@ def scope_problems(text, paths):
         return ["「검토 범위」가 한 줄이 아니다"]
     found = SCOPE_RE.fullmatch(at[0][len("검토 범위:"):].strip().strip("`"))
     if not found:
-        return ["「검토 범위」는 `<검토한 수>/<전체 수>`이고, 건너뛰었으면 ` (건너뜀: <경로> — <이유>; …)`가 붙는다"]
+        return ["「검토 범위」는 `<검토한 수>/<전체 수>`이고, 건너뛰었으면 ` (건너뜀: <경로> — <이유>; …)`가 붙는다. "
+                "예: `검토 범위: 6/6`. 관점·설명은 이 줄에 쓰지 않는다"]
     done, total = int(found[1]), int(found[2])
     problems = [] if total == len(paths) else [f"「검토 범위」의 전체 수 {total}가 PR의 변경 파일 수 {len(paths)}와 다르다"]
     skipped = [item.strip() for item in (found[3] or "").split(";") if item.strip()]

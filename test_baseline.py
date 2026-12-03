@@ -2791,6 +2791,18 @@ class CrossReviewTests(unittest.TestCase):
         for association in ("NONE", "CONTRIBUTOR", None):  # only the trusted associations /enqueue accepts
             self.assertEqual(b.cross_reviews_on(HEAD, [{"id": 1, "body": body, "author_association": association}], []), {})
 
+    def test_codex_comment_state_counts_as_heard(self):
+        import baseline as b
+        bot = "chatgpt-codex-connector[bot]"
+        def state(sha, status="completed"):
+            return ('<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","has_any_findings":false,'
+                    '"status":"%s"},"security_review":{}} -->' % (sha, status))
+        ok = {"id": 7, "body": state(HEAD), "user": {"login": bot}}
+        self.assertEqual(b.cross_reviews_on(HEAD, [ok], []), {"codex": "댓글 7"})
+        for bad in ({**ok, "user": {"login": "someone"}}, {**ok, "body": state(HEAD[:10])},
+                    {**ok, "body": state("0" * 40)}, {**ok, "body": state(HEAD, "running")}):
+            self.assertEqual(b.cross_reviews_on(HEAD, [bad], []), {})
+
     def test_dry_run_prints_without_posting(self):
         gh = self.gh()
         code, out = self.cross(gh, "gemini", "--dry-run")
@@ -3024,7 +3036,7 @@ class ReviewReportTests(unittest.TestCase):
         base = self.SECTION.format(head=HEAD, left="없음")
         for scope, reason in (("검토 범위: 1/1\n", None), ("검토 범위: 0/1 (건너뜀: src/app.py — 생성 파일)\n", None),
                               ("", "한 줄이 아니다"), ("검토 범위: 1/1\n검토 범위: 1/1\n", "한 줄이 아니다"),
-                              ("검토 범위: 전부\n", "<검토한 수>/<전체 수>"), ("검토 범위: 2/2\n", "변경 파일 수 1"),
+                              ("검토 범위: 전부\n", "검토 범위: 6/6"), ("검토 범위: 1/1, Spec·Standards\n", "관점·설명"), ("검토 범위: 2/2\n", "변경 파일 수 1"),
                               ("검토 범위: 0/1\n", "더해도"), ("검토 범위: 0/1 (건너뜀: src/app.py)\n", "까닭이 없다"),
                               ("검토 범위: 0/1 (건너뜀: x.py — 이유)\n", "변경 파일이 아니다")):
             gh = self.gh()
