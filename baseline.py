@@ -1892,15 +1892,21 @@ def findings_block(body, relax=False, required=False):
 
     Only `- [Spec|Standards] P2:` items do not block (REVIEW.md: P2 is a suggestion). With relax (a hard PR whose later
     commits all carry a 재리뷰 예외, POLICY §5) `P1` items do not block either. P0, 보안 지적, 외부 리뷰 미판정 and
-    items without a recognizable severity always do. required: a missing line blocks too."""
+    items without a recognizable severity always do. required: a missing line blocks too. A line right after the list
+    that is not the next field (or the `---` before the footer) blocks: `보안 지적(비공개 전달)` written without `- `
+    is still a finding."""
     left = review_fields(body)["남은 지적"]
     if left == "없음":
         return False, []
     if left is None:
         return required, []
-    items = finding_items(section(body.encode("utf-8"), "Review")) if left == " (목록이 이어진다)" else []
+    lines = section(body.encode("utf-8"), "Review")
+    items = finding_items(lines) if left == " (목록이 이어진다)" else []
+    at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
+    after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
+    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---",))
     soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P(?:1[: ]|2:)" if relax else "P2:"))
-    return not items or not all(soft.match(item) for item in items), items
+    return stray or not items or not all(soft.match(item) for item in items), items
 
 
 def required_checks(repo, branch):

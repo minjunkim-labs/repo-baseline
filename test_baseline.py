@@ -2060,7 +2060,8 @@ class EnqueueTests(unittest.TestCase):
     def test_p2_only_findings_do_not_block_but_others_do(self):
         self.assertQueued(self.gh(left="\n- [Spec] P2: 이름이 낫다\n- [Standards] P2: 줄이 길다"))
         for left in ("\n- [Spec] P2: 낫다\n- [Spec] P1: 틀렸다", "\n- [Spec] P0: 깨진다", "\n- 보안 지적(비공개 전달)",
-                     "\n- 외부 리뷰 미판정 댓글 5", "\n- [Spec] 심각도 없음", "\n- [Spec] P2 src/app.py:1 콜론 없음"):
+                     "\n- 외부 리뷰 미판정 댓글 5", "\n- [Spec] 심각도 없음", "\n- [Spec] P2 src/app.py:1 콜론 없음",
+                     "\n- [Spec] P2: 낫다\n보안 지적(비공개 전달)", "\n- [Spec] P2: 낫다\n  외부 리뷰 미판정 댓글 5"):
             self.assertRefused(self.gh(left=left), "남은 지적")
 
     def test_unjudged_external_reviews_are_refused(self):
@@ -2581,7 +2582,7 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_p0_security_unjudged_and_unrecognized_findings_block_even_with_the_exception(self):
         for left in ("\n- [Spec] P0: 깨진다", "\n- 보안 지적(비공개 전달)", "보안 지적(비공개 전달)", "\n- 외부 리뷰 미판정 댓글 5",
-                     "\n- [Spec] 심각도 없음", "\n- [Spec] P1: 틀렸다\n- 그냥 의견"):
+                     "\n- [Spec] 심각도 없음", "\n- [Spec] P1: 틀렸다\n- 그냥 의견", "\n- [Spec] P1: 틀렸다\n보안 지적(비공개 전달)"):
             code, out = self.exempt(left)
             self.assertEqual(code, 1, out + left)
             self.assertIn("「남은 지적」이", out)
