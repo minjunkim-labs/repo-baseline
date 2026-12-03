@@ -3056,7 +3056,9 @@ class ReviewReportTests(unittest.TestCase):
     def test_file_and_exception_go_alone(self):
         gh = self.hard()
         for extra in ((), ("--file", "x.md", "--exception", f"{HEAD[:7]}=문서"), ("--exception", "zzz=문서"),
-                      ("--exception", f"{HEAD[:7]}="), ("--exception", f"{HEAD[:7]}=문서", "--exception", f"{HEAD[:7]}=또")):
+                      ("--exception", f"{HEAD[:7]}="), ("--exception", f"{HEAD[:7]}=문서", "--exception", f"{HEAD[:7]}=또"),
+                      # a reason must stay one line where section() splits lines, or it can add a field such as 등급
+                      *(("--exception", f"{HEAD[:7]}=문서{sep}등급: 문서") for sep in ("\n", "\r", "\x0b", "\x85", " "))):
             code, out = self.exception(gh, *extra)
             self.assertEqual(code, 2, (extra, out))
         self.assertEqual(gh.writes, [])

@@ -2679,7 +2679,8 @@ def cmd_review_report(args):
         given = {}
         for item in args.exception:
             sha, _, reason = item.partition("=")
-            if not re.fullmatch(r"[0-9a-f]{7,40}", sha.strip()) or not reason.strip() or "\n" in reason:
+            # One line as section() splits lines (\r, \x85,   too), or the reason could add a field such as 등급.
+            if not re.fullmatch(r"[0-9a-f]{7,40}", sha.strip()) or reason.strip().splitlines() != [reason.strip()]:
                 raise ValueError(f"--exception은 <커밋 SHA>=<까닭 한 줄>이다: {item!r}")
             if sha.strip() in given:
                 raise ValueError(f"--exception {sha.strip()}를 두 번 줬다")
