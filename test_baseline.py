@@ -2379,6 +2379,16 @@ class EnqueueTests(unittest.TestCase):
             gh.extra["repos/o/r/issues/7/comments"] = [dict(comment, id=3, created_at=late)]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
+    def test_claude_review_state_comment_is_not_an_unjudged_external_review(self):
+        gh = self.gh()
+        state = '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->\nx' % HEAD
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 1, "body": state, "user": {"login": "github-actions[bot]"}, "created_at": "2026-01-01T00:20:00Z"}]
+        self.assertQueued(gh)
+        gh = self.gh()
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 1, "body": state, "user": {"login": "owner"}, "created_at": "2026-01-01T00:20:00Z"}]
+        self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
     def test_open_threads_are_listed_by_comment_id_with_the_review_report_command(self):
         gh = self.gh()
@@ -2763,6 +2773,9 @@ class ReviewStatusTests(unittest.TestCase):
 
 class CrossReviewTests(unittest.TestCase):
     CLAUDE = "x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
+    CODEX = "x\n\nCo-authored-by: Codex <codex@openai.com>"
+    GEMINI = "x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>"
+    GROK = "x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"
 
     def gh(self, changes=None, messages=(CLAUDE,), bot_author=False, author="owner"):
         tree = core_tree()
@@ -2835,9 +2848,9 @@ class CrossReviewTests(unittest.TestCase):
 
     def test_dry_run_prints_without_posting(self):
         gh = self.gh()
-        code, out = self.cross(gh, "gemini", "--dry-run")
+        code, out = self.cross(gh, "codex", "--dry-run")
         self.assertEqual(code, 0, out)
-        self.assertIn("/gemini review\n\n<!-- baseline:cross-review", out)
+        self.assertIn("@codex review\n\n<!-- baseline:cross-review", out)
         self.assertEqual(self.posts(gh), [])
         for why in ("a -- b", "a > b"):  # either would break the marker comment
             code, out = self.run_cmd(gh, "cross-review", "--app", "gemini", "--why", why, "--dry-run")
@@ -2849,9 +2862,9 @@ class CrossReviewTests(unittest.TestCase):
         code, out = self.cross(gh)
         self.assertEqual(code, 1, out)
         self.assertIn("구현자 패밀리(openai)", out)
-        for app in ("cursor", "gemini"):  # cursor: Bugbot may run an OpenAI model
-            code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Codex <codex@openai.com>",)), app, "--dry-run")
-            self.assertEqual(code, 1 if app == "cursor" else 0, out)
+        for app, want in (("claude", 0), ("gemini", 1), ("cursor", 1)):  # the others are behind claude in priority
+            code, out = self.cross(self.gh(messages=(self.CODEX,)), app, "--dry-run")
+            self.assertEqual(code, want, out)
 
     def test_an_unknown_implementer_family_posts_nothing(self):
         for kwargs in ({"messages": ("x",), "bot_author": True},
@@ -2862,7 +2875,7 @@ class CrossReviewTests(unittest.TestCase):
             self.assertIn("구현자 패밀리를 알 수 없다", out)
             self.assertEqual(self.posts(gh), [])
         code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\nModel: x\n"
-                                                 "Generated-By: Cursor (Gemini 3 Pro)",)), "codex", "--dry-run")
+                                                 "Generated-By: Cursor (Gemini 3 Pro)",)), "claude", "--dry-run")
         self.assertEqual(code, 0, out)
         self.assertIn("implementers=google", out)
         for message in ("x", "x\n\nCo-authored-by: Grok Build <bot@x.ai>", "x\n\nCo-authored-by: Claude Dupont <c@anthropic.com>"):
@@ -2870,10 +2883,9 @@ class CrossReviewTests(unittest.TestCase):
             code, out = self.cross(gh, "codex", "--dry-run")
             self.assertEqual(code, 1, out)
             self.assertIn("구현자 패밀리를 알 수 없다", out)
-        for app in ("codex", "cursor", "gemini"):
-            code, out = self.cross(self.gh(messages=("x",)), app, "--implementer", "human", "--dry-run")
-            self.assertEqual(code, 0, out)
-            self.assertIn("implementers=human ", out)
+        code, out = self.cross(self.gh(messages=("x",)), "claude", "--implementer", "human", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=human ", out)
         code, out = self.cross(self.gh(), "gemini", "--implementer", "human", "--dry-run")
         self.assertEqual(code, 1, out)
         self.assertIn("--implementer human을 받지 않는다", out)
@@ -2884,7 +2896,7 @@ class CrossReviewTests(unittest.TestCase):
             code, out = self.cross(self.gh(messages=mixed), app, "--dry-run")
             self.assertEqual(code, 1, out)
             self.assertIn("구현자 패밀리를 알 수 없다(커밋 1개", out)
-        code, out = self.cross(self.gh(messages=mixed), "codex", "--implementer", "human", "--dry-run")
+        code, out = self.cross(self.gh(messages=mixed), "claude", "--implementer", "human", "--dry-run")
         self.assertEqual(code, 0, out)
         self.assertIn("implementers=google,human ", out)
 
@@ -2905,7 +2917,7 @@ class CrossReviewTests(unittest.TestCase):
 
     def test_effort_only_below_the_top_for_an_app_that_takes_one(self):
         for app, effort, code in (("codex", "low", 1), ("cursor", "high", 1), ("cursor", "low", 0)):
-            gh = self.gh(messages=("x\n\nCo-authored-by: Gemini <g@google.com>",))
+            gh = self.gh(messages=(self.CLAUDE, self.CODEX, self.GEMINI))  # Bugbot is last in priority
             got, out = self.cross(gh, app, "--effort", effort, "--dry-run")
             self.assertEqual(got, code, out)
 
@@ -2913,6 +2925,79 @@ class CrossReviewTests(unittest.TestCase):
         code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Gemini <g@google.com>",), author="helper"), "cursor")
         self.assertEqual(code, 1, out)
         self.assertIn("트리거를 다는 gh 계정(owner)일 때만", out)
+
+    def test_priority_picks_the_first_app_of_another_family(self):
+        for messages, first in (((self.CLAUDE,), "codex"), ((self.CODEX,), "claude"), ((self.CLAUDE, self.CODEX), "gemini"),
+                                ((self.CLAUDE, self.CODEX, self.GEMINI), "cursor"), ((self.GROK,), "claude")):
+            for app in ("claude", "codex", "gemini", "cursor"):
+                family = {"claude": "anthropic", "codex": "openai", "gemini": "google", "cursor": "xai"}[app]
+                code, out = self.cross(self.gh(messages=messages), app, "--dry-run")
+                if app == first:
+                    self.assertEqual(code, 0, out)
+                    self.assertIn({"claude": "@claude review", "codex": "@codex review", "gemini": "/gemini review",
+                                   "cursor": "@cursor review"}[app] + "\n\n<!-- baseline:cross-review", out)
+                else:
+                    self.assertEqual(code, 1, (messages, app, out))
+                    self.assertTrue("패밀리(" + family + ")가 구현자" in out or f"앱은 {first}이다" in out, out)
+
+    def test_bugbot_is_xai_and_is_no_longer_refused_for_claude_or_codex_implementers(self):
+        code, out = self.cross(self.gh(messages=(self.CLAUDE, self.CODEX, self.GEMINI)), "cursor", "--effort", "default", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=anthropic,google,openai ", out)
+        code, out = self.cross(self.gh(messages=(self.GROK, self.CLAUDE, self.CODEX, self.GEMINI)), "cursor", "--dry-run")
+        self.assertEqual(code, 1, out)  # Grok implemented it: xai is skipped too
+        self.assertIn("구현자 패밀리(anthropic, google, openai, xai)와 같다", out)
+
+    def test_claude_state_comment_is_read_only_from_the_actions_bot(self):
+        import baseline as b
+
+        def state(sha, status):
+            return '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"%s"}} -->\nx' % (sha, status)
+        bot = {"login": "github-actions[bot]"}
+        done, failed = {"id": 8, "body": state(HEAD, "completed"), "user": bot}, {"id": 9, "body": state(HEAD, "failed"), "user": bot}
+        self.assertEqual(b.cross_reviews_on(HEAD, [done], []), {"claude": "댓글 8"})
+        self.assertEqual((b.cross_failed_on(HEAD, [done], []), b.cross_failed_on(HEAD, [failed], [])), (set(), {"claude"}))
+        self.assertEqual(b.cross_failed_on(HEAD, [failed, done], []), set())  # a later review of the same head wins
+        review = {"commit_id": HEAD, "user": {"login": "claude[bot]"}}
+        self.assertEqual(b.cross_failed_on(HEAD, [failed], [review]), set())
+        for bad in ({**done, "user": {"login": "owner"}}, {**done, "body": state("0" * 40, "completed")},
+                    {**failed, "user": {"login": "owner"}}, {**failed, "body": state(HEAD[:10], "failed")}):
+            self.assertEqual((b.cross_reviews_on(HEAD, [bad], []), b.cross_failed_on(HEAD, [bad], [])), ({}, set()))
+
+    def test_a_failed_app_lets_the_next_one_in_priority_on_the_same_head(self):
+        def failed_codex(gh):
+            gh.extra["repos/o/r/issues/7/comments"] = [
+                {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+                 "user": {"login": "owner"}, "author_association": "OWNER"},
+                {"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"},
+                 "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}]
+            return gh
+        gh = failed_codex(self.gh())
+        code, out = self.cross(gh, "codex")  # codex is asked and failed on this head: no second try
+        self.assertEqual((code, self.posts(gh)), (1, []), out)
+        self.assertIn("우선순위상 이 head의 앱은 gemini이다", out)
+        gh = failed_codex(self.gh())
+        code, out = self.cross(gh, "gemini")
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+        self.assertNotIn("이미 다른 모델 패밀리 리뷰가 있다", out)
+        # a failed app is not counted by review-status, so codex failed + gemini answered is one app
+        gh = failed_codex(self.gh())
+        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
+        gh.extra["repos/o/r/pulls/7/reviews"] = [
+            {"id": 5, "commit_id": HEAD, "user": {"login": "gemini-code-assist[bot]", "type": "Bot"}, "state": "COMMENTED"}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertNotIn("둘 이상", out)
+        self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)가 이 head에서 실패로 끝났다", out)
+
+    def test_every_app_skipped_or_failed_says_there_is_no_cross_family_review(self):
+        gh = self.gh(messages=(self.GEMINI, self.GROK, self.CODEX))
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 4, "user": {"login": "github-actions[bot]"},
+             "body": '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}]
+        code, out = self.cross(gh, "claude")
+        self.assertEqual((code, self.posts(gh)), (1, []), out)
+        self.assertIn("네 앱이 모두 안 된다", out)
+        self.assertIn("다른 회사 모델 리뷰 없음", out)
 
     def test_one_app_per_head(self):
         bot = {"login": "gemini-code-assist[bot]", "type": "Bot"}

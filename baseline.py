@@ -62,7 +62,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
-    "AGENTS.md": {"block_sha256": "a20377d2e76a91262d40ad8bfb088931ab3dddf6268c3ad0947d206905733878"},
+    "AGENTS.md": {"block_sha256": "fc6970cc5e149a9e938d5bed67e1106dc27cc723f543690f70285910822bd196"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "1d9fd522e56e04b807d74b6f807e8e2712ecb2ec2c3a8c83fc7eaabcdac7d9bc"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
@@ -1997,6 +1997,9 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset()):
                 continue
             if path == "issues" and enqueue_traffic(c):  # the cloud's request and the workflow's answer hold no finding
                 continue
+            if path == "issues" and (c.get("user") or {}).get("login") == ACTIONS_BOT \
+                    and (c.get("body") or "").startswith("<!-- claude-review-state:v1 "):
+                continue  # the claude-review workflow's state comment holds no finding (claude[bot]'s tracking comment may)
             if path == "issues" and is_bot(c.get("user")) and BOT_NOTICE.search(c.get("body") or ""):
                 continue  # "review skipped", "rate limit": the bot says it did not review, so there is nothing to judge
             # shortcut: a finding added only by editing a bot's old comment (by the bot, or by a person with
@@ -2100,6 +2103,8 @@ def cmd_review_status(args):
         blocked = changes_requested(reviews)
         issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
         crossed = cross_reviews_on(head, issue_comments, reviews)
+        failed = cross_failed_on(head, issue_comments, reviews)
+        crossed = {app: how for app, how in crossed.items() if app not in failed}  # a failed app is not counted (POLICY §3)
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, extra = fields["리뷰한 head"], None  # extra: the commits after the reviewed head (POLICY §5 exception check below)
@@ -2125,9 +2130,9 @@ def cmd_review_status(args):
         left.append("draft PR이다. 리뷰를 맡길 준비가 되면 ready로 바꾼다")
     if blocked:
         left.append("사람의 변경 요청이 남아 있다: " + ", ".join(blocked))
-    heard = {app for app, (_, _, bot, _) in CROSS_APPS.items()
-             if any(r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot for r in reviews)}
-    heard |= set(codex_comment_reviews(head, issue_comments))
+    heard = cross_heard_on(head, issue_comments, reviews)
+    for app in sorted(failed):
+        notes.append(f"다른 모델 패밀리 리뷰({app})가 이 head에서 실패로 끝났다. 세지 않는다. 다음 순서의 앱을 `cross-review`로 부를 수 있다(POLICY §3)")
     for app in sorted(set(crossed) - heard):  # POLICY §3: the app gets the bots' wait limit and never holds the PR
         notes.append(f"다른 모델 패밀리 리뷰({app})를 이 head에 요청했고 앱 리뷰가 아직 없다. 요청한 지 "
                      f"{int(BOT_WAIT.total_seconds() // 60)}분 안이면 기다리고, 넘으면 「외부 리뷰 판정」에 "
@@ -2189,12 +2194,14 @@ def cmd_review_status(args):
     return 1 if left else 0
 
 
-# The cross-family review apps (POLICY §3): app -> (family, trigger, bot login, efforts below the top one).
-# family None: Bugbot's model is set in Cursor, not seen here. Its effort is only recorded in the marker:
+# The cross-family review apps in priority order (POLICY §3): app -> (family, trigger, bot login, efforts below the top one).
+# Bugbot's model is set in Cursor and not seen here: it is taken as xai (the owner sets Grok there). Its effort is only
+# recorded in the marker:
 # shortcut: the trigger comment does not set Bugbot's effort (unverified whether a comment can); set it in Cursor too.
-CROSS_APPS = {"codex": ("openai", "@codex review", "chatgpt-codex-connector[bot]", ()),
-              "cursor": (None, "@cursor review", "cursor[bot]", ("low", "default")),
-              "gemini": ("google", "/gemini review", "gemini-code-assist[bot]", ())}
+CROSS_APPS = {"claude": ("anthropic", "@claude review", "claude[bot]", ()),
+              "codex": ("openai", "@codex review", "chatgpt-codex-connector[bot]", ()),
+              "gemini": ("google", "/gemini review", "gemini-code-assist[bot]", ()),
+              "cursor": ("xai", "@cursor review", "cursor[bot]", ("low", "default"))}
 CROSS_TOP_EFFORT = {"cursor": "high"}
 CROSS_MARK = re.compile(r"<!-- baseline:cross-review head=([0-9a-f]{40}) app=(\w+)[^>]*-->")
 # Model families, read only from model names and session links in commit trailers (not the message text, which may
@@ -2221,29 +2228,46 @@ def commit_families(commit):
     return None if (tool or bot) and not families else families
 
 
-CODEX_STATE = re.compile(r"<!-- codex-review-state:v1 (\{.*?\}) -->", re.S)
+# Apps that answer with a state comment (Codex when it has no findings; the claude-review workflow always, because
+# its review is a tracking comment): app -> (pattern, login that writes it). Both carry {"code_review": {"commit_sha", "status"}}.
+STATE_COMMENTS = {"codex": (re.compile(r"<!-- codex-review-state:v1 (\{.*?\}) -->", re.S), CROSS_APPS["codex"][2]),
+                  "claude": (re.compile(r"<!-- claude-review-state:v1 (\{.*?\}) -->", re.S), ACTIONS_BOT)}
 
 
-def codex_comment_reviews(head, comments):
-    """{"codex": what shows it} when the Codex bot answered as a PR comment (no findings: no PR review is posted):
-    a codex-review-state:v1 JSON naming the full head with a completed code review. Only the bot's login counts."""
-    bot = CROSS_APPS["codex"][2]
+def state_comment_apps(head, comments, status):
+    """{app: what shows it} of the apps whose bot comment holds a state JSON naming the full head with this
+    code review status (completed or failed). Only the writing login's comments count."""
+    found = {}
     for c in comments:
-        if (c.get("user") or {}).get("login") != bot:
-            continue
-        for found in CODEX_STATE.finditer(c.get("body") or ""):
-            try:
-                review = json.loads(found[1]).get("code_review")
-            except ValueError:
+        for app, (pattern, bot) in STATE_COMMENTS.items():
+            if (c.get("user") or {}).get("login") != bot:
                 continue
-            if isinstance(review, dict) and review.get("commit_sha") == head and review.get("status") == "completed":
-                return {"codex": f"댓글 {c.get('id')}"}
-    return {}
+            for state in pattern.finditer(c.get("body") or ""):
+                try:
+                    review = json.loads(state[1]).get("code_review")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(review, dict) and review.get("commit_sha") == head and review.get("status") == status:
+                    found.setdefault(app, f"댓글 {c.get('id')}")
+    return found
+
+
+def cross_heard_on(head, comments, reviews):
+    """The apps that answered head: an app bot's review of head or a completed state comment."""
+    heard = {app for app, (_, _, bot, _) in CROSS_APPS.items()
+             if any(r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot for r in reviews)}
+    return heard | set(state_comment_apps(head, comments, "completed"))
+
+
+def cross_failed_on(head, comments, reviews):
+    """The apps whose state comment says the review of head failed (e.g. a usage limit) and that gave no review of head.
+    POLICY §3: the next app in priority may be asked on the same head and a failed one is not counted."""
+    return set(state_comment_apps(head, comments, "failed")) - cross_heard_on(head, comments, reviews)
 
 
 def cross_reviews_on(head, comments, reviews):
     """{app: what shows it} of the cross-family review apps asked or heard on head: a `cross-review` marker naming
-    head, an app bot's review of head, or a Codex bot comment that finished head (codex_comment_reviews). Trigger
+    head, an app bot's review of head, or a state comment that finished head (state_comment_apps). Trigger
     lines without a marker do not count (triggers go only through it).
     Markers count only in comments by OWNER, MEMBER or COLLABORATOR, the same rule enqueue.yml applies to /enqueue."""
     found = {}
@@ -2258,14 +2282,15 @@ def cross_reviews_on(head, comments, reviews):
         for app, (_, _, bot, _) in CROSS_APPS.items():
             if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot:
                 found.setdefault(app, f"리뷰 {r.get('id')}")
-    for app, shown in codex_comment_reviews(head, comments).items():
+    for app, shown in state_comment_apps(head, comments, "completed").items():
         found.setdefault(app, shown)
     return found
 
 
 def cmd_cross_review(args):
     """POLICY §3: post the one cross-family review trigger of a hard PR's head, for the app the PR's session chose.
-    It only checks the rules and never picks the app."""
+    It does not pick the app: it refuses any app but the first in CROSS_APPS priority whose family is not an
+    implementer's and that has not failed on this head."""
     family, trigger, _, efforts = CROSS_APPS[args.app]
     effort = (args.effort or "").lower()
     if effort and effort == CROSS_TOP_EFFORT.get(args.app):
@@ -2293,8 +2318,9 @@ def cmd_cross_review(args):
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         commits = pages(f"repos/{repo}/pulls/{number}/commits")
         families = [commit_families(c) for c in commits]
-        found = cross_reviews_on(head, pages(f"repos/{repo}/issues/{number}/comments"),
-                                 pages(f"repos/{repo}/pulls/{number}/reviews"))
+        comments, reviews = pages(f"repos/{repo}/issues/{number}/comments"), pages(f"repos/{repo}/pulls/{number}/reviews")
+        failed = cross_failed_on(head, comments, reviews)
+        found = {app: how for app, how in cross_reviews_on(head, comments, reviews).items() if app not in failed}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"cross-review: 실행 실패: {error}", file=sys.stderr)
         return 2
@@ -2315,10 +2341,9 @@ def cmd_cross_review(args):
               file=sys.stderr)
         return 1
     implementers = sorted(set().union(*families)) + (["human"] if unsigned else [])
-    # Bugbot's model is not seen here, so it is taken as possibly either family it most often runs.
-    if family in implementers or (family is None and {"anthropic", "openai"} & set(implementers)):
-        print(f"cross-review: 달지 않는다: {args.app}의 패밀리({family or 'Cursor 설정의 모델, anthropic·openai일 수 있다'})가 "
-              f"구현자 패밀리({', '.join(implementers)})와 같을 수 있다(POLICY §3)", file=sys.stderr)
+    if family in implementers:
+        print(f"cross-review: 달지 않는다: {args.app}의 패밀리({family})가 구현자 패밀리({', '.join(implementers)})와 같다(POLICY §3)",
+              file=sys.stderr)
         return 1
     if args.app == "cursor" and pr["user"]["login"] != login:
         print(f"cross-review: 달지 않는다: Bugbot은 PR 작성자가 트리거를 다는 gh 계정({login})일 때만 부른다(작성자 {pr['user']['login']})",
@@ -2328,6 +2353,16 @@ def cmd_cross_review(args):
         print("cross-review: 달지 않는다: 이 head에 이미 다른 모델 패밀리 리뷰가 있다(head마다 앱 하나): "
               + ", ".join(f"{app}({how})" for app, how in sorted(found.items())))
         return 0
+    order = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in implementers and app not in failed]
+    if not order:
+        print("cross-review: 달지 않는다: 네 앱이 모두 안 된다(구현자 패밀리 " + ", ".join(implementers) + (
+              "를 건너뛰었고, 실패한 앱: " + ", ".join(sorted(failed)) if failed else "를 건너뛰었다") + "). "
+              "「다른 회사 모델 리뷰 없음: <이유>」를 적는다", file=sys.stderr)
+        return 1
+    if args.app != order[0]:
+        print(f"cross-review: 달지 않는다: 우선순위상 이 head의 앱은 {order[0]}이다(순서 {' → '.join(CROSS_APPS)}, "
+              "구현자 패밀리와 이 head에서 실패한 앱은 건너뛴다, POLICY §3)", file=sys.stderr)
+        return 1
     marker = (f"<!-- baseline:cross-review head={head} app={args.app} effort={effort or '-'} "
               f"implementers={','.join(implementers)} why={json.dumps(why, ensure_ascii=False)} -->")
     body = f"{trigger}\n\n{marker}"
@@ -2676,7 +2711,7 @@ def cmd_review_report(args):
         given = {}
         for item in args.exception:
             sha, _, reason = item.partition("=")
-            # One line as section() splits lines (\r, \x85,   too), or the reason could add a field such as 등급.
+            # One line as section() splits lines (\r, \x85, \u2028 too), or the reason could add a field such as 등급.
             if not re.fullmatch(r"[0-9a-f]{7,40}", sha.strip()) or reason.strip().splitlines() != [reason.strip()]:
                 raise ValueError(f"--exception은 <커밋 SHA>=<까닭 한 줄>이다: {item!r}")
             if sha.strip() in given:

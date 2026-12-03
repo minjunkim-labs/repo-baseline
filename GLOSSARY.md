@@ -43,11 +43,11 @@ CodeRabbit처럼 PR을 리뷰하는 GitHub 봇이다. 자동 리뷰를 끄고, �
 _피할 말_: 리뷰 앱(다른 모델 패밀리 리뷰용이다), AI 리뷰어
 
 **리뷰 앱**:
-다른 모델 패밀리 리뷰를 하는 벤더 GitHub 앱이다(Codex, Bugbot, Gemini Code Assist). 자동 리뷰를 끄고, PR을 연 세션이 head마다 한 번 `baseline.py cross-review`로만 부른다. 리뷰어는 부르지 않는다.
+다른 모델 패밀리 리뷰를 하는 벤더 GitHub 앱이다(Claude, Codex, Gemini Code Assist, Bugbot). 자동 리뷰를 끄고, PR을 연 세션이 head마다 한 번 `baseline.py cross-review`로만 부른다. 리뷰어는 부르지 않는다.
 _피할 말_: 리뷰 봇(CodeRabbit 같은 봇이다), 교차 리뷰 봇
 
 **다른 모델 패밀리 리뷰**:
-구현자와 다른 모델 패밀리의 리뷰 앱이 어려움 PR head를 한 번 보는 것이다(POLICY §3 권장). 없으면 「외부 리뷰 판정」 줄에 「다른 회사 모델 리뷰 없음: <이유>」를 적는다.
+구현자와 다른 모델 패밀리의 리뷰 앱이 어려움 PR head를 한 번 보는 것이다(POLICY §3 권장). 앱은 고정 우선순위(Claude → Codex → Gemini → Bugbot)로 고르고 구현자 패밀리와 실패한 앱은 건너뛴다. 없으면 「외부 리뷰 판정」 줄에 「다른 회사 모델 리뷰 없음: <이유>」를 적는다.
 _피할 말_: 교차 리뷰, 크로스 리뷰(명령 이름 `cross-review`만 쓴다)
 
 ### 모델

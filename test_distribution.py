@@ -103,6 +103,17 @@ class DistributionTests(unittest.TestCase):
                 else:
                     self.assertIn(expected, problem or "", name)
 
+    def test_distributed_files_have_no_literal_unicode_line_breaks(self):
+        # splitlines() cuts at these, so a consumer's whitespace check sees a trailing-whitespace line
+        bad = "\u2028\u2029\u0085"
+        files = [ROOT / "baseline.py"] + [p for d in ("core", "skills") for p in sorted((ROOT / d).rglob("*")) if p.is_file()]
+        for path in files:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            self.assertFalse(any(c in text for c in bad), path.relative_to(ROOT).as_posix())
+
     def test_policy_stays_one_page(self):
         self.assertLessEqual(len((ROOT / "POLICY.md").read_text(encoding="utf-8")), 10500)
 

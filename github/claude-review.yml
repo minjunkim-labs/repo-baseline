@@ -1,0 +1,66 @@
+# repo-baseline v2 claude-review workflow (github/README.md). Copy to .github/workflows/claude-review.yml.
+# `baseline.py cross-review --app claude` comments `@claude review` on a hard PR head (POLICY §3). This workflow runs the
+# official Claude Code action on that comment and then writes a state comment for the head, which `cross-review` and
+# `review-status` read (completed, or failed so the next app in priority may be asked on the same head).
+# This file changes workflow permissions, so the PR that adds it is hard (POLICY §3) and the owner merges it.
+# Docs checked 2026-12-03: https://github.com/anthropics/claude-code-action/blob/main/docs/setup.md and docs/faq.md
+# (id-token: write for the Claude GitHub app's OIDC login, claude_code_oauth_token from `claude setup-token`,
+# only users with write access can trigger it, comments appear as claude[bot]).
+# An issue_comment run uses the workflow file on the default branch, so a PR cannot change what reviews it.
+name: claude-review
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    # Only a PR comment that starts with the trigger, from the owner, an organization member or a collaborator
+    # (the same rule enqueue.yml applies). Without the author check anyone can start a run by commenting.
+    if: >-
+      ${{ github.event.issue.pull_request
+      && startsWith(github.event.comment.body, '@claude review')
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) }}
+    concurrency:
+      group: claude-review-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write       # the action's OIDC login to the Claude GitHub app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Read the head under review
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+        run: echo "sha=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)" >> "$GITHUB_OUTPUT"
+      - name: Claude review
+        id: claude
+        uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: State comment for the head
+        if: ${{ always() && steps.head.outputs.sha != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          SHA: ${{ steps.head.outputs.sha }}
+          OUTCOME: ${{ steps.claude.outcome }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          status=failed
+          [ "$OUTCOME" = success ] && status=completed
+          gh api "repos/$REPO/issues/$PR/comments" -f body="<!-- claude-review-state:v1 {\"code_review\":{\"commit_sha\":\"$SHA\",\"status\":\"$status\"}} -->
+          Claude 리뷰가 head ${SHA}에서 ${status}로 끝났다."
