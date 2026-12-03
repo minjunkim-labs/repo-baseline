@@ -2581,7 +2581,7 @@ class ReviewStatusTests(unittest.TestCase):
         reviewed = "b" * 40
         hard = {".github/workflows/x.yml": b"x\n"}
         gh = self.resolved(self.gh(reviewed=reviewed, changes=hard, grade="어려움"))
-        gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead"}
+        gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
         gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
@@ -2695,6 +2695,14 @@ class ReviewStatusTests(unittest.TestCase):
             code, out = self.status(gh)
             self.assertEqual(code, 0 if ready else 1, out)
             self.assertEqual("Review 칸에 없다" in out, not ready, out)
+
+    def test_an_ahead_compare_that_lists_no_commit_is_never_an_exception(self):
+        reviewed = "b" * 40
+        gh = self.hard(reviewed=reviewed)
+        gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": []}
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("「리뷰한 head」가 지금 head가 아니다", out)
 
     def test_more_later_commits_than_compare_lists_are_never_an_exception(self):
         reviewed = "b" * 40  # compare lists at most 250 commits
@@ -3017,7 +3025,7 @@ class ReviewReportTests(unittest.TestCase):
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
         report = self.HARD.format(head=self.REVIEWED)
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + report + f"재리뷰 예외: {HEAD} 문서만 고쳤다\n"
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + report + f"\n재리뷰 예외: {HEAD} 문서만 고쳤다\n"
                          "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
         code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
         self.assertEqual(code, 0, out)
@@ -3051,11 +3059,12 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual((gh.body, gh.writes), (body, []), out)
 
     def test_exception_lines_after_a_list_are_separated_by_a_blank_line(self):
-        gh = self.hard()
-        gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n- [Spec] P2 a.py:1 x\n")
-        code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
-        self.assertEqual(code, 0, out)
-        self.assertIn(f"- [Spec] P2 a.py:1 x\n\n재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
+        for items in ("- [Spec] P2 a.py:1 x\n", "- [Spec] P2 a.py:1 x\n  이어지는 설명\n"):  # a continuation line is in the item
+            gh = self.hard()
+            gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n" + items)
+            code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
+            self.assertEqual(code, 0, (items, out))
+            self.assertIn(f"{items}\n재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
         code, out = self.exception(gh, "--exception", f"{HEAD}=지적을 고쳤다")  # the rerun still finds and replaces the line
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)

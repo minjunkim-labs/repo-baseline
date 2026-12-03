@@ -2635,6 +2635,8 @@ def after_review(repo, reported, head):
     if compared.get("status") != "ahead":
         return None, f"「리뷰한 head」가 지금 head의 조상이 아니다({compared.get('status')}). 새 head를 다시 리뷰받는다"
     commits = [c["sha"] for c in compared.get("commits") or []]
+    if not commits:  # ahead with no commit listed: nothing could stand as the exception, so do not pass it
+        return None, "리뷰한 head 뒤 커밋 목록이 비어 있다"
     if compared.get("total_commits", len(commits)) > len(commits):  # compare lists at most 250 commits
         return None, f"리뷰한 head 뒤 커밋 {compared['total_commits']}개를 다 읽지 못했다"
     return commits, None
@@ -2713,7 +2715,8 @@ def cmd_review_report(args):
             text = "\n".join(line for line in text.split("\n")  # a rerun replaces the line of that commit, not repeats it
                              if not ((m := EXCEPTION_RE.fullmatch(line.strip())) and excepted(resolved, [m[1]])))
             text = text.rstrip("\n")
-            text += ("\n\n" if text.split("\n")[-1].lstrip().startswith(("- ", "* ")) else "\n")  # a list would swallow the lines
+            # A blank line, unless the lines join earlier exception lines: a list item or its continuation would swallow them
+            text += "\n" if EXCEPTION_RE.fullmatch(text.split("\n")[-1].strip()) else "\n\n"
             text += "".join(f"재리뷰 예외: {sha} {reason}\n" for sha, reason in resolved.items())
         else:
             problems = report_problems(text, head) + scope_problems(text, paths) + cite_problems(repo, head, text, paths)
