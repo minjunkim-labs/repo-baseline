@@ -1,1 +1,0 @@
-- repo-baseline 저장소 자체에도 클라우드 큐 넣기 workflow(`.github/workflows/enqueue.yml`)를 둔다. 소비 레포가 할 일은 없다.
