@@ -51,7 +51,7 @@ PR 완료의 정의: PR을 여는 세션은 외부 리뷰 마무리까지가 일
 2. 미판정 외부 지적마다 수용·거절·범위 밖 이슈 중 하나로 판정하고 스레드마다 한 번만 답한다. 답과 해결은 `review-report --thread <댓글 id>=<판정>`으로 한다.
 3. 수정은 판정을 모두 끝낸 뒤 한 번에 push한다. 재리뷰는 최대 3라운드다. `@coderabbitai resolve`로 한꺼번에 닫지 않는다.
 4. Review 칸은 `review-report`로만 쓴다.
-5. `review-status`가 "병합 준비: 예"를 낼 때만 보고한다(열린 스레드·변경 요청 없음, PR 열림). 문서 등급은 Review 칸이 필요 없다. 쉬움은 「리뷰한 head」가 지금 head와 같고 「남은 지적」이 「없음」이다. 어려움은 같거나 그 뒤 커밋이 §5의 재리뷰 예외이고 Review 칸에 커밋마다 `재리뷰 예외:` 줄이 있어야 한다.
+5. `review-status`가 "병합 준비: 예"를 낼 때만 보고한다(열린 스레드·변경 요청 없음, PR 열림). 문서 등급은 Review 칸이 필요 없다. 쉬움은 「리뷰한 head」가 지금 head와 같고 「남은 지적」이 「없음」이거나 P2뿐이다. 어려움은 같거나 그 뒤 커밋이 §5의 재리뷰 예외이고 Review 칸에 커밋마다 `재리뷰 예외:` 줄이 있어야 한다. 예외가 뒤 커밋을 모두 덮으면 P1도 막지 않는다. P0·보안 지적·외부 리뷰 미판정·심각도가 없는 항목은 늘 막는다.
 6. 리뷰어가 봇 리뷰를 못 기다려 「남은 지적」에 "외부 리뷰 미판정"을 적고 끝냈으면 PR을 연 세션이 1~5번을 이어서 한다. 리뷰어는 끝내기 전에 `review-status`로 열린 스레드를 모두 판정했는지 본다.
 
 모델 층(ADR 0002, 용어는 `GLOSSARY.md`):
@@ -98,11 +98,11 @@ PR 본문 Merge Danger에 등급, 영향 범위, 되돌리는 법, 걸린 민감
 ## 5. 병합
 
 - 상시 지시: 코어 `AGENTS.md`의 한 줄이다. 문서·쉬움 PR은 에이전트가 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`로 머지 큐에 넣는다. 소유자가 그 저장소에서 끄려면 이 줄을 지운다.
-- `enqueue`는 넣기 직전에 등급, PR이 fork가 아니고 작성자와 모든 커밋 작성자(GitHub이 커밋 이메일로 이은 계정)가 쓰기 권한이 있는 계정(Dependabot 예외는 `dependabot[bot]`)인지(클라우드 세션의 커밋 이메일 `noreply@anthropic.com`은 커밋 작성자 검사만 건너뛴다. fork가 아니고 PR 작성자가 쓰기 권한자라 그 브랜치에 push한 사람도 쓰기 권한자다. 이메일은 누구나 쓸 수 있어 이 검사는 이름을 볼 뿐 push한 사람을 증명하지 않는다), head가 그 SHA인지, 필수 CI 통과, 해결하지 않은 리뷰 스레드가 없음, 사람이 남긴 변경 요청이 없음, (쉬움이면) 리뷰 보고의 「리뷰한 head」·「등급」·「남은 지적: 없음」과 보고 뒤에 판정하지 않은 외부 리뷰가 없음을 다시 계산하고 `expectedHeadOid`로 넣는다. 하나라도 맞지 않으면 넣지 않고 이유를 출력한다. 어려움 등급은 늘 거부하고, 건너뛰는 옵션은 없다.
+- `enqueue`는 넣기 직전에 등급, PR이 fork가 아니고 작성자와 모든 커밋 작성자(GitHub이 커밋 이메일로 이은 계정)가 쓰기 권한이 있는 계정(Dependabot 예외는 `dependabot[bot]`)인지(클라우드 세션의 커밋 이메일 `noreply@anthropic.com`은 커밋 작성자 검사만 건너뛴다. fork가 아니고 PR 작성자가 쓰기 권한자라 그 브랜치에 push한 사람도 쓰기 권한자다. 이메일은 누구나 쓸 수 있어 이 검사는 이름을 볼 뿐 push한 사람을 증명하지 않는다), head가 그 SHA인지, 필수 CI 통과, 해결하지 않은 리뷰 스레드가 없음, 사람이 남긴 변경 요청이 없음, (쉬움이면) 리뷰 보고의 「리뷰한 head」·「등급」·「남은 지적」(없음이거나 P2뿐)과 보고 뒤에 판정하지 않은 외부 리뷰가 없음을 다시 계산하고 `expectedHeadOid`로 넣는다. 하나라도 맞지 않으면 넣지 않고 이유를 출력한다. 어려움 등급은 늘 거부하고, 건너뛰는 옵션은 없다.
 - 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기·올리기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask는 두지 않는다. `enqueue`의 allow 규칙은 두지 않는다. 자동 모드가 버리고 규칙은 어떤 코드가 도는지 보지 못한다. `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)이 `enqueue <번호> <40자 SHA>` 꼴이고 사본의 sha256이 `settings.json`에 고정한 값과 같을 때만 허용한다. `enqueue`는 GraphQL을 써서 로컬에서는 직접 부르고, 클라우드(프록시가 GraphQL을 막는다)에서는 `github/enqueue.yml` workflow에 `/enqueue <리뷰한 head>` 댓글로 요청한다. workflow는 같은 검사를 GitHub 쪽에서 돌려 큐에 넣고 PR에 댓글로 답한다. `issue_comment` 실행은 늘 기본 브랜치의 workflow 파일과 `.baseline/` 사본으로 돌아 PR이 그 코드를 바꾸지 못한다. 요청한 사람이 쓰기 권한자여야 한다. 이 workflow를 더하거나 바꾸는 PR은 어려움이다(`REVIEW.md` 민감한 파일 목록에 `github/enqueue.yml`이 있다).
 - 에이전트가 머지 큐에 넣는 길은 `enqueue` 하나다. 어려움 PR(§3)과 fork PR(`enqueue`가 거부한다)은 소유자가 GitHub 화면에서 넣는다. `gh pr merge`, 큐를 우회하는 병합, 자동 병합은 쓰지 않는다(저장소 설정 `allow_auto_merge: false`).
 - 큐는 최신 `main` 위에서 필수 CI를 다시 돌리고 squash로 병합한다. 그래서 PR에 base를 합치지 않고 최신 브랜치 요구(`strict`)는 끈다.
-- head가 바뀌면 다시 리뷰한다. 쉬움 PR은 늘 그렇다(`enqueue`가 리뷰한 head를 확인한다). 어려움 PR은 리뷰 뒤 바뀐 부분이 문서뿐이거나 리뷰 보고의 지적을 그대로 고친 것이면 다시 리뷰하지 않는다. 소유자가 병합 전에 diff로 본다. 그 커밋과 까닭은 `review-report --exception`으로 Review 칸에 적는다. 바뀐 부분이 새 동작을 더하면 다시 리뷰한다.
+- head가 바뀌면 다시 리뷰한다. 쉬움 PR은 늘 그렇다(`enqueue`가 리뷰한 head를 확인한다). 어려움 PR은 리뷰 뒤 바뀐 부분이 문서뿐이거나 리뷰 보고의 지적을 그대로 고친 것이면 다시 리뷰하지 않는다. 그 지적이 P1이어도 `review-status`가 막지 않는다. 소유자가 병합 전에 diff로 본다. 그 커밋과 까닭은 `review-report --exception`으로 Review 칸에 적는다. 바뀐 부분이 새 동작을 더하면 다시 리뷰한다.
 - GitHub 저장소는 조직 소유 공개 저장소로 두고 PR 필수, 필수 CI, 머지 큐, force push·삭제 금지를 켠다. 머지 큐는 그때만 쓸 수 있다([문서](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), 2026-11-16 확인).
 - 클라우드 에이전트에게 주는 비밀값에는 병합 권한이 없다.
 
