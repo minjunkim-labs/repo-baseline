@@ -2057,6 +2057,14 @@ class EnqueueTests(unittest.TestCase):
         gh.body += "\n## Review\n남은 지적: 없음\n"
         self.assertRefused(gh, "남은 지적")
 
+    def test_p2_only_findings_do_not_block_but_others_do(self):
+        self.assertQueued(self.gh(left="\n- [Spec] P2: 이름이 낫다\n- [Standards] P2: 줄이 길다"))
+        for left in ("\n- [Spec] P2: 낫다\n- [Spec] P1: 틀렸다", "\n- [Spec] P0: 깨진다", "\n- 보안 지적(비공개 전달)",
+                     "\n- 외부 리뷰 미판정 댓글 5", "\n- [Spec] 심각도 없음", "\n- [Spec] P2 src/app.py:1 콜론 없음",
+                     "\n- [Spec] P2: 낫다\n보안 지적(비공개 전달)", "\n- [Spec] P2: 낫다\n  외부 리뷰 미판정 댓글 5",
+                     "\n- [Spec] P2: 낫다\n  설명\n- [Spec] P1: 틀렸다", "\n- [Spec] P2: 보안 지적(비공개 전달)"):
+            self.assertRefused(self.gh(left=left), "남은 지적")
+
     def test_unjudged_external_reviews_are_refused(self):
         late = "2026-01-01T00:20:00Z"
         for route, item in (("pulls/7/reviews", {"user": {"login": "coderabbitai[bot]"}, "state": "COMMENTED", "submitted_at": late}),
@@ -2545,6 +2553,43 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(self.resolved(self.gh(left="- [Spec] 남음")))
         self.assertEqual(code, 1, out)
         self.assertIn("「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다", out)
+
+    def test_findings_that_are_only_p2_do_not_block_an_easy_or_a_hard_pr(self):
+        left = "\n- [Spec] P2: 이름이 낫다\n- [Standards] P2: 줄이 길다"
+        code, out = self.status(self.resolved(self.gh(left=left)))
+        self.assertEqual(code, 0, out)
+        self.assertIn("알림: 「남은 지적」에 막지 않는 지적이 2개 있다", out)
+        code, out = self.status(self.hard(left=left))
+        self.assertEqual(code, 0, out)
+
+    def exempt(self, left, covered=True):
+        reviewed = "b" * 40
+        gh = self.hard(reviewed=reviewed, left=left)
+        gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
+        if covered:
+            gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 지적을 그대로 고쳤다\n")
+        return self.status(gh)
+
+    def test_p1_blocks_unless_a_hard_pr_s_re_review_exception_covers_every_later_commit(self):
+        p1 = "\n- [Spec] P1: 틀렸다\n- [Standards] P2: 줄이 길다"
+        code, out = self.status(self.resolved(self.gh(left=p1)))  # easy: the reviewed head is the head, the fix needs a new review
+        self.assertEqual(code, 1, out)
+        code, out = self.exempt(p1, covered=False)
+        self.assertEqual(code, 1, out)
+        self.assertIn("재리뷰 예외:", out)
+        code, out = self.exempt(p1)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"git diff {'b' * 40}..{HEAD}", out)  # the owner still views the diff
+
+    def test_p0_security_unjudged_and_unrecognized_findings_block_even_with_the_exception(self):
+        for left in ("\n- [Spec] P0: 깨진다", "\n- 보안 지적(비공개 전달)", "보안 지적(비공개 전달)", "\n- 외부 리뷰 미판정 댓글 5",
+                     "\n- [Spec] 심각도 없음", "\n- [Spec] P1 a.py:1 x", "\n- [Spec] P1: 틀렸다\n- 그냥 의견", "\n- [Spec] P1: 틀렸다\n보안 지적(비공개 전달)",
+                     "\n- [Spec] P1: 보안 지적(비공개 전달)", "\n- [Spec] P2: 외부 리뷰 미판정 댓글 5"):
+            code, out = self.exempt(left)
+            self.assertEqual(code, 1, out + left)
+            self.assertIn("「남은 지적」이", out)
+        code, out = self.status(self.resolved(self.gh(left="\n- 보안 지적(비공개 전달)")))
+        self.assertEqual(code, 1, out)
 
     def test_a_running_bot_review_without_a_start_time_is_not_waited_for(self):
         gh = self.resolved(self.gh())

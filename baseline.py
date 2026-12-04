@@ -64,7 +64,7 @@ MANAGED = {
     ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
     "AGENTS.md": {"block_sha256": "c39c4b23a5a7294660ad92cc60063d48616234393924f4f21961021a79bc9fc9"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "1d9fd522e56e04b807d74b6f807e8e2712ecb2ec2c3a8c83fc7eaabcdac7d9bc"},
+    "REVIEW.md": {"block_sha256": "e8b5ff6f2d5e6ef60d9a9163ee83aded14a5856217eca8eee3c839ef8ebd994b"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "55b4aeb5b60231948c9f6fe5190878ce9955114d4a8d87e55be33d9f27f3b5e7"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
@@ -1887,6 +1887,29 @@ def review_fields(body):
     return fields
 
 
+def findings_block(body, relax=False, required=False):
+    """(blocks, soft): whether the 「남은 지적」 keeps the PR from merging, and the items that print but do not.
+
+    Only `- [Spec|Standards] P2:` items do not block (REVIEW.md: P2 is a suggestion). With relax (a hard PR whose later
+    commits all carry a 재리뷰 예외, POLICY §5) `P1` items do not block either. P0, 보안 지적, 외부 리뷰 미판정 and
+    items without a recognizable severity always do. required: a missing line blocks too. A line right after the list
+    that is not the next field (or the `---` before the footer) blocks: `보안 지적(비공개 전달)` written without `- `
+    is still a finding, and so is `- [Spec] P2: 보안 지적(비공개 전달)`."""
+    left = review_fields(body)["남은 지적"]
+    if left == "없음":
+        return False, []
+    if left is None:
+        return required, []
+    lines = section(body.encode("utf-8"), "Review")
+    items = finding_items(lines) if left == " (목록이 이어진다)" else []
+    at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
+    after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
+    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---",))
+    soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:"))
+    marked = any(mark in item for item in items for mark in ("보안 지적", "외부 리뷰 미판정"))  # a marker blocks at any severity
+    return stray or marked or not items or not all(soft.match(item) for item in items), items
+
+
 def required_checks(repo, branch):
     """(context, app id or None) pairs that branch protection and rulesets require on the base branch."""
     need = set()
@@ -2123,7 +2146,7 @@ def cmd_review_status(args):
         print(f"review-status: 실행 실패: {error}", file=sys.stderr)
         return 2
     show = lambda text: text if str(text).isprintable() else json.dumps(text)  # noqa: E731
-    left, notes = list(ci), []
+    left, notes, covered = list(ci), [], False  # covered: every commit after the reviewed head has a 재리뷰 예외 line
     if pr["state"] != "open":
         left.append("PR이 열려 있지 않다(닫혔거나 병합됐다)")
     if pr.get("draft"):
@@ -2177,6 +2200,7 @@ def cmd_review_status(args):
                                 + ". POLICY §5의 재리뷰 예외(문서뿐이거나 지적을 그대로 고침)이면 `review-report <PR> --exception "
                                 + f"{missing[0]}=<까닭>`으로 쓴다(커밋마다 `--exception`을 더한다)")
                 else:
+                    covered = True
                     notes.append(f"리뷰한 head 뒤에 커밋이 있고 Review 칸에 적혀 있다. 재리뷰 예외인지 소유자가 `git diff {reported}..{head}`로 본다")
             else:
                 left.append("Review 칸의 「리뷰한 head」가 지금 head가 아니다. 리뷰한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
@@ -2185,8 +2209,12 @@ def cmd_review_status(args):
     # enqueue checks these for every grade, docs included
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         left.append(f"Review 칸의 「등급」이 {'·'.join(GRADES)} 중 하나가 아니다" + HAND_WRITTEN)
-    if (grade == "쉬움" and fields["남은 지적"] != "없음") or fields["남은 지적"] not in (None, "없음"):
-        left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다. 고친 뒤 `review-report`로 다시 쓴다" + HAND_WRITTEN)
+    blocks, soft = findings_block(pr.get("body") or "", covered, grade == "쉬움")
+    if blocks:
+        left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다(막지 않는 지적 P2"
+                    + (", 재리뷰 예외가 덮은 P1" if covered else "") + "뿐인 목록도 아니다). 고친 뒤 `review-report`로 다시 쓴다" + HAND_WRITTEN)
+    elif soft:
+        notes.append(f"「남은 지적」에 막지 않는 지적이 {len(soft)}개 있다(P2는 개선 제안이다. 재리뷰 예외가 덮은 P1은 소유자가 diff로 고쳤는지 본다)")
     for note in notes:
         print(f"알림: {note}")
     print("병합 준비: " + ("예" if not left else "아니요"))
@@ -2418,8 +2446,8 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
         problems.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
     if grade == "쉬움" and fields["리뷰한 head"] != sha:
         problems.append(f"리뷰 보고의 「리뷰한 head」가 {sha}가 아니다" + HAND_WRITTEN)
-    if (grade == "쉬움" or fields["남은 지적"] is not None) and fields["남은 지적"] != "없음":
-        problems.append("리뷰 보고의 「남은 지적」이 「없음」 한 줄이 아니다")
+    if findings_block(pr["body"] or "", required=grade == "쉬움")[0]:
+        problems.append("리뷰 보고의 「남은 지적」이 「없음」 한 줄이 아니고 P2뿐인 목록도 아니다")
     threads = pr["reviewThreads"]
     open_threads = sum(1 for t in threads["nodes"] if not t["isResolved"]) + threads["totalCount"] - len(threads["nodes"])
     if open_threads:  # GitHub refuses with "All comments must be resolved"; say which thing is missing
