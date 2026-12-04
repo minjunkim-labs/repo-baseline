@@ -2234,10 +2234,6 @@ CROSS_APPS = {"claude": ("anthropic", "@claude review", "claude[bot]", ()),
               "gemini": ("google", "/gemini review", "gemini-code-assist[bot]", ()),
               "cursor": ("xai", "@cursor review", "cursor[bot]", ("low", "default"))}
 CROSS_TOP_EFFORT = {"cursor": "high"}
-# Apps kept above but left out of the priority: claude-code-action ends with is_error:true before any model reply
-# when it runs on an OAuth token (https://github.com/anthropics/claude-code-action/issues/2047, seen 2026-12-04).
-CROSS_PAUSED = ("claude",)
-CROSS_ORDER = tuple(app for app in CROSS_APPS if app not in CROSS_PAUSED)
 CROSS_MARK = re.compile(r"<!-- baseline:cross-review head=([0-9a-f]{40}) app=(\w+)[^>]*-->")
 # Model families, read only from model names and session links in commit trailers (not the message text, which may
 # name an app it is about, nor email domains or the author, whose names may be a person's). A trailer from a bot,
@@ -2335,9 +2331,6 @@ def cmd_cross_review(args):
     """POLICY §3: post the one cross-family review trigger of a hard PR's head, for the app the PR's session chose.
     It does not pick the app: it refuses any app but the first in CROSS_APPS priority whose family is not an
     implementer's and that has not failed on this head."""
-    if args.app in CROSS_PAUSED:
-        print(f"cross-review: 달지 않는다: {args.app}는 우선순위에서 잠시 뺐다(순서 {' → '.join(CROSS_ORDER)}, POLICY §3)", file=sys.stderr)
-        return 1
     family, trigger, _, efforts = CROSS_APPS[args.app]
     effort = (args.effort or "").lower()
     if effort and effort == CROSS_TOP_EFFORT.get(args.app):
@@ -2400,14 +2393,14 @@ def cmd_cross_review(args):
         print("cross-review: 달지 않는다: 이 head에 이미 다른 모델 패밀리 리뷰가 있다(head마다 앱 하나): "
               + ", ".join(f"{app}({how})" for app, how in sorted(found.items())))
         return 0
-    order = [app for app in CROSS_ORDER if CROSS_APPS[app][0] not in implementers and app not in failed]
+    order = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in implementers and app not in failed]
     if not order:
-        print(f"cross-review: 달지 않는다: 쓸 수 있는 앱({len(CROSS_ORDER)}개)이 모두 안 된다(구현자 패밀리 " + ", ".join(implementers) + (
+        print("cross-review: 달지 않는다: 네 앱이 모두 안 된다(구현자 패밀리 " + ", ".join(implementers) + (
               "를 건너뛰었고, 실패한 앱: " + ", ".join(sorted(failed)) if failed else "를 건너뛰었다") + "). "
               "「다른 회사 모델 리뷰 없음: <이유>」를 적는다", file=sys.stderr)
         return 1
     if args.app != order[0]:
-        print(f"cross-review: 달지 않는다: 우선순위상 이 head의 앱은 {order[0]}이다(순서 {' → '.join(CROSS_ORDER)}, "
+        print(f"cross-review: 달지 않는다: 우선순위상 이 head의 앱은 {order[0]}이다(순서 {' → '.join(CROSS_APPS)}, "
               "구현자 패밀리와 이 head에서 실패한 앱은 건너뛴다, POLICY §3)", file=sys.stderr)
         return 1
     marker = (f"<!-- baseline:cross-review head={head} app={args.app} effort={effort or '-'} "
