@@ -1162,7 +1162,8 @@ class ClaudeReviewWorkflowTests(unittest.TestCase):
     def test_claude_review_denies_reading_the_git_config(self):
         # The action writes the app token into .git/config (origin URL) and tag mode allows Read, Grep and Glob.
         denied = self.args[self.args.index("--disallowedTools") + 1].split(",")
-        for rule in ("Read(**/.git/**)", "Read(//**/.git/**)", "Bash(git config:*)", "Bash(git remote:*)", "Bash(git -C:*)",
+        for rule in ("Read(**/.git/**)", "Read(//**/.git/**)", "Bash(git config:*)", "Bash(git remote:*)", "Bash(git ls-remote:*)",
+                     "Bash(git -C:*)",
                      "Bash(git -c:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(rg:*)"):
             self.assertIn(rule, denied)
         # Kept: the edit and commit denials.
