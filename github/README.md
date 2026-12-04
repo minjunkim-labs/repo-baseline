@@ -88,7 +88,7 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 
 - 저장소에 `.github/workflows/claude-review.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/claude-review.yml .github/workflows/claude-review.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다.
 - 소유자가 `claude setup-token`(Claude 구독 계정)으로 토큰을 만들어 저장소 또는 조직 secret `CLAUDE_CODE_OAUTH_TOKEN`으로 넣는다. 조직 저장소는 조직 수준에 한 번 넣는다. Claude GitHub 앱도 그 저장소에 설치되어 있어야 한다.
-- 저장소가 허용 action을 제한하면(`repository-settings.json`의 `allowed_actions.patterns_allowed`) `anthropics/claude-code-action@*`과 그 action이 안에서 부르는 `oven-sh/setup-bun@*`을 더한다. 없으면 run이 `startup_failure`로 끝난다(baseline-e2e에서 확인했다).
+- 저장소가 허용 action을 제한하면(`repository-settings.json`의 `allowed_actions.patterns_allowed`) `anthropics/claude-code-action@*`을 더한다. 없으면 run이 `startup_failure`로 끝난다(baseline-e2e에서 확인했다). 그 action이 안에서 부르는 `oven-sh/setup-bun@*`도 더한다. 허용 목록과 SHA 고정 요구가 composite action 안의 action에도 걸리는지는 [공식 문서](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization)에 없고, 실제로 돌려 보지 않았다(2026-12-04 확인).
 - workflow는 action 전에 PR의 현재 head가 트리거 댓글 표시의 `head=`와 같은지 본다. 다르면 action을 건너뛰고 상태 댓글을 `failed`로 쓴다.
 - `issue_comment` 실행은 기본 브랜치의 workflow 파일을 쓴다. PR이 이 파일을 바꿔 자기를 리뷰하는 코드를 고칠 수 없다.
 - 소비 레포가 `cross-review`로 부르려면 먼저 `--app claude`가 있는 태그로 `upgrade`해야 한다.
