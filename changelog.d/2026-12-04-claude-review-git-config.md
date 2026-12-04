@@ -1,0 +1,1 @@
+- `github/claude-review.yml`의 `--disallowedTools`에 `.git` 읽기 거부(`Read(**/.git/**)` 등)와 `.git` 내용을 출력하는 Bash 형태(`git config`·`git remote`·`cat`·`grep` 등) 거부를 더했다. 이 workflow를 복사한 소비 레포는 파일을 손으로 다시 복사한다.
