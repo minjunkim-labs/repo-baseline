@@ -1153,10 +1153,11 @@ class ClaudeReviewWorkflowTests(unittest.TestCase):
         modes = [self.args[i + 1] for i, word in enumerate(self.args) if word == "--permission-mode"]
         self.assertEqual(modes, ["dontAsk"])
 
-    def test_claude_review_scrubs_credentials_from_subprocesses(self):
-        # Read-only Bash runs even under dontAsk; the scrub keeps the OAuth token out of what `env` prints.
-        step = workflow_step(self.text, "Claude review")
-        self.assertEqual(json.loads(step["env"]), {"CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"})
+    def test_claude_review_leaves_the_subprocess_scrub_off(self):
+        # The action passes env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (step, job or workflow env) to Claude Code, which then will
+        # not start without bubblewrap (absent on ubuntu-24.04) and drops dontAsk for default: every review would end failed.
+        code = [line for line in self.text.splitlines() if not line.strip().startswith("#")]
+        self.assertFalse([line for line in code if "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in line])
 
     def test_claude_review_passes_only_the_commenters_comments(self):
         inputs = action_inputs(self.text, "anthropics/claude-code-action")
