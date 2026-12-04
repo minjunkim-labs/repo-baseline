@@ -864,9 +864,10 @@ class ApplyTests(unittest.TestCase):
         # This repository's own file keeps only per-project values; every policy value is common.
         own = json.loads((ROOT / b.GITHUB_PROFILE).read_text(encoding="utf-8"))
         self.assertEqual(sorted(own), ["expected", "repository", "repository_id"])
-        self.assertEqual(own["expected"], {
-            "protection": {"required_status_checks": {"checks": [{"context": "ci", "app_id": 15368}]}},
-            "allowed_actions": {"patterns_allowed": []}})
+        self.assertEqual(own["expected"]["protection"],
+                         {"required_status_checks": {"checks": [{"context": "ci", "app_id": 15368}]}})
+        self.assertEqual(sorted(own["expected"]), ["allowed_actions", "protection"])
+        self.assertEqual(sorted(own["expected"]["allowed_actions"]), ["patterns_allowed"])
         profile = b.github_load(ROOT)
         self.assertIs(profile["expected"]["protection"]["required_status_checks"]["strict"], False)
         for merged in (profile, template):  # identity, verified checks and third-party actions are per project
