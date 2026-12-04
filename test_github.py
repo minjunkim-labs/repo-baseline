@@ -1111,6 +1111,32 @@ def claude_args(text):
     return shlex.split(" ".join(words))
 
 
+def workflow_step(text, name):
+    """The top-level keys of the step called `name`: single-line values as written, `run: |` as its script."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == f"- name: {name}")
+    key_indent = len(lines[start]) - len(lines[start].lstrip()) + 2
+    fields, i = {}, start + 1
+    while i < len(lines):
+        line = lines[i]
+        indent = len(line) - len(line.lstrip())
+        if line.strip() and indent < key_indent:
+            break  # the next step
+        if indent == key_indent and not line.strip().startswith("#"):
+            key, _, value = line.strip().partition(":")
+            value = value.strip()
+            if value == "|":
+                body = []
+                while i + 1 < len(lines) and (not lines[i + 1].strip()
+                                              or len(lines[i + 1]) - len(lines[i + 1].lstrip()) > key_indent):
+                    i += 1
+                    body.append(lines[i][key_indent + 2:])
+                value = "\n".join(body) + "\n"
+            fields[key] = value
+        i += 1
+    return fields
+
+
 class ClaudeReviewWorkflowTests(unittest.TestCase):
     def setUp(self):
         self.text = (ROOT / "github/claude-review.yml").read_text(encoding="utf-8")
@@ -1127,12 +1153,34 @@ class ClaudeReviewWorkflowTests(unittest.TestCase):
         modes = [self.args[i + 1] for i, word in enumerate(self.args) if word == "--permission-mode"]
         self.assertEqual(modes, ["dontAsk"])
 
-    def test_claude_review_checks_write_access_before_claude_and_the_state_comment(self):
-        self.assertIn("collaborators/$ACTOR/permission", self.text)
+    def access_check(self, permission):
+        """Run the access step's script as the runner does (bash -e) against a fake `gh`; None makes the lookup fail."""
+        script = workflow_step(self.text, "Commenter has write access")["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            gh = tmp / "gh"
+            answer = "exit 1" if permission is None else f"echo {permission}"
+            gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{tmp}/gh-args"\n{answer}\n', encoding="utf-8")
+            gh.chmod(0o755)
+            output = tmp / "output"
+            output.touch()
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
+                   "REPO": "owner/repo", "ACTOR": "someone"}
+            subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+            self.assertEqual((tmp / "gh-args").read_text(encoding="utf-8"),
+                             "api repos/owner/repo/collaborators/someone/permission --jq .permission\n")
+            return output.read_text(encoding="utf-8")
+
+    def test_claude_review_access_step_allows_only_admin_and_write(self):
+        # The API reports maintain as write and triage as read.
+        for permission, write in (("admin", "true"), ("write", "true"), ("read", "false"), ("none", "false"),
+                                  (None, "false")):
+            self.assertEqual(self.access_check(permission), f"write={write}\n", permission)
+
+    def test_claude_review_runs_claude_and_the_state_comment_only_with_write_access(self):
         gate = "steps.access.outputs.write == 'true'"
         for name in ("Claude review", "State comment for the head"):
-            block = self.text.split(f"- name: {name}")[1].split("- name:")[0].split("      # always()")[0]
-            self.assertIn(gate, block, name)
+            self.assertIn(gate, workflow_step(self.text, name)["if"], name)
 
 
 class GithubReadTests(unittest.TestCase):

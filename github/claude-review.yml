@@ -40,7 +40,9 @@ jobs:
       # write `failed` for the head and `cross-review` would count Claude as failed. Same lookup as `baseline.py enqueue-comment`
       # (collaborators/<login>/permission, admin or write; maintain reports as write, triage as read).
       # Docs checked 2026-12-04: https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user
-      # They do not state the token permission this lookup needs; a failed lookup counts as no write access (nothing runs).
+      # and https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps (Metadata: read, installation
+      # tokens allowed; GITHUB_TOKEN is one). The permissions block has no metadata key, and the docs do not say this job's
+      # token holds Metadata: read; not run in a real repository yet. A failed lookup counts as no write access (nothing runs).
       - name: Commenter has write access
         id: access
         env:
