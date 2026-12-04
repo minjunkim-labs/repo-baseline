@@ -9,7 +9,7 @@
 | 저장소 설정·상태 라벨 | `.baseline/baseline.py github plan`과 `github apply`. 공통값은 `baseline.py`의 `GITHUB_SETTINGS`·`LABELS`에 있다 |
 | Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다 |
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
-| Claude 리뷰 | [claude-review.yml](claude-review.yml)을 `.github/workflows/claude-review.yml`로 복사한다. 아래 「Claude 리뷰 설정」 |
+| Claude 리뷰(지금은 우선순위 밖) | [claude-review.yml](claude-review.yml)을 `.github/workflows/claude-review.yml`로 복사한다. 아래 「Claude 리뷰 설정」 |
 | `.coderabbit.yaml` | 아래 「CodeRabbit 설정」 |
 | `.gemini/config.yaml` | 아래 「Gemini Code Assist 설정」 |
 
@@ -84,14 +84,14 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 
 ## Claude 리뷰 설정
 
-다른 모델 패밀리 리뷰의 첫 순서(POLICY §3)다. [claude-review.yml](claude-review.yml)은 PR 댓글이 `@claude review`로 시작하고 작성자가 OWNER·MEMBER·COLLABORATOR일 때만 돈다. 공식 action `anthropics/claude-code-action`을 커밋 SHA로 고정해(주석에 태그 `v1.0.293`) 리뷰하고, 끝나면 `github-actions[bot]`이 head SHA와 `completed`·`failed`를 적은 상태 댓글(`claude-review-state:v1`)을 단다. `cross-review`와 `review-status`가 이 댓글과 `claude[bot]`의 그 head 리뷰를 센다. `failed`이거나 요청한 지 15분이 넘도록 답이 없으면 실패로 보고 다음 순서 앱을 같은 head에 부를 수 있다(뒤 순서 앱의 표시가 있으면 늦게 답해도 실패로 둔다). 상태 댓글의 head는 트리거 댓글 표시의 `head=`이고, 앞 단계가 실패해도 쓰며, action의 `conclusion`이 `success`일 때만 `completed`다. Claude GitHub 앱은 쓰기 권한이 있어 workflow가 `claude_args`의 `--disallowedTools`로 편집·커밋 도구를 막고 리뷰만 하게 한다. 다만 이 목록은 단단한 경계가 아니다. `settings` 입력이 없으면 action이 auto 권한 모드로 돌아 목록에 없는 명령(`git -C . commit`, `gh api`로 쓰기)을 action의 안전 검토가 허용하면 실행될 수 있다(action 문서 `docs/security.md`는 auto 모드를 「경계가 아니라 검토」라 한다). 실제 경계는 workflow에 준 토큰 권한이다. 아래 권한은 이 경계를 정하는 값이다. 권한은 `contents: read`, `pull-requests: write`, `issues: write`, `id-token: write`(action이 Claude GitHub 앱에 OIDC로 로그인한다)다.
+다른 모델 패밀리 리뷰 앱이지만 지금은 우선순위에서 뺐다(POLICY §3). claude-code-action이 OAuth 토큰으로 돌 때 모델 응답 전에 `is_error:true`로 끝나는 알려진 문제([#2047](https://github.com/anthropics/claude-code-action/issues/2047), 2026-12-04 확인)가 풀릴 때까지 `cross-review --app claude`는 거절한다. 이 절은 다시 켤 때를 위해 남긴다. [claude-review.yml](claude-review.yml)은 PR 댓글이 `@claude review`로 시작하고 작성자가 OWNER·MEMBER·COLLABORATOR일 때만 돈다. 공식 action `anthropics/claude-code-action`을 커밋 SHA로 고정해(주석에 태그 `v1.0.293`) 리뷰하고, 끝나면 `github-actions[bot]`이 head SHA와 `completed`·`failed`를 적은 상태 댓글(`claude-review-state:v1`)을 단다. `cross-review`와 `review-status`가 이 댓글과 `claude[bot]`의 그 head 리뷰를 센다. `failed`이거나 요청한 지 15분이 넘도록 답이 없으면 실패로 보고 다음 순서 앱을 같은 head에 부를 수 있다(뒤 순서 앱의 표시가 있으면 늦게 답해도 실패로 둔다). 상태 댓글의 head는 트리거 댓글 표시의 `head=`이고, 앞 단계가 실패해도 쓰며, action의 `conclusion`이 `success`일 때만 `completed`다. Claude GitHub 앱은 쓰기 권한이 있어 workflow가 `claude_args`의 `--disallowedTools`로 편집·커밋 도구를 막고 리뷰만 하게 한다. 다만 이 목록은 단단한 경계가 아니다. `settings` 입력이 없으면 action이 auto 권한 모드로 돌아 목록에 없는 명령(`git -C . commit`, `gh api`로 쓰기)을 action의 안전 검토가 허용하면 실행될 수 있다(action 문서 `docs/security.md`는 auto 모드를 「경계가 아니라 검토」라 한다). 실제 경계는 workflow에 준 토큰 권한이다. 아래 권한은 이 경계를 정하는 값이다. 권한은 `contents: read`, `pull-requests: write`, `issues: write`, `id-token: write`(action이 Claude GitHub 앱에 OIDC로 로그인한다)다.
 
 - 저장소에 `.github/workflows/claude-review.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/claude-review.yml .github/workflows/claude-review.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다.
 - 소유자가 `claude setup-token`(Claude 구독 계정)으로 토큰을 만들어 저장소 또는 조직 secret `CLAUDE_CODE_OAUTH_TOKEN`으로 넣는다. 조직 저장소는 조직 수준에 한 번 넣는다. Claude GitHub 앱도 그 저장소에 설치되어 있어야 한다.
 - 저장소가 허용 action을 제한하면(`repository-settings.json`의 `allowed_actions.patterns_allowed`) `anthropics/claude-code-action@*`을 더한다. 없으면 run이 `startup_failure`로 끝난다(baseline-e2e에서 확인했다). 그 action이 안에서 부르는 `oven-sh/setup-bun@*`도 더한다. 허용 목록과 SHA 고정 요구가 composite action 안의 action에도 걸리는지는 [공식 문서](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization)에 없고, 실제로 돌려 보지 않았다(2026-12-04 확인).
 - workflow는 action 전에 PR의 현재 head가 트리거 댓글 표시의 `head=`와 같은지 본다. 다르면 action을 건너뛰고 상태 댓글을 `failed`로 쓴다.
 - `issue_comment` 실행은 기본 브랜치의 workflow 파일을 쓴다. PR이 이 파일을 바꿔 자기를 리뷰하는 코드를 고칠 수 없다.
-- 소비 레포가 `cross-review`로 부르려면 먼저 `--app claude`가 있는 태그로 `upgrade`해야 한다.
+- 다시 켜려면 `baseline.py`의 `CROSS_PAUSED`에서 `claude`를 빼고 이 절의 문서를 우선순위에 맞춘다.
 - 근거: [claude-code-action setup](https://github.com/anthropics/claude-code-action/blob/main/docs/setup.md)(`CLAUDE_CODE_OAUTH_TOKEN`, `claude setup-token`, `id-token: write`), [FAQ](https://github.com/anthropics/claude-code-action/blob/main/docs/faq.md)(쓰기 권한자만 트리거, 댓글 작성자 `claude[bot]`)(2026-12-03 확인). 이 workflow는 아직 실제 저장소에서 돌려 보지 않았다. 리뷰를 PR 리뷰 객체로 남기는지 추적 댓글만 남기는지는 확인하지 않았다. 둘 다 상태 댓글이 있어 head 기준으로 센다.
 
 ## CodeRabbit 설정
