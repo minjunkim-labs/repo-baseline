@@ -3,6 +3,6 @@
   "repository_id": 1424130524,
   "expected": {
     "protection": {"required_status_checks": {"checks": [{"context": "ci", "app_id": 15368}]}},
-    "allowed_actions": {"patterns_allowed": []}
+    "allowed_actions": {"patterns_allowed": ["anthropics/claude-code-action@*", "oven-sh/setup-bun@*"]}
   }
 }
