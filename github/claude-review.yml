@@ -46,8 +46,20 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      # A push after the request would make the action review the new head under the old head's marker: skip it then (state: failed).
+      - name: PR head still the marker's
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+          SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          now=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          [ -n "$SHA" ] && [ "$now" = "$SHA" ] && echo "same=true" >> "$GITHUB_OUTPUT" || echo "same=false" >> "$GITHUB_OUTPUT"
       - name: Claude review
         id: claude
+        if: ${{ steps.current.outputs.same == 'true' }}
         uses: anthropics/claude-code-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

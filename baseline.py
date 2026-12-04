@@ -1893,18 +1893,18 @@ def findings_block(body, relax=False, required=False):
     Only `- [Spec|Standards] P2:` items do not block (REVIEW.md: P2 is a suggestion). With relax (a hard PR whose later
     commits all carry a 재리뷰 예외, POLICY §5) `P1` items do not block either. P0, 보안 지적, 외부 리뷰 미판정 and
     items without a recognizable severity always do. required: a missing line blocks too. A line right after the list
-    that is not the next field (or the `---` before the footer) blocks: `보안 지적(비공개 전달)` written without `- `
+    that is not the next field (or the `---` or `🤖` footer line) blocks: `보안 지적(비공개 전달)` written without `- `
     is still a finding, and so is `- [Spec] P2: 보안 지적(비공개 전달)`."""
     left = review_fields(body)["남은 지적"]
-    if left == "없음":
-        return False, []
     if left is None:
         return required, []
     lines = section(body.encode("utf-8"), "Review")
     items = finding_items(lines) if left == " (목록이 이어진다)" else []
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
-    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---",))
+    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖"))  # 🤖: the tool's attribution line
+    if left == "없음":
+        return stray, []
     soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:"))
     marked = any(mark in item for item in items for mark in ("보안 지적", "외부 리뷰 미판정"))  # a marker blocks at any severity
     return stray or marked or not items or not all(soft.match(item) for item in items), items
@@ -2142,6 +2142,8 @@ def cmd_review_status(args):
             raise OSError(f"실행 중에 head가 {last['head']['sha']}로 바뀌었다. 다시 실행한다")
         if last["base"]["ref"] != report["base_branch"] or last["base"]["sha"] != report["base"]:
             raise OSError(f"실행 중에 base가 {last['base']['ref']}로 바뀌었다({last['base']['sha']}). 다시 실행한다")
+        if (last.get("body") or "") != (pr.get("body") or ""):
+            raise OSError("실행 중에 PR 본문이 바뀌었다. 다시 실행한다")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"review-status: 실행 실패: {error}", file=sys.stderr)
         return 2

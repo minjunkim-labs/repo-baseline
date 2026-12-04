@@ -2591,6 +2591,13 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(self.resolved(self.gh(left="\n- 보안 지적(비공개 전달)")))
         self.assertEqual(code, 1, out)
 
+    def test_a_line_after_없음_is_checked_like_one_after_a_list(self):
+        import baseline as b
+        head = "## Review\n리뷰한 head: x\n등급: 쉬움\n남은 지적: 없음\n{}"
+        self.assertEqual(b.findings_block(head.format("보안 지적(비공개 전달)\n")), (True, []))
+        self.assertEqual(b.findings_block(head.format("외부 리뷰 판정: 없음\n")), (False, []))
+        self.assertEqual(b.findings_block(head.format("")), (False, []))
+
     def test_a_running_bot_review_without_a_start_time_is_not_waited_for(self):
         gh = self.resolved(self.gh())
         run = self.bot("in_progress", None)
@@ -2716,6 +2723,23 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(gh)
         self.assertEqual(code, 2, out)
         self.assertIn("실행 중에 base가", out)
+
+    def test_a_body_edit_during_the_reads_is_an_error(self):
+        gh = self.resolved(self.gh())
+        seen, answer = [], gh.answer
+
+        def moving(path):
+            result = answer(path)
+            if path.startswith("repos/o/r/issues/7/comments"):
+                seen.append(1)  # the last read before the final PR read
+            elif seen and path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
+                result = dict(result, body=result["body"] + "\n- 보안 지적(비공개 전달)")
+            return result
+        gh.answer = moving
+        code, out = self.status(gh)
+        self.assertTrue(seen, out)
+        self.assertEqual(code, 2, out)
+        self.assertIn("실행 중에 PR 본문이 바뀌었다", out)
 
     def test_a_push_during_the_last_reads_is_an_error(self):
         gh = self.hard()
