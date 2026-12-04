@@ -1,0 +1,1 @@
+- 이 저장소 자신의 CI 변경이다. 머지 큐(`merge_group`)에서는 `test-core`가 ubuntu만 돌고 OS 간 init 해시 비교를 건너뛴다. 소비 레포가 옮길 일은 없다.
