@@ -23,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        # The merge queue skips macOS: hosted macOS arm64 runners were out of capacity and cancelled queued runs.
+        os: ${{ github.event_name == 'merge_group' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04","macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -88,4 +89,5 @@ jobs:
           pattern: init-sha256-*
           merge-multiple: true
       - name: compare init output across OSes
+        if: ${{ github.event_name != 'merge_group' }}  # no macOS result in the merge queue
         run: cmp init-sha256-ubuntu-24.04.txt init-sha256-macos-15.txt
