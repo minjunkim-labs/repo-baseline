@@ -1071,6 +1071,12 @@ class OpsTests(unittest.TestCase):
         self.assertNotIn(b.OPS_PATH, problems())
 
 
+class ClaudeReviewWorkflowTests(unittest.TestCase):
+    def test_claude_review_disables_project_hooks(self):
+        text = (ROOT / "github/claude-review.yml").read_text(encoding="utf-8")
+        self.assertIn("settings: '{\"disableAllHooks\": true}'", text)
+
+
 class GithubReadTests(unittest.TestCase):
     def test_an_oversized_response_stops_the_run(self):
         huge = subprocess.CompletedProcess([], 0, stdout="[" + " " * (b.MAX_READ * 32) + "]", stderr="")
