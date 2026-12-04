@@ -1071,10 +1071,38 @@ class OpsTests(unittest.TestCase):
         self.assertNotIn(b.OPS_PATH, problems())
 
 
+def action_inputs(text, action):
+    """The `with:` inputs of the step that uses `action`, as the action reads them (single-line values only)."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip().startswith(f"uses: {action}@"))
+    key_indent = len(lines[start]) - len(lines[start].lstrip())
+    inputs, in_with, input_indent = {}, False, None
+    for line in lines[start + 1:]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent < key_indent:
+            break  # the next step
+        if indent == key_indent:
+            in_with = stripped == "with:"
+            continue
+        if in_with and (input_indent is None or indent == input_indent):
+            input_indent = indent
+            key, _, value = stripped.partition(":")
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] == "'":
+                value = value[1:-1].replace("''", "'")
+            inputs[key] = value
+    return inputs
+
+
 class ClaudeReviewWorkflowTests(unittest.TestCase):
     def test_claude_review_disables_project_hooks(self):
+        # The action writes the settings input to the user settings; project hooks would otherwise run PR code.
         text = (ROOT / "github/claude-review.yml").read_text(encoding="utf-8")
-        self.assertIn("settings: '{\"disableAllHooks\": true}'", text)
+        settings = json.loads(action_inputs(text, "anthropics/claude-code-action")["settings"])
+        self.assertIs(settings["disableAllHooks"], True)
 
 
 class GithubReadTests(unittest.TestCase):
