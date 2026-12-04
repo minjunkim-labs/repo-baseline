@@ -1,1 +1,1 @@
-- `github/claude-review.yml`의 Claude review 단계가 `settings: '{"disableAllHooks": true}'`로 PR 트리의 프로젝트 훅을 끈다(비밀값이 있는 환경에서 PR 코드가 도는 길을 막는다). 다음 판으로 `upgrade`하면 따라온다. 이 workflow를 이미 복사한 소비 레포는 같은 줄을 손으로 옮긴다.
+- `github/claude-review.yml`의 Claude review 단계가 `settings: '{"disableAllHooks": true}'`로 PR 트리의 프로젝트 훅을 끈다(base 판의 Stop 훅이 비밀값이 있는 환경에서 PR 트리의 `.baseline/baseline.py`를 실행하는 길을 막는다). `upgrade`는 이 파일을 옮기지 않으므로, 이 workflow를 복사한 소비 레포는 `settings` 줄을 손으로 옮긴다.
