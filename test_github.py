@@ -8,6 +8,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -1097,12 +1098,41 @@ def action_inputs(text, action):
     return inputs
 
 
+def claude_args(text):
+    """The `claude_args` folded block of the Claude review step, split as the action's shell parser would."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "claude_args: >-")
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    words = []
+    for line in lines[start + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        words.append(line.strip())
+    return shlex.split(" ".join(words))
+
+
 class ClaudeReviewWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / "github/claude-review.yml").read_text(encoding="utf-8")
+        self.args = claude_args(self.text)
+
     def test_claude_review_disables_project_hooks(self):
-        # The action writes the settings input to the user settings; project hooks would otherwise run PR code.
-        text = (ROOT / "github/claude-review.yml").read_text(encoding="utf-8")
-        settings = json.loads(action_inputs(text, "anthropics/claude-code-action")["settings"])
+        # --settings sits above project and local settings; the `settings` input (user settings) would lose to them.
+        settings = json.loads(self.args[self.args.index("--settings") + 1])
         self.assertIs(settings["disableAllHooks"], True)
+        self.assertNotIn("settings", action_inputs(self.text, "anthropics/claude-code-action"))
+
+    def test_claude_review_pins_a_non_auto_permission_mode(self):
+        # The action puts its own mode first and the last --permission-mode wins, so only this flag replaces auto.
+        modes = [self.args[i + 1] for i, word in enumerate(self.args) if word == "--permission-mode"]
+        self.assertEqual(modes, ["dontAsk"])
+
+    def test_claude_review_checks_write_access_before_claude_and_the_state_comment(self):
+        self.assertIn("collaborators/$ACTOR/permission", self.text)
+        gate = "steps.access.outputs.write == 'true'"
+        for name in ("Claude review", "State comment for the head"):
+            block = self.text.split(f"- name: {name}")[1].split("- name:")[0].split("      # always()")[0]
+            self.assertIn(gate, block, name)
 
 
 class GithubReadTests(unittest.TestCase):

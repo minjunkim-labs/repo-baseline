@@ -1,0 +1,1 @@
+- `github/claude-review.yml`을 고쳤다: Claude 단계가 auto 대신 `--permission-mode dontAsk`로 돌고, 훅 끄기는 `settings` 입력 대신 `claude_args`의 `--settings`로 옮겼으며, 댓글 작성자의 쓰기 권한을 먼저 확인한다(없으면 Claude·상태 댓글 단계가 돌지 않는다). `upgrade`는 이 파일을 옮기지 않으므로 이 workflow를 복사한 소비 레포는 파일을 손으로 다시 복사한다.
