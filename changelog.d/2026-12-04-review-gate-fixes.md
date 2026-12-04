@@ -1,1 +1,0 @@
-- `github/claude-review.yml`을 `.github/workflows/claude-review.yml`로 다시 복사한다(action 전에 PR head와 marker head를 비교한다). 저장소가 허용 action을 제한하면 `repository-settings.json`의 `allowed_actions.patterns_allowed`에 `anthropics/claude-code-action@*`과 `oven-sh/setup-bun@*`를 더한다.
