@@ -4,7 +4,7 @@
 
 | 무엇 | 어디 |
 | --- | --- |
-| CI | [ci.yml](ci.yml)을 `.github/workflows/ci.yml`로 복사한다. 고칠 칸이 없다. ubuntu·macOS가 `.mise.toml`의 같은 판으로 돌고, `ci` job이 둘의 결과를 모은다 |
+| CI | [ci.yml](ci.yml)을 `.github/workflows/ci.yml`로 복사한다. 고칠 칸이 없다. ubuntu·macOS가 `.mise.toml`의 같은 판으로 돌고(큐의 `merge_group` 실행은 ubuntu만 돈다), `ci` job이 결과를 모은다 |
 | 클라우드의 큐 넣기 | [enqueue.yml](enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다. 아래 「클라우드에서 큐에 넣기」 |
 | 저장소 설정·상태 라벨 | `.baseline/baseline.py github plan`과 `github apply`. 공통값은 `baseline.py`의 `GITHUB_SETTINGS`·`LABELS`에 있다 |
 | Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다 |

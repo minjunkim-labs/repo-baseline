@@ -2266,6 +2266,45 @@ class EnqueueTests(unittest.TestCase):
         self.assertRefused(self.gh(reviewed="d" * 40), "리뷰한 head")
         self.assertRefused(self.gh(reviewed="`" + HEAD + "`" + "x"), "리뷰한 head")
 
+    def after_review(self, *files, status="ahead", total=1):
+        """An easy PR reviewed at b*40 whose one later commit (the head) touches files: [(filename, previous_filename)]."""
+        reviewed = "b" * 40
+        listed = [dict(filename=new, **({"previous_filename": old} if old else {})) for new, old in files]
+        gh = self.gh(reviewed=reviewed)
+        gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": status, "total_commits": total,
+                                                              "commits": [{"sha": HEAD}], "files": list(listed)}
+        gh.extra[f"repos/o/r/commits/{HEAD}"] = {"parents": [{"sha": reviewed}], "files": listed}
+        gh.raw[("o/r", "REVIEW.md", BASE)] += "\n## 민감한 파일\n\n- `docs/private/**`\n".encode()  # a base path
+        return gh
+
+    def test_an_easy_pr_counts_as_reviewed_when_only_docs_changed_after_the_reviewed_head(self):
+        self.assertQueued(self.after_review(("docs/a.md", None), ("README.md", None)))  # POLICY §5: queued at the head
+        code, out = self.enqueue(self.after_review(("docs/a.md", None)), sha="b" * 40)  # the old reviewed head is not the head
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"head가 {'b' * 40}가 아니라 {HEAD}다", out)
+        self.assertIn(f"지금 head {HEAD}로 다시 부른다", out)
+
+    def test_a_non_docs_change_or_any_doubt_after_the_reviewed_head_needs_a_new_review(self):
+        for files, kwargs in (([("src/app.py", None)], {}), ([("AGENTS.md", None)], {}), ([("prompts/x.md", None)], {}),
+                              ([("skills/tdd/SKILL.md", None)], {}), ([(".claude/agents/x.md", None)], {}),
+                              ([(".github/ISSUE_TEMPLATE/x.md", None)], {}), ([("requirements-dev.txt", None)], {}),
+                              ([("docs/private/a.md", None)], {}), ([("docs/x.md", "src/x.py")], {}),
+                              ([("docs/a.md", None)], {"status": "diverged"}), ([("docs/a.md", None)], {"total": 251})):
+            self.assertRefused(self.after_review(*files, **kwargs), "「리뷰한 head」가")
+        compare = f"repos/o/r/compare/{'b' * 40}...{HEAD}"
+        gh = self.after_review(("docs/a.md", None))
+        gh.extra[f"repos/o/r/commits/{HEAD}"]["parents"].append({"sha": "e" * 40})  # a merge brings in unreviewed work
+        self.assertRefused(gh, "merge 커밋")
+        gh = self.after_review(("docs/a.md", None))
+        gh.extra[compare]["files"].append({"filename": "src/app.py"})  # the net diff has a file no commit list shows
+        self.assertRefused(gh, "리뷰한 head 뒤 변경이 문서 아닌 파일을 바꿨다")
+        gh = self.after_review(("docs/a.md", None))
+        gh.extra[compare]["files"] = [{"filename": f"docs/{i}.md"} for i in range(300)]  # compare cuts the list at 300
+        self.assertRefused(gh, "바뀐 파일 목록을 다 읽지 못했다")
+        gh = self.after_review(("docs/a.md", None))
+        del gh.extra[compare]  # compare fails: refused, not a crash
+        self.assertRefused(gh, "리뷰한 head 뒤 변경을 읽지 못했다")
+
     def test_ci_not_passed_is_refused(self):
         for run in ({"status": "in_progress", "conclusion": None}, {"conclusion": "failure"},
                     {"app": {"id": 1}}, {"name": "other"}):
@@ -2851,6 +2890,17 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(self.resolved(self.gh(left="- [Spec] 남음")))
         self.assertEqual(code, 1, out)
         self.assertIn("「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다", out)
+
+    def test_an_easy_pr_with_only_docs_after_the_reviewed_head_is_ready(self):
+        reviewed = "b" * 40
+        for path, ready in (("docs/a.md", True), ("src/b.py", False)):
+            gh = self.resolved(self.gh(reviewed=reviewed))
+            gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}],
+                                                                  "files": [{"filename": path}]}
+            gh.extra[f"repos/o/r/commits/{HEAD}"] = {"parents": [{"sha": reviewed}], "files": [{"filename": path}]}
+            code, out = self.status(gh)
+            self.assertEqual(code, 0 if ready else 1, out)
+            self.assertIn("문서만 바꿔 지금 head를 리뷰한 것으로 본다" if ready else f"문서 아닌 파일을 바꿨다: \"{path}\"", out)
 
     def test_findings_that_are_only_p2_do_not_block_an_easy_or_a_hard_pr(self):
         left = "\n- [Spec] P2: 이름이 낫다\n- [Standards] P2: 줄이 길다"
@@ -3609,6 +3659,17 @@ class ReviewReportTests(unittest.TestCase):
         gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
                                                                    "commits": [{"sha": sha} for sha in commits]}
         return gh
+
+    def test_a_report_on_an_earlier_head_is_written_only_when_only_docs_changed_after_it(self):
+        for path, written in (("docs/a.md", True), ("src/b.py", False)):  # POLICY §5, easy PRs
+            gh = self.gh()
+            gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {
+                "status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}], "files": [{"filename": path}]}
+            gh.extra[f"repos/o/r/commits/{HEAD}"] = {"parents": [{"sha": self.REVIEWED}], "files": [{"filename": path}]}
+            code, out = self.report(gh, self.SECTION.format(head=self.REVIEWED, left="없음"))
+            self.assertEqual(code, 0 if written else 1, out)
+            if not written:
+                self.assertIn(f"「리뷰한 head」가 지금 PR head {HEAD}가 아니다", out)
 
     def test_an_exception_adds_one_line_per_later_commit_and_keeps_the_reviewer_s_report(self):
         gh = self.hard()

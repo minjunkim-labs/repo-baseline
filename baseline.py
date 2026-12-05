@@ -2235,8 +2235,11 @@ def cmd_review_status(args):
         fields = review_fields(pr.get("body") or "")
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, extra = fields["리뷰한 head"], None  # extra: the commits after the reviewed head (POLICY §5 exception check below)
+        docs = None  # easy PRs: why the commits after the reviewed head are not docs only; None counts as reviewed (POLICY §5)
         if grade == "어려움" and reported != head:
             extra, _ = after_review(repo, reported, head)
+        if grade == "쉬움" and reported != head:
+            docs = docs_after_review(repo, reported, head, report["base"])
         requested, bot_config = False, False
         if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
             bot_config = contents(repo, ".coderabbit.yaml", report["base"]) is not None
@@ -2303,8 +2306,13 @@ def cmd_review_status(args):
     if grade == "문서":
         print("Review 칸: 문서 등급이라 필요 없다")
     else:
-        print("Review 칸의 리뷰한 head: " + ("일치" if reported == head else "비어 있음" if not reported else f"다름({show(reported)})"))
-        if reported != head:
+        if grade == "쉬움" and reported != head and docs is None:
+            print(f"Review 칸의 리뷰한 head: 다름({show(reported)}). 그 뒤 커밋이 문서만 바꿔 지금 head를 리뷰한 것으로 본다(POLICY §5)")
+        else:
+            print("Review 칸의 리뷰한 head: " + ("일치" if reported == head else "비어 있음" if not reported else f"다름({show(reported)})"))
+        if reported != head and docs is not None:
+            left.append(f"Review 칸의 「리뷰한 head」가 지금 head가 아니다({show(docs)}). 리뷰한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
+        elif reported != head and grade != "쉬움":
             if extra is not None:  # POLICY §5: after the review only docs changed or the reported findings were fixed
                 named = excepted(extra, exception_reasons(section((pr.get("body") or "").encode("utf-8"), "Review")))
                 missing = [sha[:7] for sha in extra if sha not in named]
@@ -2630,7 +2638,12 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
     if grade == "쉬움" and fields["등급"] is None:
         problems.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
     if grade == "쉬움" and fields["리뷰한 head"] != sha:
-        problems.append(f"리뷰 보고의 「리뷰한 head」가 {sha}가 아니다" + HAND_WRITTEN)
+        # POLICY §5: only docs changed after the reviewed head, so the easy PR counts as reviewed at sha (the head).
+        why = docs_after_review(repo, fields["리뷰한 head"], sha, report["base"]) if report["head"] == sha else "head가 다르다"
+        if why:
+            problems.append(f"리뷰 보고의 「리뷰한 head」가 {sha}가 아니다({why})" + HAND_WRITTEN)
+    elif grade == "쉬움" and report["head"] != sha and docs_after_review(repo, sha, report["head"], report["base"]) is None:
+        problems.append(f"리뷰한 head 뒤 커밋이 문서만 바꿨다. 지금 head {report['head']}로 다시 부른다(POLICY §5)")
     if findings_block(pr["body"] or "", required=grade == "쉬움")[0]:
         problems.append("리뷰 보고의 「남은 지적」이 「없음」 한 줄이 아니고 P2뿐인 목록도 아니다")
     threads = pr["reviewThreads"]
@@ -2897,12 +2910,50 @@ def after_review(repo, reported, head):
     return commits, None
 
 
+def docs_after_review(repo, reported, head, base):
+    """POLICY §5: None when every file the commits after an easy PR's reviewed head touch grades as 문서, else why not.
+
+    Grade inputs come from base, as in preflight. Any doubt (not an ancestor, a cut list, a failed read) asks for a review."""
+    try:
+        commits, why = after_review(repo, reported, head)
+        if why:
+            return why
+        patterns = sensitive_patterns(contents(repo, "REVIEW.md", base))
+
+        def not_doc(files, where):
+            for path in (p for f in files for p in (f["filename"], f.get("previous_filename")) if p):
+                if not (path.isprintable() and is_doc(path) and not is_sensitive(path, patterns)):
+                    return f"{where}이 문서 아닌 파일을 바꿨다: {json.dumps(path, ensure_ascii=False)}"
+            return None
+
+        # The net diff: compare lists at most 300 files and only without paging, so 300 is a cut list.
+        net = gh_api(f"repos/{repo}/compare/{reported}...{head}").get("files")
+        if not isinstance(net, list) or len(net) >= 300:
+            return "리뷰한 head 뒤 바뀐 파일 목록을 다 읽지 못했다"
+        why = not_doc(net, "리뷰한 head 뒤 변경")
+        if why:
+            return why
+        for sha in commits:  # each commit, renames' old names too: the net diff could hide a file changed and changed back
+            if len(gh_api(f"repos/{repo}/commits/{sha}").get("parents") or []) != 1:  # a merge brings in unreviewed work
+                return f"리뷰한 head 뒤 커밋 {sha[:7]}이 merge 커밋이다"
+            changed = pages(f"repos/{repo}/commits/{sha}", "files")
+            if len(changed) >= 3000:
+                return f"커밋 {sha[:7]}의 파일이 REST 한도(3000개)에 닿아 다 볼 수 없다"
+            why = not_doc(changed, f"리뷰한 head 뒤 커밋 {sha[:7]}")
+            if why:
+                return why
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        return f"리뷰한 head 뒤 변경을 읽지 못했다: {error}"
+    return None
+
+
 def exception_problems(repo, text, head, given, grade):
     """(why `review-report --exception` cannot add these lines to the report text, {full SHA: reason} to write).
 
     given: {SHA as typed: reason}. grade: the higher of the diff's grade and the report's, as review-status reads it."""
     if grade != "어려움":
-        return ["재리뷰 예외는 어려움 PR만 쓴다. 쉬움 PR은 새 head를 다시 리뷰받는다"], {}
+        return ["재리뷰 예외는 어려움 PR만 쓴다. 쉬움 PR은 리뷰한 head 뒤 변경이 문서뿐이면 도구가 리뷰한 것으로 보고, "
+                "아니면 새 head를 다시 리뷰받는다(POLICY §5)"], {}
     commits, why = after_review(repo, review_fields("## Review\n" + text)["리뷰한 head"], head)
     if why:
         return [why], {}
@@ -2952,7 +3003,8 @@ def cmd_review_report(args):
                 raise ValueError(f"--thread는 <댓글 id>=<판정>이다: {item!r}")
             judged.append((int(cid), reply.strip()))
         repo, number = pr_target(args.pr, args.remote)
-        head = gh_api(f"repos/{repo}/pulls/{number}")["head"]["sha"]
+        pr = gh_api(f"repos/{repo}/pulls/{number}")
+        head = pr["head"]["sha"]
         files = pages(f"repos/{repo}/pulls/{number}/files")
         if len(files) >= 3000:
             raise OSError("REST가 보여 주는 한도(파일 3000개)에 닿아 변경 파일을 다 셀 수 없다")
@@ -2977,7 +3029,10 @@ def cmd_review_report(args):
             text += "\n" if EXCEPTION_RE.fullmatch(text.split("\n")[-1].strip()) else "\n\n"
             text += "".join(f"재리뷰 예외: {sha} {reason}\n" for sha, reason in resolved.items())
         else:
-            problems = report_problems(text, head) + scope_problems(text, paths) + cite_problems(repo, head, text, paths)
+            reviewed = review_fields("## Review\n" + text)["리뷰한 head"]
+            # POLICY §5: a report on an earlier head stands when the commits after it changed only docs
+            at = reviewed if reviewed != head and docs_after_review(repo, reviewed, head, pr["base"]["sha"]) is None else head
+            problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(repo, head, text, paths)
         if problems:
             for problem in problems:
                 print(f"review-report: 쓰지 않는다: {problem}")
