@@ -2545,6 +2545,17 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertIn("CodeRabbit이 실패로 끝났다", out)
             self.assertIn("병합 준비: 예", out)
 
+    def test_a_neutral_bot_check_is_no_review_and_never_holds_the_pr(self):
+        for notice, label in (("", "리뷰 없음"), ("<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->", "리뷰 없음(한도 초과)")):
+            gh = self.resolved(self.gh())
+            gh.checks.append(self.bot("neutral", "2026-01-01T00:00:00Z"))
+            gh.extra["repos/o/r/issues/7/comments"] = [{"user": {"login": "coderabbitai[bot]"}, "body": notice, "created_at": "2026-01-01T00:00:00Z"}]
+            code, out = self.status(gh)
+            self.assertIn(f"CodeRabbit: CodeRabbit {label}\n", out)
+            self.assertNotIn("CodeRabbit 통과", out)
+            self.assertEqual(code, 0, out)  # POLICY §3: a bot that does not review never holds the PR
+            self.assertIn("병합 준비: 예", out)
+
     def test_another_reviewed_head_or_left_findings_are_not_ready_for_an_easy_pr(self):
         code, out = self.status(self.resolved(self.gh(reviewed="b" * 40)))
         self.assertEqual(code, 1, out)
