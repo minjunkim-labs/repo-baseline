@@ -1298,14 +1298,18 @@ def is_sensitive(path, patterns):
 
 
 def is_doc(path):
+    """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md)."""
     low = path.casefold()
-    *folders, name = low.split("/")
+    *folders, name = parts = low.split("/")
+    # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
+    plain = (path.isascii() and path.isprintable() and "\\" not in path
+             and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in parts))
+    listed = (name.startswith(("readme", "changelog", "contributing")) or folders == ["changelog.d"]
+              or (folders[:1] == ["docs"] and folders[1:2] != ["agents"]))
     instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
     instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
-    # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
-    odd = any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in low.split("/"))
-    return (name.endswith(DOC_SUFFIXES) and not instruction and not odd and name != "skill.md"
-            and low not in {m.casefold() for m in MANAGED} and folders[:1] != ["prompts"] and "skills" not in folders)
+    return (plain and listed and name.endswith(DOC_SUFFIXES) and not instruction and name != "skill.md"
+            and low not in {m.casefold() for m in MANAGED} and "prompts" not in folders and "skills" not in folders)
 
 
 def outside(data):
@@ -2901,7 +2905,7 @@ def docs_after_review(repo, reported, head, base):
 
         def not_doc(files, where):
             for path in (p for f in files for p in (f["filename"], f.get("previous_filename")) if p):
-                if not (path.isprintable() and is_doc(path) and not is_sensitive(path, patterns)):
+                if not (is_doc(path) and not is_sensitive(path, patterns)):
                     return f"{where}이 문서 아닌 파일을 바꿨다: {json.dumps(path, ensure_ascii=False)}"
             return None
 

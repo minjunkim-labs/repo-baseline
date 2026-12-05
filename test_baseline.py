@@ -1277,15 +1277,17 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n", "docs/guide/intro.md": b"i\n",
                                      "docs/requirements.md": b"r\n"})[0], "문서")
 
-    def test_dot_folders_instruction_names_txt_and_aliases_are_not_docs(self):
-        paths = ("AGENTS.override.md", "sub/agents.override.md", "CLAUDE.local.md", "AGENT.md", "docs/GEMINI.local.md",
-                 ".gemini/styleguide.md", ".grok/x.md", ".agent/x.md", ".windsurf/x.md", ".clinerules/x.md",
-                 ".rules/x.md", ".roo/x.md", ".kiro/x.md", ".junie/x.md", ".continue/x.md", ".opencode/x.md",
-                 ".amazonq/x.md", "docs/.vitepress/x.md", "conanfile.txt", "runtime.txt", "apt.txt", "bindep.txt",
-                 "docs/notes.txt", "CLAUDE~1.MD", "docs~1/a.md", ".claude./x.md", "docs./a.md", "docs /a.md", "a.md.")
-        for path in paths:
+    def test_only_listed_doc_paths_are_docs(self):
+        docs = ("README.md", "sub/README.md", "CHANGELOG.md", "CONTRIBUTING.md", "changelog.d/2026-01-01-x.md",
+                "docs/a.md", "docs/guide/intro.md", "docs/x.rst")
+        others = ("POLICY.md", "WORKFLOW.md", "QWEN.md", "GROK.md", "notes.md", "docs/agents/ops.md", "Docs/Agents/x.md",
+                  "docs/agents/new.md", "src/prompts/a.md", "docs/prompts/a.md", "docs/skills/a.md", "REV\u0131EW.md",
+                  "docs/\u0131.md", "docs\\..\\.claude\\a.md", "docs/.vitepress/x.md", "docs/a.txt", "docs/a.mdx",
+                  ".gemini/styleguide.md", "AGENTS.override.md", "CLAUDE~1.MD", "docs~1/a.md", "docs./a.md", "docs /a.md",
+                  "docs/AGENTS.md", "docs/GEMINI.local.md", "docs/SKILL.md", "skills/x/README.md", "prompts/README.md")
+        for path in docs + others:
             grade, reasons = self.grade({path: b"x\n"})
-            self.assertNotEqual(grade, "문서", (path, reasons))
+            self.assertEqual(grade == "문서", path in docs, (path, grade, reasons))
 
     def test_doc_grade_follows_path_case_instruction_files_and_build_files(self):
         hard = (".CLAUDE/agents/x.md", ".Claude/commands/x.md", ".GITHUB/workflows/x.md", "Requirements.txt",
