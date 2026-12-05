@@ -1821,6 +1821,24 @@ class UpgradeTests(unittest.TestCase):
         self.assertNotIn(f"upgrade: {self.b.OPS_PATH}", out)
         self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), want)
 
+    def test_a_failed_write_leaves_an_ops_md_that_the_retry_accepts(self):
+        """ops.md is written before .baseline/baseline.py: a retry runs that copy, which knows only its own text."""
+        from unittest import mock
+        want = self.ops_repo()
+        real = Path.write_bytes
+
+        def write_bytes(path, data):
+            if path == self.repo / ".baseline/baseline.py":
+                raise PermissionError("막힘")
+            return real(path, data)
+        with mock.patch.object(Path, "write_bytes", write_bytes):
+            code, out = self.run_upgrade()
+        self.assertEqual(code, 2, out)
+        self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), want)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), want)
+
     def test_upgrade_problem_accepts_only_the_rewritten_ops_md(self):
         b = self.b
         self.ops_repo()
@@ -1835,7 +1853,8 @@ class UpgradeTests(unittest.TestCase):
             with mock.patch.object(b.subprocess, "run", self.gh.run):
                 return b.upgrade_problem(set(new), base.get, head.get)
         self.assertIsNone(problem(new))
-        self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: new[b.OPS_PATH] + "- 내 줄\n".encode()})))
+        self.assertEqual(problem(dict(new, **{b.OPS_PATH: new[b.OPS_PATH] + "- 내 줄\n".encode()})),
+                         f"{b.OPS_PATH}: 태그 v2.0.1의 기록과 다르다")
         self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: old[b.OPS_PATH]})))
         reason = new[b.OPS_PATH].replace("분석하지 않는다".encode(), "바꾼 이유".encode())
         self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: reason})))

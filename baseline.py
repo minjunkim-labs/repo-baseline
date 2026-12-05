@@ -1623,10 +1623,13 @@ def upgrade(root, tag_name):
         writes[rel] = replace_block(local, block(data))
     profiles = recorded.get("profiles")
     if isinstance(profiles, list) and "ops" in profiles:  # the tag's wording, the repo's `뺀 도구:` lines
-        local = read_file(root, OPS_PATH)
+        try:
+            local = read_file(root, OPS_PATH)
+        except OSError as error:
+            raise OSError(f"{OPS_PATH}: {error}") from error
         data = upgraded_ops(local, source)
-        if data != local:
-            writes[OPS_PATH] = data
+        if data != local:  # before .baseline/baseline.py: a retry runs that copy, which knows only the tag's text
+            writes = {OPS_PATH: data, **writes}
     settings = ".claude/settings.json"
     touch_settings = (root / settings).exists() or linked(root, settings)
     skill_names = sorted({rel[len(SKILLS):].split("/")[0]
@@ -1736,11 +1739,11 @@ def upgrade_problem(paths, old, new):
                 same = outside(data) == outside(old(path))
         elif path == OPS_PATH and isinstance(before.get("profiles"), list) and "ops" in before["profiles"]:
             # Only the tag's text and the old `뺀 도구:` lines, whichever copy of this code runs the review.
-            tag, same = tag_ops(source), False
-            if tag is not None and data is not None and old(path) is not None:
+            ops, same = tag_ops(source), False
+            if ops is not None and data is not None and old(path) is not None:
                 try:
                     excluded, bad = ops_exclusions(old(path).decode("utf-8"))
-                    same = not bad and data == ops_text(excluded, *tag).encode("utf-8")
+                    same = not bad and data == ops_text(excluded, *ops).encode("utf-8")
                 except ValueError:
                     pass
         elif data is None and path.startswith(SKILLS):

@@ -30,7 +30,7 @@ repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이�
 
 쉬움이 되는 두 예외:
 
-- upgrade PR: 바뀐 관리 파일·블록·스킬 사본의 sha256이 모두 그 태그의 기록과 같다. settings.json은 고정값·v1 ask 삭제·deny 추가만 본다. ops 프로필의 `docs/agents/ops.md`는 그 태그의 ops 문구에 옛 파일의 `뺀 도구:` 줄을 더한 것과 같아야 한다. 하나라도 다르거나 프로젝트 칸이 바뀌면 일반 규칙이다.
+- upgrade PR: 바뀐 관리 파일·블록·스킬 사본의 sha256이 모두 그 태그의 기록과 같다. settings.json은 고정값·v1 ask 삭제·deny 추가만 본다. ops 프로필의 `docs/agents/ops.md`는 그 태그의 ops 문구에서 옛 파일이 뺀 도구의 줄을 지우고 옛 파일의 `뺀 도구:` 줄을 더한 것과 같아야 한다. 하나라도 다르거나 프로젝트 칸이 바뀌면 일반 규칙이다.
 - Dependabot minor·patch 묶음 PR: 작성자와 모든 커밋이 `dependabot[bot]`이고, 바뀐 줄이 manifest·lockfile의 버전·해시뿐이고, 업데이트가 모두 minor·patch다. 다른 사람이 push했거나 major·새 의존성이 있으면 일반 규칙이다.
 
 판정과 진행:
