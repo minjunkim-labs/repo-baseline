@@ -1765,6 +1765,122 @@ class UpgradeTests(unittest.TestCase):
         stale = dict(new, **{".gitattributes": before})
         self.assertIn(".gitattributes", problem(stale))
 
+    OPS_OLD, OPS_NEW = "- 감시 대상 변경은 소유자가 한다.", "- 감시 대상을 바꾸는 일은 소유자가 한다."
+    # Cloudflare and PostHog left out, written by hand so a wrong ops_text fails these tests.
+    OPS_CUT = ("- 제품 분석은 PostHog다.\n",
+               "- 도메인은 Cloudflare에 소유자가 연결한다. DNS와 Cloudflare 설정 변경도 소유자가 한다.\n",
+               "- PostHog 비밀값 이름은 `POSTHOG_KEY`, `POSTHOG_HOST`다. `.env.example`에 빈 칸으로 둔다.\n")
+    OPS_TAIL = "- 뺀 도구: PostHog — 분석하지 않는다\n- 뺀 도구: Cloudflare — 웹 도메인이 없는 데스크톱 게임\n"
+
+    def ops_file(self, new=False):
+        """ops/ops.md (with the v2.0.1 line when new) less OPS_CUT plus OPS_TAIL."""
+        text = (ROOT / "ops/ops.md").read_text(encoding="utf-8")
+        if new:
+            text = text.replace(self.OPS_OLD, self.OPS_NEW)
+        for line in self.OPS_CUT:
+            self.assertEqual(text.count(line), 1, line)
+            text = text.replace(line, "")
+        return text + self.OPS_TAIL
+
+    def ops_repo(self, text=None, profiles=("ops",)):
+        """Turn the ops profile on with ops_file() and make the v2.0.1 tag change one OPS_MD line."""
+        b = self.b
+        path = self.repo / ".baseline/baseline.json"
+        recorded = json.loads(path.read_bytes())
+        recorded["profiles"] = list(profiles)
+        path.write_bytes(b.dump_json(recorded))
+        (self.repo / b.OPS_PATH).write_text(self.ops_file() if text is None else text, encoding="utf-8")
+        self.assertEqual(self.after_source.count(self.OPS_OLD.encode()), 1)
+        self.after_source = self.after_source.replace(self.OPS_OLD.encode(), self.OPS_NEW.encode())
+        self.gh.raw[(b.BASELINE_REPO, "baseline.py", self.sha)] = self.after_source
+        return self.ops_file(new=True).encode()
+
+    def test_upgrade_rewrites_ops_md_and_keeps_the_excluded_tools(self):
+        want = self.ops_repo()
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"upgrade: {self.b.OPS_PATH}", out)
+        after = (self.repo / self.b.OPS_PATH).read_bytes()
+        self.assertEqual(after, want)
+        self.assertIn(self.OPS_NEW.encode(), after)
+        self.assertIn("- 뺀 도구: PostHog — 분석하지 않는다".encode(), after)
+        self.assertNotIn(b"POSTHOG_KEY", after)
+
+    def test_upgrade_leaves_ops_md_without_the_ops_profile(self):
+        self.ops_repo(text="anything\n", profiles=["keep"])
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), b"anything\n")
+
+    def test_upgrade_stops_before_any_write_over_a_hand_edited_ops_md(self):
+        b = self.b
+        for text in (self.ops_file() + "- 내 줄\n", b.OPS_MD + "- 뺀 도구: Datadog — 비싸다\n",
+                     b.OPS_MD + "- 뺀 도구: Cloudflare\n"):
+            with self.subTest(text.splitlines()[-1]):
+                self.tearDown()
+                self.setUp()
+                self.ops_repo(text=text)
+                code, out = self.run_upgrade()
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"upgrade: {b.OPS_PATH}: ", out)
+                self.assertEqual((self.repo / b.OPS_PATH).read_text(encoding="utf-8"), text)
+                self.assertEqual((self.repo / "AGENTS.md").read_bytes(), self.base["AGENTS.md"])
+                self.assertEqual(json.loads((self.repo / ".baseline/baseline.json").read_bytes())["version"], "2.0.0")
+
+    def test_retry_after_a_partial_upgrade_keeps_the_new_ops_md(self):
+        want = self.ops_repo()
+        (self.repo / self.b.OPS_PATH).write_bytes(want)  # a first run wrote it and stopped before baseline.json
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(f"upgrade: {self.b.OPS_PATH}", out)
+        self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), want)
+
+    def test_a_retry_by_the_tag_copy_accepts_the_ops_md_after_a_failed_write(self):
+        """A write that fails after .baseline/baseline.py leaves a tree that the tag's copy upgrades again."""
+        from unittest import mock
+        b = self.b
+        want = self.ops_repo()
+        real = Path.write_bytes
+
+        def write_bytes(path, data):
+            if path == self.repo / "AGENTS.md":
+                raise PermissionError("막힘")
+            return real(path, data)
+        with mock.patch.object(Path, "write_bytes", write_bytes):
+            code, out = self.run_upgrade()
+        self.assertEqual(code, 2, out)
+        tag_copy = (b.OPS_MD.replace(self.OPS_OLD, self.OPS_NEW), b.OPS_TOOLS, b.OPS_NAMES)
+        with mock.patch.object(b.ops_text, "__defaults__", tag_copy):  # the retry runs the tag's .baseline/baseline.py
+            code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / b.OPS_PATH).read_bytes(), want)
+
+    def test_upgrade_problem_accepts_only_the_rewritten_ops_md(self):
+        b = self.b
+        self.ops_repo()
+        rels = (b.OPS_PATH, ".baseline/baseline.json", ".baseline/baseline.py")
+        old = {rel: (self.repo / rel).read_bytes() for rel in rels}
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        new = {rel: (self.repo / rel).read_bytes() for rel in rels}
+        from unittest import mock
+
+        def problem(head, base=old):
+            with mock.patch.object(b.subprocess, "run", self.gh.run):
+                return b.upgrade_problem(set(new), base.get, head.get)
+        self.assertIsNone(problem(new))
+        self.assertEqual(problem(dict(new, **{b.OPS_PATH: new[b.OPS_PATH] + "- 내 줄\n".encode()})),
+                         f"{b.OPS_PATH}: 태그 v2.0.1의 기록과 다르다")
+        # In a real PR an unchanged path is not in paths and CI's check with the new copy stops it; fed by hand here.
+        self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: old[b.OPS_PATH]})))
+        self.assertIn(b.OPS_PATH, problem(new, dict(old, **{b.OPS_PATH: old[b.OPS_PATH] + "- 내 줄\n".encode()})))
+        reason = new[b.OPS_PATH].replace("분석하지 않는다".encode(), "바꾼 이유".encode())
+        self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: reason})))
+        def no_ops(tree):  # the ops file is the repo's own without the profile
+            recorded = json.loads(tree[".baseline/baseline.json"])
+            return dict(tree, **{".baseline/baseline.json": b.dump_json(dict(recorded, profiles=["keep"]))})
+        self.assertIn(b.OPS_PATH, problem(no_ops(new), no_ops(old)))
+
     def test_leaves_seed_files_and_replaces_only_the_gitattributes_head(self):
         seed = self.repo / "docs/agents/domain.md"
         seed.write_bytes("# 우리 도메인\n".encode())
