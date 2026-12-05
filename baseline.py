@@ -2291,7 +2291,7 @@ def cmd_review_status(args):
         said = f"다른 모델 패밀리 리뷰({app})를 앞 head {sha[:7]}에 요청했다(표시 댓글 {cid}): "
         if state in ("실패", "무응답") and app in crossed:  # the same app answered on another head: it counts there
             notes.append(said + f"이 head에서는 {'실패했다' if state == '실패' else f'{wait}분 안에 답이 없었다'}. "
-                         f"{crossed[app]}로 이 PR의 리뷰로 센다. 다른 앱을 부르지 않는다(POLICY §3)")
+                         f"이 PR의 리뷰로 센다({crossed[app]}). 다른 앱을 부르지 않는다(POLICY §3)")
             continue
         notes.append(said + {
             "완료": "끝났다. 이 PR의 리뷰로 센다. 뒤 커밋은 소유자가 diff로 본다. 다시 부르지 않는다",

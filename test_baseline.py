@@ -3668,7 +3668,7 @@ class CrossReviewTests(unittest.TestCase):
         done = {"id": 6, "user": {"login": "chatgpt-codex-connector[bot]"},
                 "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD}
         code, out = self.run_cmd(self.earlier("codex", 60, more=(done,)), "review-status")
-        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 이 head에서는 30분 안에 답이 없었다. 댓글 6로 이 PR의 리뷰로 센다", out)
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 이 head에서는 30분 안에 답이 없었다. 이 PR의 리뷰로 센다(댓글 6)", out)
         self.assertNotIn("다음 순서의 앱", out)
         gh = self.earlier("codex", 60, more=(done,))
         code, out = self.cross(gh, "gemini")
