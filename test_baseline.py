@@ -2546,10 +2546,17 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertIn("병합 준비: 예", out)
 
     def test_a_neutral_bot_check_is_no_review_and_never_holds_the_pr(self):
-        for notice, label in (("", "리뷰 없음"), ("<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->", "리뷰 없음(한도 초과)")):
+        bot, rate = {"login": "coderabbitai[bot]"}, "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->"
+        skip = "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->"
+        edited = [{"user": bot, "body": rate, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:09:00Z"},
+                  {"user": bot, "body": skip, "created_at": "2026-01-01T00:05:00Z", "updated_at": "2026-01-01T00:05:00Z"}]
+        for comments, label in (([{"user": bot, "body": "", "created_at": "2026-01-01T00:00:00Z"}], "리뷰 없음"),
+                                ([{"user": bot, "body": rate, "created_at": "2026-01-01T00:00:00Z"}], "리뷰 없음(한도 초과)"),
+                                (edited, "리뷰 없음(한도 초과)"),  # an older comment edited into the notice last
+                                (edited[1:], "리뷰 없음")):
             gh = self.resolved(self.gh())
             gh.checks.append(self.bot("neutral", "2026-01-01T00:00:00Z"))
-            gh.extra["repos/o/r/issues/7/comments"] = [{"user": {"login": "coderabbitai[bot]"}, "body": notice, "created_at": "2026-01-01T00:00:00Z"}]
+            gh.extra["repos/o/r/issues/7/comments"] = comments
             code, out = self.status(gh)
             self.assertIn(f"CodeRabbit: CodeRabbit {label}\n", out)
             self.assertNotIn("CodeRabbit 통과", out)
@@ -2693,7 +2700,7 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_a_failed_bot_run_or_a_full_review_request_never_holds_a_hard_pr(self):
         # A failed run means the bot was asked, by comment or by the checkbox on its own comment (which leaves no comment).
-        for conclusion, comment, ready in (("failure", None, True), ("skipped", "@coderabbitai full review", True),
+        for conclusion, comment, ready in (("failure", None, True), ("neutral", None, True), ("skipped", "@coderabbitai full review", True),
                                            ("skipped", "@coderabbitai review 부탁합니다", False)):
             gh = self.hard()
             gh.raw[("o/r", ".coderabbit.yaml", BASE)] = b"reviews:\n  auto_review:\n    enabled: false\n"
