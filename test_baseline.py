@@ -1718,7 +1718,7 @@ class UpgradeTests(unittest.TestCase):
         extra = self.repo / ".claude/skills/code-review/local.md"
         extra.parent.mkdir(parents=True, exist_ok=True)
         extra.write_bytes(b"local\n")
-        settings = (b'{"args": ["--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
+        settings = (b'{"args": ["allow_enqueue.py", "--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
                     b'"Bash(gh api */variables*)"], "deny": ["Bash(git push)"]}}\n')  # v1 leftovers
         (self.repo / ".claude/settings.json").write_bytes(settings)
         code, out = self.run_upgrade()
@@ -3622,6 +3622,19 @@ class SettingsFixTests(unittest.TestCase):
         self.assertEqual(rules["allow"], ["Bash(npm test)"])
         self.assertEqual(after["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
 
+    def test_pin_changes_only_the_managed_hook_and_upgrade_rejects_another_hook_s_change(self):
+        """#299: a project hook with the same --sha256 shape keeps its hash; upgrade_problem compares the same way."""
+        core = json.loads((ROOT / "core/.claude/settings.json").read_bytes())
+        core["hooks"]["PreToolUse"].append({"hooks": [{"args": ["-I", "x/guard.py", "--sha256", "b" * 64],
+                                                       "command": "python3", "type": "command"}]})
+        old = self.b.dump_json(core)
+        pinned = json.loads(self.b.pin_settings(old, self.PIN))
+        self.assertEqual(pinned["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
+        self.assertEqual(pinned["hooks"]["PreToolUse"][1]["hooks"][0]["args"][-1], "b" * 64)
+        self.assertEqual(self.b.upgraded_settings(old, self.PIN, self.b.CORE_DENY), self.b.settings_fix(old, self.PIN, self.b.CORE_DENY))
+        tampered = self.b.pin_settings(old, self.PIN).replace(b"b" * 64, b"c" * 64)  # the PR also edits the project hook
+        self.assertNotEqual(tampered, self.b.upgraded_settings(old, self.PIN, self.b.CORE_DENY))
+
     def test_fix_is_idempotent_and_leaves_bytes_alone_when_nothing_changes(self):
         once = self.b.settings_fix(self.b.dump_json(self.v1()), self.PIN, self.b.CORE_DENY)
         self.assertEqual(self.b.settings_fix(once, self.PIN, self.b.CORE_DENY), once)
@@ -4123,7 +4136,7 @@ class SkillsBumpTests(unittest.TestCase):
         lock = json.loads(self.read("skills/skills.lock.json"))["sources"]["p"]
         self.assertEqual((lock["commit"], lock["version"]), ("b" * 40, "0.2.0"))
         self.assertEqual(self.read("skills/blast/SKILL.md"), b"b2\n")
-        self.assertEqual(self.read(".claude/skills/blast/LICENSE"), b"MIT p\n")
+        self.assertEqual(self.read("skills/blast/LICENSE"), b"MIT p\n")
 
     def test_an_agent_moves_with_its_source_pin(self):
         files = dict(self.gh.trees["c/p", "a" * 40])
@@ -4131,7 +4144,7 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read("core/.claude/agents/sicko.md"), b"sicko 2\n")
-        self.assertEqual(self.read(".claude/agents/sicko.md"), b"sicko 2\n")
+        self.assertIsNone(self.read(".claude/agents/sicko.md"))  # the root copy waits for upgrade
         self.assertIsNone(self.read("skills/sicko.md"))
         self.assertEqual(self.b.embedded_managed(self.read("baseline.py"))[".claude/agents/sicko.md"],
                          {"sha256": self.b.sha256(b"sicko 2\n")})
@@ -4150,9 +4163,7 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertIsNone(self.read("core/.claude/agents/sicko.md"))
-        self.assertIsNone(self.read(".claude/agents/sicko.md"))
         self.assertNotIn(".claude/agents/sicko.md", self.b.embedded_managed(self.read("baseline.py")))
-        self.assertNotIn(".claude/agents/sicko.md", json.loads(self.read(".baseline/baseline.json"))["managed"])
         code, out = self.bump("--check")
         self.assertEqual(code, 0, out)
 
@@ -4190,53 +4201,39 @@ class SkillsBumpTests(unittest.TestCase):
     def test_a_skill_folder_with_uncommitted_changes_is_not_written(self):
         self.m_release("2" * 40, 10, "1.1.0")
         (self.root / "skills/grill/SKILL.md").write_bytes(b"local edit\n")
-        (self.root / ".claude/skills/grilling/notes.md").write_bytes(b"untracked\n")
+        (self.root / "skills/grilling/notes.md").write_bytes(b"untracked\n")
         lock = self.read("skills/skills.lock.json")
         code, out = self.bump()
         self.assertEqual(code, 2, out)
         self.assertIn("skills/grill/SKILL.md", out)
-        self.assertIn(".claude/skills/grilling/notes.md", out)
+        self.assertIn("skills/grilling/notes.md", out)
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"local edit\n")
-        self.assertEqual(self.read(".claude/skills/grilling/notes.md"), b"untracked\n")
+        self.assertEqual(self.read("skills/grilling/notes.md"), b"untracked\n")
         self.assertEqual(self.read("skills/skills.lock.json"), lock)
 
     def test_an_edit_git_status_hides_is_not_written_over(self):
         self.m_release("2" * 40, 10, "1.1.0")
-        for flag, rel in (("--assume-unchanged", "skills/grill/SKILL.md"), ("--skip-worktree", ".claude/skills/grilling/SKILL.md")):
+        for flag, rel in (("--assume-unchanged", "skills/grill/SKILL.md"), ("--skip-worktree", "skills/grilling/SKILL.md")):
             self.git("update-index", flag, rel)
             (self.root / rel).write_bytes(b"hidden edit\n")
         code, out = self.bump()
         self.assertEqual(code, 2, out)
         self.assertIn("skills/grill/SKILL.md", out)
-        self.assertIn(".claude/skills/grilling/SKILL.md", out)
+        self.assertIn("skills/grilling/SKILL.md", out)
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"hidden edit\n")
-        self.assertEqual(self.read(".claude/skills/grilling/SKILL.md"), b"hidden edit\n")
-
-    def test_a_linked_write_target_outside_the_skill_folders_stops_every_write(self):
-        self.m_release("2" * 40, 10, "1.1.0")
-        outside = Path(self.tmp.name + "-outside.json")
-        outside.write_bytes(b"{}\n")
-        self.addCleanup(outside.unlink)
-        (self.root / ".baseline/baseline.json").unlink()
-        (self.root / ".baseline/baseline.json").symlink_to(outside)
-        code, out = self.bump()
-        self.assertEqual(code, 2, out)
-        self.assertIn(".baseline/baseline.json", out)
-        self.assertEqual(outside.read_bytes(), b"{}\n")
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # nothing written
+        self.assertEqual(self.read("skills/grilling/SKILL.md"), b"hidden edit\n")
 
     def test_a_linked_skill_folder_is_not_written_through(self):
         self.m_release("2" * 40, 10, "1.1.0")
         outside = Path(self.tmp.name + "-outside")
         outside.mkdir()
         self.addCleanup(shutil.rmtree, outside)
-        shutil.rmtree(self.root / ".claude/skills/grill")
-        (self.root / ".claude/skills/grill").symlink_to(outside)
+        shutil.rmtree(self.root / "skills/grill")
+        (self.root / "skills/grill").symlink_to(outside)
         code, out = self.bump()
         self.assertEqual(code, 2, out)
-        self.assertIn(".claude/skills/grill", out)
+        self.assertIn("skills/grill", out)
         self.assertEqual(list(outside.iterdir()), [])
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
 
     def test_git_files_in_a_skill_folder_are_refused(self):
         self.m_release("2" * 40, 10, "1.1.0")
@@ -4248,19 +4245,26 @@ class SkillsBumpTests(unittest.TestCase):
 
     def test_changing_a_skill_moves_its_required_skills_and_drops_removed_files(self):
         self.m_release("2" * 40, 10, "1.1.0")
-        for root in ("skills", ".claude/skills"):
-            self.assertEqual(self.read(f"{root}/grilling/old.md"), b"old\n")
+        self.assertEqual(self.read("skills/grilling/old.md"), b"old\n")
         code, out = self.bump()
         self.assertEqual(code, 0, out)
-        for root in ("skills", ".claude/skills"):
-            self.assertEqual(self.read(f"{root}/grilling/SKILL.md"), b"grilling 2\n")
-            self.assertIsNone(self.read(f"{root}/grilling/old.md"))
+        self.assertEqual(self.read("skills/grilling/SKILL.md"), b"grilling 2\n")
+        self.assertIsNone(self.read("skills/grilling/old.md"))
         managed = self.b.embedded_managed(self.read("baseline.py"))
         self.assertEqual(managed[".claude/skills/grilling/SKILL.md"], {"sha256": self.b.sha256(b"grilling 2\n")})
         self.assertNotIn(".claude/skills/grilling/old.md", managed)
-        self.assertEqual(self.read(".baseline/baseline.py"), self.read("baseline.py"))
-        self.assertEqual(json.loads(self.read(".baseline/baseline.json"))["managed"], managed)
-        self.assertEqual(self.read(".claude/settings.json").decode(), self.pin % self.b.sha256(self.read("baseline.py")))
+
+    def test_the_root_tag_copy_is_left_to_upgrade(self):
+        """#266: .baseline/, .claude/ (skill and agent copies, the hook pin) stay the tag's; check keeps passing there."""
+        self.m_release("2" * 40, 10, "1.1.0")
+        before = {rel: self.read(rel) for rel in (".baseline/baseline.json", ".claude/settings.json")}
+        self.assertIsNone(self.read(".baseline/baseline.py"))
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertNotEqual(self.read("baseline.py"), (ROOT / "baseline.py").read_bytes())  # MANAGED did change
+        self.assertEqual({rel: self.read(rel) for rel in before}, before)
+        self.assertIsNone(self.read(".baseline/baseline.py"))
+        self.assertIsNone(self.read(".claude/skills/grilling/SKILL.md"))
 
     def test_a_skill_added_to_the_lock_comes_from_the_pinned_version(self):
         code, out = self.bump()  # copies of the pins; no newer version exists
@@ -4274,7 +4278,7 @@ class SkillsBumpTests(unittest.TestCase):
         self.write_lock()
         code, out = self.bump()
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.read(".claude/skills/other/SKILL.md"), b"other\n")
+        self.assertEqual(self.read("skills/other/SKILL.md"), b"other\n")
         self.assertEqual(json.loads(self.read("skills/skills.lock.json"))["sources"]["m"]["tag"], "v1.0.0")
         self.assertEqual(self.bump("--check")[0], 0)
 

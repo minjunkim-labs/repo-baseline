@@ -526,8 +526,7 @@ def core_files(commands):
     files.update({rel: trim_eof(source(rel).read_bytes()) for rel in MANAGED if rel.startswith(SKILLS)})
     files[".baseline/baseline.py"] = Path(__file__).read_bytes()
     # core/ holds a placeholder pin, so a change to this script never has to touch core/.claude/settings.json.
-    files[".claude/settings.json"] = re.sub(rb'("--sha256",\s*")[0-9a-f]{64}"', b'\\g<1>' + sha256(files[".baseline/baseline.py"]).encode()
-                                            + b'"', files[".claude/settings.json"])
+    files[".claude/settings.json"] = pin_settings(files[".claude/settings.json"], sha256(files[".baseline/baseline.py"]))
     files[".baseline/commands.json"] = dump_json(commands)
     files[".baseline/baseline.json"] = dump_json({"version": VERSION, "profiles": [], "managed": MANAGED})
     return files
@@ -1377,7 +1376,8 @@ def pristine_block_file(rel, version, want):
         raise OSError(f"{rel}: 원본 관리 블록을 읽지 못했다")
     return data
 
-PIN = re.compile(rb'("--sha256",\s*")[0-9a-f]{64}"')
+# Only the managed hook's pin: a project hook with the same arguments keeps its own hash (#299).
+PIN = re.compile(rb'(allow_enqueue\.py",\s*"--sha256",\s*")[0-9a-f]{64}"')
 
 
 def pin_settings(data, pin):
@@ -3183,11 +3183,10 @@ def skills_bump(root, check, now):
                   f"({src['repo']}, 스킬: {', '.join(names)})")
         if check:
             return 1
-        folders = [base + n for base in ("skills/", SKILLS) for update in updates for n in update[3]]
-        folders += [base + rel for base in ("core/", "") for rel in
-                    stale + [rel for update in updates for rel in update[4] if rel.startswith(AGENT_COPIES)]]
-        targets = folders + ["skills/skills.lock.json", "baseline.py", ".baseline/baseline.py", ".baseline/baseline.json",
-                             ".claude/settings.json"]
+        # The root .baseline/ and .claude/ are the released tag's copy: only `upgrade <tag>` changes them (#266).
+        folders = ["skills/" + n for update in updates for n in update[3]]
+        folders += ["core/" + rel for rel in stale + [rel for update in updates for rel in update[4] if rel.startswith(AGENT_COPIES)]]
+        targets = folders + ["skills/skills.lock.json", "baseline.py"]
         links = [rel for rel in targets if linked(root, rel)]
         if links:  # rmtree(ignore_errors) would leave the link and write through it
             raise OSError(f"symlink가 있는 경로에 쓰지 않는다: {', '.join(links)}")
@@ -3219,17 +3218,14 @@ def skills_bump(root, check, now):
         print(f"skills-bump: 실행 실패: {error}", file=sys.stderr)
         return 2
     changed = [n for update in updates for n in update[3]]
-    for base in ("skills", SKILLS):
-        for name in changed:
-            shutil.rmtree(root / base / name, ignore_errors=True)
-        for rel, data in writes.items():
-            # agents go to core/ (the source) and the root copy, once each
-            path = root / ("core" if base == "skills" else ".") / rel if rel.startswith(AGENT_COPIES) else root / base / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
+    for name in changed:
+        shutil.rmtree(root / "skills" / name, ignore_errors=True)
+    for rel, data in writes.items():
+        path = root / "core" / rel if rel.startswith(AGENT_COPIES) else root / "skills" / rel  # agents go to core/
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
     for rel in stale:
-        for path in (root / "core" / rel, root / rel):
-            path.unlink(missing_ok=True)
+        (root / "core" / rel).unlink(missing_ok=True)
     (root / "skills/skills.lock.json").write_bytes(dump_json(lock))
     managed = {rel: spec for rel, spec in embedded_managed((root / "baseline.py").read_bytes()).items()
                if not rel.startswith((SKILLS, AGENT_COPIES))}
@@ -3240,16 +3236,8 @@ def skills_bump(root, check, now):
     for name in sorted(lock.get("agents", {})):
         managed[f"{AGENT_COPIES}{name}.md"] = {"sha256": digest((root / "core" / AGENT_COPIES / f"{name}.md").read_bytes(), "sha256")}
     write_managed(root / "baseline.py", managed)
-    after = sha256((root / "baseline.py").read_bytes())
-    settings = root / ".claude/settings.json"  # the enqueue hook pins baseline.py; core/ keeps its placeholder
-    if settings.is_file():
-        settings.write_bytes(re.sub(rb'("--sha256",\s*")[0-9a-f]{64}"', b'\\g<1>' + after.encode() + b'"', settings.read_bytes()))
-    shutil.copyfile(root / "baseline.py", root / ".baseline/baseline.py")
-    recorded = json.loads((root / ".baseline/baseline.json").read_bytes())
-    (root / ".baseline/baseline.json").write_bytes(dump_json(dict(recorded, managed=managed)))
-    print("skills-bump: skills/, .claude/skills/, 에이전트 사본(core/.claude/agents/, .claude/agents/), skills.lock.json, "
-          "baseline.py의 MANAGED, .baseline/을 바꿨다. "
-          "PR을 연다(소유자가 diff를 읽고 병합한다)")
+    print("skills-bump: skills/, 에이전트 원본(core/.claude/agents/), skills.lock.json, baseline.py의 MANAGED를 바꿨다. "
+          "루트의 .baseline/·.claude/는 다음 태그 뒤 upgrade로 맞춘다. PR을 연다(소유자가 diff를 읽고 병합한다)")
     return 0
 
 

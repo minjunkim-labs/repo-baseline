@@ -1,0 +1,1 @@
+- `.claude/settings.json`의 훅 고정 해시 치환이 `allow_enqueue.py` 훅의 `--sha256`만 바꾼다(프로젝트 훅의 같은 꼴 인수는 그대로이고, upgrade 쉬움 예외도 그 변경을 받지 않는다). `skills-bump`는 루트 `.baseline/`·`.claude/`를 더 이상 바꾸지 않는다(repo-baseline 전용). 소비 레포가 손으로 옮길 일은 없다.
