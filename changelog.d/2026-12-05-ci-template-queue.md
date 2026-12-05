@@ -1,0 +1,1 @@
+- `github/ci.yml`이 `merge_group`(머지 큐) 실행에서는 macOS를 건너뛴다. 소비 레포는 새 `github/ci.yml`을 `.github/workflows/ci.yml`로 손으로 다시 복사한다(workflow가 바뀌므로 소유자가 병합한다).
