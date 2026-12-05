@@ -1274,8 +1274,18 @@ class PreflightTests(unittest.TestCase):
 
     def test_docs_only_is_docs(self):
         self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n"})[0], "문서")
-        self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n", "docs/notes.txt": b"n\n",
+        self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n", "docs/guide/intro.md": b"i\n",
                                      "docs/requirements.md": b"r\n"})[0], "문서")
+
+    def test_dot_folders_instruction_names_txt_and_aliases_are_not_docs(self):
+        paths = ("AGENTS.override.md", "sub/agents.override.md", "CLAUDE.local.md", "AGENT.md", "docs/GEMINI.local.md",
+                 ".gemini/styleguide.md", ".grok/x.md", ".agent/x.md", ".windsurf/x.md", ".clinerules/x.md",
+                 ".rules/x.md", ".roo/x.md", ".kiro/x.md", ".junie/x.md", ".continue/x.md", ".opencode/x.md",
+                 ".amazonq/x.md", "docs/.vitepress/x.md", "conanfile.txt", "runtime.txt", "apt.txt", "bindep.txt",
+                 "docs/notes.txt", "CLAUDE~1.MD", "docs~1/a.md", ".claude./x.md", "docs./a.md", "docs /a.md", "a.md.")
+        for path in paths:
+            grade, reasons = self.grade({path: b"x\n"})
+            self.assertNotEqual(grade, "문서", (path, reasons))
 
     def test_doc_grade_follows_path_case_instruction_files_and_build_files(self):
         hard = (".CLAUDE/agents/x.md", ".Claude/commands/x.md", ".GITHUB/workflows/x.md", "Requirements.txt",

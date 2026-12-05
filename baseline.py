@@ -331,7 +331,7 @@ MAX_READ = 1 << 20
 BASELINE_REPO, TAG = "minjunkim-labs/repo-baseline", "v{}"
 BOT = "dependabot[bot]"
 INSTRUCTIONS = {"AGENTS.MD", "CLAUDE.MD", "REVIEW.MD"}
-DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")  # not .mdx: a build runs it as JSX
+DOC_SUFFIXES = (".md", ".rst", ".adoc")  # not .mdx (a build runs it as JSX), not .txt (build and dependency lists)
 AGENT_DIRS = {".claude", ".agents", ".codex", ".cursor"}
 # shortcut: common manifest and lockfile names only; add a name when a repo's Dependabot touches another.
 MANIFESTS = {
@@ -1301,10 +1301,10 @@ def is_doc(path):
     low = path.casefold()
     *folders, name = low.split("/")
     instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
-    # Build and dependency lists also end in .txt (CMake, pip -r/-c files and folders).
-    build = name.endswith(".txt") and (name == "cmakelists.txt" or "requirements" in name or "constraints" in name
-                                       or any(f in {"requirements", "constraints"} for f in folders))
-    return (name.endswith(DOC_SUFFIXES) and name not in instructions and name != "skill.md" and not build
+    instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
+    # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
+    odd = any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in low.split("/"))
+    return (name.endswith(DOC_SUFFIXES) and not instruction and not odd and name != "skill.md"
             and low not in {m.casefold() for m in MANAGED} and folders[:1] != ["prompts"] and "skills" not in folders)
 
 

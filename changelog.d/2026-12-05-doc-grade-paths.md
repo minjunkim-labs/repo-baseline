@@ -1,2 +1,2 @@
-- `review-preflight`의 문서 판정을 경로 대소문자·지침 파일(`GEMINI.md` 등)·빌드 파일(`.mdx`, `CMakeLists.txt`, pip `requirements`·`constraints` 목록)에 맞췄다.
-  소비 레포는 `upgrade <태그>`만 하면 된다. 손으로 옮길 일은 없다.
+- `review-preflight`의 문서 판정을 더 좁혔다. 점으로 시작하는 폴더 아래 파일, 지침 파일(`AGENTS*.md`·`CLAUDE*.md`·`GEMINI*.md` 등), `.txt`, `.mdx`는 문서가 아니다.
+  사이트 빌드가 `.md`를 코드로 돌리면(MDX, VitePress) 그 폴더를 `REVIEW.md` 「민감한 파일」에 손으로 더한다.
