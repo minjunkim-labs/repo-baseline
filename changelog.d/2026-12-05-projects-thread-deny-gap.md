@@ -1,0 +1,1 @@
+- Projects 스레드는 저장소 `.claude/settings.json`의 deny·훅을 적용하지 않는다. deny를 메우려면 프로젝트의 클라우드 환경을 `WORKFLOW.md` 「Projects 스레드의 deny」의 setup script를 넣은 개인 환경으로 바꾼다. 훅은 메우지 못한다.
