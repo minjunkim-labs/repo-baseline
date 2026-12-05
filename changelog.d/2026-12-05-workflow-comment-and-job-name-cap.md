@@ -1,0 +1,1 @@
+- `github/merge-queue-dequeued.yml`이 실패한 job 이름을 100자로 잘라 댓글에 싣는다. 업그레이드할 때 이 파일을 다시 복사한다. `github/enqueue.yml`·`github/claude-review.yml`은 주석만 고쳤다(협업자 권한 조회는 `contents: read`로 된다). 이 둘도 다시 복사하면 맞는다. 권한은 그대로다.
