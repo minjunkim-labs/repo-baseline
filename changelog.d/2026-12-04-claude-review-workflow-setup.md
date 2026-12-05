@@ -1,1 +1,0 @@
-- Claude 리뷰를 쓰는 소비 레포는 `github/claude-review.yml`을 `.github/workflows/claude-review.yml`로 그대로 복사하고, `.github/repository-settings.json`의 `allowed_actions.patterns_allowed`에 `anthropics/claude-code-action@*`·`oven-sh/setup-bun@*`를 더한 뒤 소유자가 `github apply`로 적용하고 Actions 비밀값 `CLAUDE_CODE_OAUTH_TOKEN`을 등록한다. 이 저장소가 같은 일을 했다.
