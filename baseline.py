@@ -1735,10 +1735,14 @@ def upgrade_problem(paths, old, new):
             else:
                 same = outside(data) == outside(old(path))
         elif path == OPS_PATH and isinstance(before.get("profiles"), list) and "ops" in before["profiles"]:
-            try:
-                same = data is not None and old(path) is not None and data == upgraded_ops(old(path), source)
-            except ValueError:
-                same = False
+            # Only the tag's text and the old `뺀 도구:` lines, whichever copy of this code runs the review.
+            tag, same = tag_ops(source), False
+            if tag is not None and data is not None and old(path) is not None:
+                try:
+                    excluded, bad = ops_exclusions(old(path).decode("utf-8"))
+                    same = not bad and data == ops_text(excluded, *tag).encode("utf-8")
+                except ValueError:
+                    pass
         elif data is None and path.startswith(SKILLS):
             name = path[len(SKILLS):].split("/")[0]
             same = name in skill_names and path not in managed
