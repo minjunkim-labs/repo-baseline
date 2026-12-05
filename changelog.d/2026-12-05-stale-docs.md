@@ -1,1 +1,0 @@
-- 문서만 바뀌었다. `docs/start.md`·`prompts/setup.md`의 기본 태그가 `v2.8.3`이고, `cross-review`의 「다음 릴리스 태그」 안내를 지웠다. 소비 레포가 옮길 일은 없다.
