@@ -1153,6 +1153,16 @@ class ClaudeReviewWorkflowTests(unittest.TestCase):
         modes = [self.args[i + 1] for i, word in enumerate(self.args) if word == "--permission-mode"]
         self.assertEqual(modes, ["dontAsk"])
 
+    def test_claude_review_leaves_the_subprocess_scrub_off(self):
+        # The action passes env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (step, job or workflow env) to Claude Code, which then will
+        # not start without bubblewrap (absent on ubuntu-24.04) and drops dontAsk for default: every review would end failed.
+        code = [line for line in self.text.splitlines() if not line.strip().startswith("#")]
+        self.assertFalse([line for line in code if "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in line])
+
+    def test_claude_review_passes_only_the_commenters_comments(self):
+        inputs = action_inputs(self.text, "anthropics/claude-code-action")
+        self.assertEqual(inputs["include_comments_by_actor"], "${{ github.event.comment.user.login }}")
+
     def access_check(self, permission):
         """Run the access step's script as the runner does (bash -e) against a fake `gh`; None makes the lookup fail."""
         script = workflow_step(self.text, "Commenter has write access")["run"]
