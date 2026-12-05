@@ -1159,6 +1159,19 @@ class ClaudeReviewWorkflowTests(unittest.TestCase):
         code = [line for line in self.text.splitlines() if not line.strip().startswith("#")]
         self.assertFalse([line for line in code if "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in line])
 
+    def test_claude_review_denies_reading_the_git_config(self):
+        # The action writes the app token into .git/config (origin URL) and tag mode allows Read, Grep and Glob.
+        denied = self.args[self.args.index("--disallowedTools") + 1].split(",")
+        for rule in ("Read(**/.git/**)", "Read(//**/.git/**)", "Bash(git config:*)", "Bash(git remote:*)", "Bash(git ls-remote:*)",
+                     "Bash(git -C:*)",
+                     "Bash(git -c:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(rg:*)"):
+            self.assertIn(rule, denied)
+        # Kept: the edit and commit denials.
+        for rule in ("Edit", "Write", "mcp__github_file_ops", "Bash(git commit:*)", "Bash(git push:*)"):
+            self.assertIn(rule, denied)
+        # A Grep(...) or Glob(...) path rule matches nothing (docs: use Read(...) instead).
+        self.assertFalse([rule for rule in denied if rule.startswith(("Grep(", "Glob("))])
+
     def test_claude_review_passes_only_the_commenters_comments(self):
         inputs = action_inputs(self.text, "anthropics/claude-code-action")
         self.assertEqual(inputs["include_comments_by_actor"], "${{ github.event.comment.user.login }}")
