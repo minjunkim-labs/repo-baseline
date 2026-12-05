@@ -1,0 +1,72 @@
+# repo-baseline v2 merge-queue-dequeued workflow (github/README.md). Copy to .github/workflows/merge-queue-dequeued.yml.
+# GitHub shows only "removed from merge queue" in the PR timeline. This workflow comments on the PR with the reason GitHub
+# sends and the failed jobs of the PR's last merge group run, so the owner sees why. It checks out nothing and runs no PR code.
+# This file changes workflow permissions, so the PR that adds it is hard (POLICY §3) and the owner merges it.
+# Docs checked 2026-12-05:
+# - https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request (action `dequeued`: "A pull request was
+#   removed from the merge queue."; `reason` is a required string, its values are NOT listed, so it is shown as given)
+# - https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows (`dequeued` is a
+#   `pull_request` activity type; `merge_group` is a separate event)
+# - https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue
+#   (merge queue branches start with `gh-readonly-queue/{base_branch}`; the `pr-<N>-` part is not documented there)
+# - https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps (create an issue comment: Issues or
+#   Pull requests write; list runs and jobs: Actions read)
+# Not documented, so not run in a real repository yet: how a merge is signaled on this event (the job skips when the PR payload
+# says merged), the reason values, and whether `pull_request` runs for a PR from a fork with a read-only token (the comment
+# then fails). The workflow file of a `pull_request` run comes from the PR's merge ref, so a PR can change it.
+name: merge-queue-dequeued
+
+on:
+  pull_request:
+    types: [dequeued]
+
+permissions: {}
+
+jobs:
+  explain:
+    if: ${{ github.event.pull_request.merged != true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read          # list merge_group runs and their jobs
+      pull-requests: write   # the PR comment (the Issues write permission would work too; this one is enough)
+    steps:
+      - name: Comment why the PR left the queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          REASON: ${{ github.event.reason }}
+        run: |
+          # The reason goes into a comment, so keep only plain characters and a bounded length.
+          reason=$(printf '%s' "$REASON" | tr -cd 'A-Za-z0-9 _.-' | cut -c1-60)
+          [ -n "$reason" ] || reason="알 수 없음"
+          failed=""
+          run_url=""
+          # One page of the newest 100 merge_group runs is enough: a PR's group is among the last ones. API errors leave
+          # the lists empty and the comment still names the reason.
+          runs=$(gh api "repos/$REPO/actions/runs?event=merge_group&per_page=100" 2>/dev/null \
+            | jq -c --arg p "gh-readonly-queue/$BASE/pr-$PR-" \
+              '[.workflow_runs[] | select(.head_branch | startswith($p))] | sort_by(.created_at) | (last | .head_sha) as $sha
+               | [.[] | select(.head_sha == $sha)] | .[0:10]') || runs="[]"
+          run_url=$(printf '%s' "${runs:-[]}" | jq -r '.[0].html_url // empty' 2>/dev/null) || run_url=""
+          for id in $(printf '%s' "${runs:-[]}" | jq -r '.[].id' 2>/dev/null); do
+            more=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" 2>/dev/null \
+              | jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
+                       | "- [\(.name | gsub("[\\[\\]`<>]"; ""))](\(.html_url)): \(.conclusion)"') || more=""
+            [ -z "$more" ] || failed="$failed$more"$'\n'
+          done
+          {
+            echo "<!-- merge-queue-dequeued:v1 -->"
+            echo "머지 큐에서 빠졌다. 이유(GitHub이 준 값): \`$reason\`"
+            if [ -n "$failed" ]; then
+              echo
+              echo "실패한 job:"
+              printf '%s' "$failed"
+            fi
+            [ -z "$run_url" ] || { echo; echo "마지막 merge group 실행: $run_url"; }
+            echo
+            echo "다음: 원인을 고친 뒤 큐에 다시 넣는다. 일시 실패면 실행을 재실행하고 다시 넣는다."
+          } > body.md
+          gh api "repos/$REPO/issues/$PR/comments" -F body=@body.md

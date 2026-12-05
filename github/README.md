@@ -9,6 +9,7 @@
 | 저장소 설정·상태 라벨 | `.baseline/baseline.py github plan`과 `github apply`. 공통값은 `baseline.py`의 `GITHUB_SETTINGS`·`LABELS`에 있다 |
 | Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다 |
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
+| 큐에서 빠진 이유 댓글 | [merge-queue-dequeued.yml](merge-queue-dequeued.yml)을 `.github/workflows/merge-queue-dequeued.yml`로 복사한다. 아래 「큐에서 빠진 이유」 |
 | Claude 리뷰 | [claude-review.yml](claude-review.yml)을 `.github/workflows/claude-review.yml`로 복사한다. 아래 「Claude 리뷰 설정」 |
 | `.coderabbit.yaml` | 아래 「CodeRabbit 설정」 |
 | `.gemini/config.yaml` | 아래 「Gemini Code Assist 설정」 |
@@ -81,6 +82,16 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 - PR auto-fix(`/autofix-pr`)는 Claude GitHub 앱이 그 저장소에 설치되어 있어야 돈다. 앱을 설치할 저장소와 권한은 소유자가 정한다. 앱 권한은 저장소 설정이라 `github apply`가 다루지 않는다.
 - 고친 커밋도 head를 바꾸므로 다시 리뷰한 뒤 `enqueue`한다(POLICY §5).
 - 근거: [Use Claude Code in the cloud](https://code.claude.com/docs/en/claude-code-on-the-web) 「GitHub authentication options」「Auto-fix pull requests」(2026-11-24 확인). 이 저장소에서 켜 보지는 않았다.
+
+## 큐에서 빠진 이유
+
+PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge queue」만 보여 준다. [merge-queue-dequeued.yml](merge-queue-dequeued.yml)은 `pull_request`의 `dequeued`에서 돌아 PR에 이유 댓글 하나(`<!-- merge-queue-dequeued:v1 -->`)를 단다. 이유(GitHub이 준 `reason`), 그 PR의 마지막 merge group 실행에서 실패·취소·시간 초과한 job의 이름과 링크, 실행 링크, 다음 할 일이다. 체크아웃도 PR 코드 실행도 없고 이벤트 값은 `env:`로만 셸에 넘긴다. `pull_request_target`은 쓰지 않는다.
+
+- 소비 레포는 `.github/workflows/merge-queue-dequeued.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/merge-queue-dequeued.yml .github/workflows/merge-queue-dequeued.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다.
+- 권한은 `actions: read`(실행·job 조회)와 `pull-requests: write`(댓글)다. 이슈 댓글 API는 Issues 쓰기와 Pull requests 쓰기 중 하나면 되고, `contents`는 체크아웃이 없어 쓰지 않는다. 실행 조회가 실패해도 이유는 댓글로 단다. 병합된 PR(`pull_request.merged`)은 건너뛴다.
+- 실행 찾기는 `event=merge_group` 최근 100건에서 `head_branch`가 `gh-readonly-queue/<base>/pr-<번호>-`로 시작하는 것 중 가장 늦은 group의 실행(최대 10개)이다. 한 쪽만 읽으므로 실행이 아주 많은 저장소에서는 못 찾을 수 있고, 그러면 job 목록 없이 이유만 단다.
+- 후속: `review-status`·`enqueue`가 같은 이유를 출력하게 할 수 있다. 구현하지 않았다.
+- 근거(2026-12-05 확인): [pull_request 웹훅](https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request)(`dequeued`는 「A pull request was removed from the merge queue.」, `reason`은 필수 문자열이지만 값 목록이 없어 받은 값을 그대로 보인다), [워크플로 트리거](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)(`dequeued`는 `pull_request`의 활동 유형, `merge_group`은 별개 이벤트), [머지 큐 관리](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)(큐 임시 브랜치는 `gh-readonly-queue/{base_branch}`로 시작), [GitHub App 권한 표](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)(이슈 댓글 생성: Issues 또는 Pull requests 쓰기, 실행·job 조회: Actions 읽기). 문서에 없어 확인하지 못한 것: `reason` 값, 병합 때 `dequeued`가 오는지, 포크 PR의 읽기 전용 토큰에서 댓글이 실패하는지, `pr-<번호>-` 브랜치 이름 형식(문서는 접두사까지만 적는다). `pull_request` 실행의 workflow 파일은 PR의 merge ref에서 오므로 PR이 이 파일을 바꿀 수 있다. 실제 저장소에서 돌려 보지 않았다.
 
 ## Claude 리뷰 설정
 

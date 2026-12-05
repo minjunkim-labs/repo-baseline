@@ -1219,5 +1219,73 @@ class GithubReadTests(unittest.TestCase):
             self.assertEqual(b.github_read("repos/owner/repo/labels"), [{"name": "bug"}])
 
 
+class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.text = (ROOT / "github/merge-queue-dequeued.yml").read_text(encoding="utf-8")
+        self.code = "\n".join(line for line in self.text.splitlines() if not line.strip().startswith("#"))
+        self.step = workflow_step(self.text, "Comment why the PR left the queue")
+
+    def test_triggers_only_on_dequeued_and_skips_merged(self):
+        self.assertIn("on:\n  pull_request:\n    types: [dequeued]\n", self.code)
+        self.assertNotIn("pull_request_target", self.code)
+        self.assertIn("github.event.pull_request.merged != true", self.code)
+
+    def test_permissions_are_minimal_and_nothing_is_checked_out(self):
+        self.assertIn("\npermissions: {}\n", self.code)
+        self.assertIn("    permissions:\n      actions: read ", self.code)
+        self.assertIn("\n      pull-requests: write ", self.code)
+        for word in ("contents:", "issues:", "id-token:", "checks:", "statuses:"):
+            self.assertNotIn(word, self.code)
+        self.assertNotIn("uses:", self.code)
+
+    def test_event_values_reach_the_shell_only_through_env(self):
+        self.assertNotIn("${{", self.step["run"])
+        for name in ("GH_TOKEN", "REPO", "PR", "BASE", "REASON"):
+            self.assertIn(f"          {name}: ${{{{", self.code)
+
+    def run_script(self, reason, runs, jobs, fail_api=False):
+        """Run the step's script against a fake `gh`; the comment body it posted."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "runs.json").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
+            (tmp / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
+            list_runs = "exit 1" if fail_api else f'cat "{tmp}/runs.json"'
+            gh = tmp / "gh"
+            gh.write_text(
+                "#!/bin/sh\n"
+                'case "$2" in\n'
+                f'  repos/o/r/issues/7/comments) cp "${{4#body=@}}" "{tmp}/posted" ;;\n'
+                f'  repos/o/r/actions/runs/*/jobs*) cat "{tmp}/jobs.json" ;;\n'
+                f"  repos/o/r/actions/runs?*) {list_runs} ;;\n"
+                "  *) exit 1 ;;\n"
+                "esac\n", encoding="utf-8")
+            gh.chmod(0o755)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GH_TOKEN": "t", "REPO": "o/r",
+                   "PR": "7", "BASE": "main", "REASON": reason}
+            subprocess.run(["bash", "-e", "-c", self.step["run"]], env=env, cwd=tmp, check=True)
+            return (tmp / "posted").read_text(encoding="utf-8")
+
+    def test_comment_names_reason_failed_jobs_and_run(self):
+        def run(id, pr, sha, day):
+            return {"id": id, "head_branch": f"gh-readonly-queue/main/pr-{pr}-{sha}", "head_sha": sha,
+                    "created_at": f"2026-01-0{day}T00:00:00Z", "html_url": f"https://github.com/o/r/actions/runs/{id}"}
+        runs = [run(1, 7, "a", 1), run(2, 7, "b", 2), run(3, 70, "c", 3)]
+        jobs = [{"name": "test", "conclusion": "failure", "html_url": "https://github.com/o/r/actions/runs/2/job/9"},
+                {"name": "lint", "conclusion": "success", "html_url": "u"}]
+        body = self.run_script("CI_FAILURE", runs, jobs)
+        self.assertTrue(body.startswith("<!-- merge-queue-dequeued:v1 -->\n"))
+        self.assertIn("`CI_FAILURE`", body)
+        self.assertIn("- [test](https://github.com/o/r/actions/runs/2/job/9): failure", body)
+        self.assertNotIn("lint", body)
+        self.assertIn("실행: https://github.com/o/r/actions/runs/2\n", body)  # pr-70 is another PR; run 2 is pr-7's latest
+
+    def test_api_error_still_posts_the_sanitized_reason(self):
+        body = self.run_script("MANUAL`$(id)\n<b>", [], [], fail_api=True)
+        self.assertIn("`MANUALid", body)
+        self.assertIn("머지 큐에서 빠졌다", body)
+        self.assertNotIn("실패한 job", body)
+        self.assertNotIn("<b>", body)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,1 @@
+- `github/merge-queue-dequeued.yml`을 더했다. PR이 머지 큐에서 빠지면 이유와 실패한 job을 PR 댓글로 알린다. 쓰려는 소비 레포는 `.github/workflows/merge-queue-dequeued.yml`로 손으로 복사한다(`github/README.md` 「큐에서 빠진 이유」).
