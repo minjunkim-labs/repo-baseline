@@ -66,7 +66,7 @@ MANAGED = {
     "AGENTS.md": {"block_sha256": "c39c4b23a5a7294660ad92cc60063d48616234393924f4f21961021a79bc9fc9"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "e8b5ff6f2d5e6ef60d9a9163ee83aded14a5856217eca8eee3c839ef8ebd994b"},
-    ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
+    ".github/pull_request_template.md": {"sha256": "0c168d073a08ad09b32eb77cc1f70b4b374d628cde0d83189f4a9199ab6ae7da"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "fba3074f61764ed560a7b434b4d6a8e4a4f0702cd3772699a8cb84a3049ab1ea"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
