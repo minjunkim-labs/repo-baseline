@@ -1766,20 +1766,34 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(".gitattributes", problem(stale))
 
     OPS_OLD, OPS_NEW = "- 감시 대상 변경은 소유자가 한다.", "- 감시 대상을 바꾸는 일은 소유자가 한다."
-    OPS_EXCLUDED = {"Cloudflare": "웹 도메인이 없는 데스크톱 게임", "PostHog": "분석하지 않는다"}
+    # Cloudflare and PostHog left out, written by hand so a wrong ops_text fails these tests.
+    OPS_CUT = ("- 제품 분석은 PostHog다.\n",
+               "- 도메인은 Cloudflare에 소유자가 연결한다. DNS와 Cloudflare 설정 변경도 소유자가 한다.\n",
+               "- PostHog 비밀값 이름은 `POSTHOG_KEY`, `POSTHOG_HOST`다. `.env.example`에 빈 칸으로 둔다.\n")
+    OPS_TAIL = "- 뺀 도구: PostHog — 분석하지 않는다\n- 뺀 도구: Cloudflare — 웹 도메인이 없는 데스크톱 게임\n"
+
+    def ops_file(self, new=False):
+        """ops/ops.md (with the v2.0.1 line when new) less OPS_CUT plus OPS_TAIL."""
+        text = (ROOT / "ops/ops.md").read_text(encoding="utf-8")
+        if new:
+            text = text.replace(self.OPS_OLD, self.OPS_NEW)
+        for line in self.OPS_CUT:
+            self.assertEqual(text.count(line), 1, line)
+            text = text.replace(line, "")
+        return text + self.OPS_TAIL
 
     def ops_repo(self, text=None, profiles=("ops",)):
-        """Turn the ops profile on with OPS_EXCLUDED and make the v2.0.1 tag change one OPS_MD line."""
+        """Turn the ops profile on with ops_file() and make the v2.0.1 tag change one OPS_MD line."""
         b = self.b
         path = self.repo / ".baseline/baseline.json"
         recorded = json.loads(path.read_bytes())
         recorded["profiles"] = list(profiles)
         path.write_bytes(b.dump_json(recorded))
-        (self.repo / b.OPS_PATH).write_text(b.ops_text(self.OPS_EXCLUDED) if text is None else text, encoding="utf-8")
+        (self.repo / b.OPS_PATH).write_text(self.ops_file() if text is None else text, encoding="utf-8")
         self.assertEqual(self.after_source.count(self.OPS_OLD.encode()), 1)
         self.after_source = self.after_source.replace(self.OPS_OLD.encode(), self.OPS_NEW.encode())
         self.gh.raw[(b.BASELINE_REPO, "baseline.py", self.sha)] = self.after_source
-        return b.ops_text(self.OPS_EXCLUDED, b.OPS_MD.replace(self.OPS_OLD, self.OPS_NEW)).encode()
+        return self.ops_file(new=True).encode()
 
     def test_upgrade_rewrites_ops_md_and_keeps_the_excluded_tools(self):
         want = self.ops_repo()
@@ -1800,7 +1814,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_upgrade_stops_before_any_write_over_a_hand_edited_ops_md(self):
         b = self.b
-        for text in (b.ops_text(self.OPS_EXCLUDED) + "- 내 줄\n", b.OPS_MD + "- 뺀 도구: Datadog — 비싸다\n",
+        for text in (self.ops_file() + "- 내 줄\n", b.OPS_MD + "- 뺀 도구: Datadog — 비싸다\n",
                      b.OPS_MD + "- 뺀 도구: Cloudflare\n"):
             with self.subTest(text.splitlines()[-1]):
                 self.tearDown()
@@ -1857,6 +1871,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIsNone(problem(new))
         self.assertEqual(problem(dict(new, **{b.OPS_PATH: new[b.OPS_PATH] + "- 내 줄\n".encode()})),
                          f"{b.OPS_PATH}: 태그 v2.0.1의 기록과 다르다")
+        # In a real PR an unchanged path is not in paths and CI's check with the new copy stops it; fed by hand here.
         self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: old[b.OPS_PATH]})))
         self.assertIn(b.OPS_PATH, problem(new, dict(old, **{b.OPS_PATH: old[b.OPS_PATH] + "- 내 줄\n".encode()})))
         reason = new[b.OPS_PATH].replace("분석하지 않는다".encode(), "바꾼 이유".encode())

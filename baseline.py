@@ -1738,14 +1738,11 @@ def upgrade_problem(paths, old, new):
             else:
                 same = outside(data) == outside(old(path))
         elif path == OPS_PATH and isinstance(before.get("profiles"), list) and "ops" in before["profiles"]:
-            # Only the tag's text and the old `뺀 도구:` lines, whichever copy of this code runs the review.
-            # The old file must be the base copy's text: upgrade refuses a hand-edited one.
-            ops, base_ops, same = tag_ops(source), tag_ops(old(".baseline/baseline.py") or b""), False
-            if ops is not None and base_ops is not None and data is not None and old(path) is not None:
+            # upgrade's own rule with the base copy's wording, whichever copy of this code runs the review.
+            base_ops, same = tag_ops(old(".baseline/baseline.py") or b""), False
+            if base_ops is not None and data is not None and old(path) is not None:
                 try:
-                    excluded, bad = ops_exclusions(old(path).decode("utf-8"))
-                    same = (not bad and old(path) == ops_text(excluded, *base_ops).encode("utf-8")
-                            and data == ops_text(excluded, *ops).encode("utf-8"))
+                    same = data == upgraded_ops(old(path), source, base_ops)
                 except ValueError:
                     pass
         elif data is None and path.startswith(SKILLS):
@@ -4539,6 +4536,7 @@ def cmd_github(args):
 
 # ops profile: docs/agents/ops.md when baseline.json lists "ops" (ops/README.md)
 OPS_PATH = "docs/agents/ops.md"
+# OPS_TOOLS, OPS_NAMES and OPS_MD stay literals: an older copy's tag_ops reads them with embedded_assign.
 # Tools of the ops/README.md table, in order. A rule line names at most one of them.
 OPS_TOOLS = ("GitHub secret scanning, push protection, Dependabot, CodeQL", "GitGuardian", "Sentry", "PostHog",
              "UptimeRobot", "Cloudflare", "Grafana Cloud", "Infisical")
@@ -4605,9 +4603,10 @@ def tag_ops(source):
     return None
 
 
-def upgraded_ops(data, source):
+def upgraded_ops(data, source, base=()):
     """docs/agents/ops.md in the tag's wording with data's `뺀 도구:` lines: what upgrade writes and
-    upgrade_problem expects. ValueError unless data is this copy's or the tag's text for those lines."""
+    upgrade_problem expects. ValueError unless data is the base copy's (tag_ops; this copy when empty) or
+    the tag's text for those lines."""
     tag = tag_ops(source)
     if tag is None:
         raise ValueError(f"{OPS_PATH}: 태그의 baseline.py에서 ops 문구를 읽지 못했다")
@@ -4617,7 +4616,7 @@ def upgraded_ops(data, source):
         raise ValueError(problems[0])
     try:
         new = ops_text(excluded, *tag)
-        if text not in (ops_text(excluded), new):  # the tag's text: a partial upgrade already wrote it
+        if text not in (ops_text(excluded, *base), new):  # the tag's text: a partial upgrade already wrote it
             raise ValueError(f"판 {VERSION}의 ops 문구와 다르다. check를 통과하게 고친 뒤 다시 upgrade한다")
     except ValueError as error:
         raise ValueError(f"{OPS_PATH}: {error}") from error

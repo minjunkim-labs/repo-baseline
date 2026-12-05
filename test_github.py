@@ -985,6 +985,11 @@ class OpsTests(unittest.TestCase):
     def problems(self, **kwargs):
         return b.ops_problems(self.repo(**kwargs))
 
+    def test_an_older_copy_can_read_the_ops_constants_of_this_baseline_py(self):
+        """upgrade reads the tag's OPS_MD, OPS_TOOLS and OPS_NAMES with ast: they must stay literals."""
+        self.assertEqual(b.tag_ops((ROOT / "baseline.py").read_bytes()), (b.OPS_MD, b.OPS_TOOLS, b.OPS_NAMES))
+        self.assertIsNone(b.tag_ops((ROOT / "baseline.py").read_bytes().replace(b'OPS_MD = """', b'OPS_MD = "" + """')))
+
     def test_source_file_and_readme_table_match_baseline_py(self):
         self.assertEqual((ROOT / "ops/ops.md").read_text(encoding="utf-8"), b.OPS_MD)
         readme = (ROOT / "ops/README.md").read_text(encoding="utf-8")
