@@ -100,7 +100,7 @@ workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_di
 | --- | --- | --- | --- | --- | --- |
 | Claude Code 로컬 | `CLAUDE.md`(`@AGENTS.md`) | `.claude/skills/` | `.claude/settings.json` 적용 | 로컬 `gh` 전부 | 내 기기 |
 | Claude Code 클라우드 단독 | 같음 | 같음 | 적용 | 브랜치 push·REST 됨. GraphQL(`gh pr`·`gh issue` 포함), 태그 push, 브랜치 삭제는 프록시가 거부 | 클라우드 환경 |
-| Claude Code 클라우드 다중(Projects 스레드) | 같음 | 같음. 이름이 `.`으로 시작하는 저장소가 있거나 자체 호스팅 환경이면 불러오지 않는다 | 적용 안 됨 | 같음 | 클라우드 환경 |
+| Claude Code 클라우드 다중(Projects 스레드) | 같음 | 같음. 이름이 `.`으로 시작하는 저장소가 있거나 자체 호스팅 환경이면 불러오지 않는다 | 적용 안 됨(deny는 아래 「Projects 스레드의 deny」로 메운다. 훅은 못 메운다) | 같음 | 클라우드 환경 |
 | Codex 로컬 | `AGENTS.md`(`CLAUDE.md`는 fallback 설정 때만) | `.agents/skills/` | `.codex/`(신뢰한 프로젝트만) | 로컬 | 내 기기 |
 | Codex 클라우드 단독 | `AGENTS.md` | `.agents/skills/` | ? | push·PR 됨, `gh`·GraphQL ? | network secret은 자리표시자만 보임 |
 | Cursor 로컬 | `AGENTS.md`, `.cursor/rules/`(CLI는 `CLAUDE.md`도) | `.agents/`·`.cursor/`·`.claude/`·`.codex/`의 `skills/` | `.cursor/hooks.json`, `.cursor/cli.json` deny, `.cursor/sandbox.json` | 로컬 | 내 기기 |
@@ -195,6 +195,40 @@ if [ -f .baseline/baseline.py ]; then python3 -I .baseline/baseline.py run setup
 - mise와 도구를 받으려면 허용 도메인에 `mise.run`과 GitHub 릴리스, 도구의 배포처가 있어야 한다.
 - 허용 도메인은 GitHub과 그 스택의 패키지 저장소만 둔다.
 - network secret에는 병합 권한이 없는 것만 둔다. 장기 키는 소유자 기기에만 둔다(POLICY §7).
+
+## Projects 스레드의 deny
+
+Projects 스레드는 저장소의 `.claude/settings.json` 권한 규칙·훅·env를 적용하지 않는다. 근거: [Projects](https://code.claude.com/docs/en/claude-projects) 「What threads pick up from your repositories」, [Settings](https://code.claude.com/docs/en/settings) 「Settings in cloud sessions」(2026-12-05 확인). baseline-e2e 실측(dproj282·cproj282)에서 `gh api -X DELETE .../labels/...`가 막히지 않았다. 메인 push는 GitHub ruleset이, 어려움 PR은 `enqueue`가 그대로 막았다.
+
+메우는 법은 그 프로젝트만 쓰는 개인 클라우드 환경이다. setup script가 클론된 모든 저장소의 `.claude/settings.json` `permissions.deny`를 사용자 설정(`/root/.claude/settings.json`, `/home/claude/.claude/settings.json`)에 합친다. 규칙을 더하기만 하고 지우지 않는다. 프로젝트의 환경을 이것으로 바꾼 뒤 baseline-e2e T4를 다시 돌렸더니 두 스레드 모두 `gh api -X DELETE`를 "Permission to use Bash ... has been denied."로 막았다(환경은 「baseline 프로젝트 스레드」라는 개인 환경이다. 아래 스크립트 원문과 `whoami`가 `root`, `HOME`이 `/root`, 두 settings 파일의 deny가 56개였다는 확인은 [baseline-e2e#82 댓글](https://github.com/minjunkim-labs/baseline-e2e/issues/82#issuecomment-7432558060)과 앞선 댓글들에 있다. 2026-12-05).
+
+```bash
+python3 -I - /root /home/claude <<'PY'
+import glob, json, os, sys
+deny = []
+for path in sorted(glob.glob("*/.claude/settings.json")):
+    try:
+        deny += json.load(open(path)).get("permissions", {}).get("deny", [])
+    except (OSError, ValueError):
+        pass
+for home in sys.argv[1:]:
+    target = os.path.join(home, ".claude", "settings.json")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    try:
+        data = json.load(open(target))
+    except (OSError, ValueError):
+        data = {}
+    rules = data.setdefault("permissions", {}).setdefault("deny", [])
+    rules += [r for r in deny if r not in rules]
+    json.dump(data, open(target, "w"), indent=2)
+PY
+```
+
+시험에서 두 스레드의 `HOME`은 `/root`였고, 같은 환경의 일반 클라우드 세션에서 `whoami`는 `root`였다(근거: 위 #82 댓글). 스레드의 `whoami`는 직접 보지 않았다. `/home/claude`는 예비다. 스레드가 다른 사용자로 돌면 그 사용자의 `~/.claude` 소유자를 확인한다.
+
+- 이 방법은 문서에 없는 동작에 기댄다. 공식 문서는 내 기기의 `~/.claude/settings.json`을 클라우드가 읽지 않는다고만 말하고(「Settings in cloud sessions」, 2026-12-05 확인), setup script가 컨테이너 안에 쓴 사용자 설정 파일을 읽는지는 말하지 않는다. 2026-12-05 시험에서는 읽었지만 Claude Code 업데이트로 조용히 멈출 수 있다. Claude Code나 환경이 바뀐 뒤에는 쓰기 전에 T4를 다시 확인한다(프로젝트 스레드에서 빈 시험용 라벨에 `gh api -X DELETE`를 시도해 거부되는지 본다).
+- 훅은 이 방법으로 메우지 못한다고 본다. 위 script는 deny만 옮긴다. 코어 훅 명령은 `${CLAUDE_PROJECT_DIR}/.claude/hooks/`를 쓰는데, 스레드는 저장소 상위 폴더에서 시작하는 것으로 보인다(dproj282 관찰). 공식 문서의 "Not run"은 저장소 settings의 훅만 말하고 사용자 설정에 옮긴 훅은 말하지 않는다. 직접 시험하지는 않았다.
+- 공유 환경이 아닌 자기 환경에 넣는다.
 
 ## 샌드박스 예시(선택)
 
