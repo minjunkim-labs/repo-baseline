@@ -2289,6 +2289,10 @@ def cmd_review_status(args):
     heard, wait = cross_heard_on(head, issue_comments, reviews), int(CROSS_WAIT.total_seconds() // 60)
     for app, sha, cid, state in earlier:  # POLICY §3: an app asked on an earlier head counts for the PR; never blocks
         said = f"다른 모델 패밀리 리뷰({app})를 앞 head {sha[:7]}에 요청했다(표시 댓글 {cid}): "
+        if state in ("실패", "무응답") and app in crossed:  # the same app answered on another head: it counts there
+            notes.append(said + f"이 head에서는 {'실패했다' if state == '실패' else f'{wait}분 안에 답이 없었다'}. "
+                         f"{crossed[app]}로 이 PR의 리뷰로 센다. 다른 앱을 부르지 않는다(POLICY §3)")
+            continue
         notes.append(said + {
             "완료": "끝났다. 이 PR의 리뷰로 센다. 뒤 커밋은 소유자가 diff로 본다. 다시 부르지 않는다",
             "대기": f"요청한 지 {wait}분 안이다. 이 PR의 리뷰로 센다. 기다리되 막지 않는다. 다시 부르지 않는다",
@@ -2439,6 +2443,13 @@ def state_comment_apps(head, comments, status):
     """{app: what shows it} of the apps whose bot comment holds a state JSON naming the full head with this
     code review status (completed or failed). Only the writing login's comments count."""
     found = {}
+    for app, c in state_comments(head, comments, status):
+        found.setdefault(app, f"댓글 {c.get('id')}")
+    return found
+
+
+def state_comments(head, comments, status):
+    """(app, comment) of each app bot comment that holds a state JSON naming the full head with this status."""
     for c in comments:
         for app, (pattern, bot) in STATE_COMMENTS.items():
             if (c.get("user") or {}).get("login") != bot:
@@ -2449,8 +2460,7 @@ def state_comment_apps(head, comments, status):
                 except (ValueError, AttributeError):
                     continue
                 if isinstance(review, dict) and review.get("commit_sha") == head and review.get("status") == status:
-                    found.setdefault(app, f"댓글 {c.get('id')}")
-    return found
+                    yield app, c
 
 
 def cross_heard_on(head, comments, reviews):
@@ -2458,6 +2468,19 @@ def cross_heard_on(head, comments, reviews):
     heard = {app for app, (_, _, bot, _) in CROSS_APPS.items()
              if any(r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot for r in reviews)}
     return heard | set(state_comment_apps(head, comments, "completed"))
+
+
+def cross_answer_times(head, comments, reviews):
+    """{app: the earliest time it answered head, or None}: its bot's review of head (submitted_at), or a state comment
+    completed for head (updated_at: the app edits it from running to completed). None: no answer has a readable time."""
+    found = {}
+    answers = [(app, r.get("submitted_at")) for r in reviews for app, (_, _, bot, _) in CROSS_APPS.items()
+               if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot]
+    answers += [(app, c.get("updated_at") or c.get("created_at")) for app, c in state_comments(head, comments, "completed")]
+    for app, at in answers:
+        at, was = parse_time(at), found.get(app)
+        found[app] = at if was is None else was if at is None else min(at, was)
+    return found
 
 
 def cross_marks_on(head, comments):
@@ -2469,14 +2492,17 @@ def cross_marks_on(head, comments):
 
 def cross_failed_on(head, comments, reviews, now=None, pr_marks=None):
     """The apps that failed on head and gave no review of it: a state comment says so (e.g. a usage limit), or the app
-    was asked CROSS_WAIT or more ago and has neither a review nor a state comment (missing, blocked or stuck running).
-    A silent app stays failed even if it answers late, once a later app in priority has a marker on the PR
-    (pr_marks: [(app, comment)] of every head of the PR; head's own markers when not given).
+    was asked CROSS_WAIT or more ago and did not answer within CROSS_WAIT of the ask (missing, blocked or stuck
+    running; an answer with no readable time is not in time). Such a silent app stays failed even if it answers
+    late, once a later app in priority has a marker on the PR (pr_marks: [(app, comment)] of every head of the PR;
+    head's own markers when not given). An answer in time is never overridden by a later marker.
     POLICY §3: the next app in priority may be asked and a failed one is not counted."""
     now = now or datetime.now(timezone.utc)
-    marks = cross_marks_on(head, comments)
-    silent = {app for app, c in marks
-              if parse_time(c.get("created_at")) is not None and now - parse_time(c.get("created_at")) >= CROSS_WAIT}
+    marks, answered = cross_marks_on(head, comments), cross_answer_times(head, comments, reviews)
+
+    def silent(app, asked):
+        return asked is not None and now - asked >= CROSS_WAIT and (answered.get(app) is None or answered[app] > asked + CROSS_WAIT)
+    silent = {app for app, c in marks if silent(app, parse_time(c.get("created_at")))}
     order = list(CROSS_APPS)
     passed = {app for app in silent if any(order.index(o) > order.index(app) for o, _ in (pr_marks or marks))}
     return ((set(state_comment_apps(head, comments, "failed")) | silent) - cross_heard_on(head, comments, reviews)) | passed
@@ -2490,8 +2516,9 @@ def cross_pr_heads(head, shas, comments):
 
 
 def cross_earlier(head, shas, comments, reviews, now=None):
-    """[(app, sha, comment id, state)] of the markers on earlier heads of the PR. state: 완료, 실패 (the app said so),
-    무응답 (no answer CROSS_WAIT after the ask, or a later app was asked), 대기 (asked less than CROSS_WAIT ago)."""
+    """[(app, sha, comment id, state)] of the markers on earlier heads of the PR, as cross_failed_on judges them.
+    state: 완료, 실패 (the app said so), 무응답 (no answer within CROSS_WAIT of the ask, and none at all or a later app
+    in priority has a marker on the PR), 대기 (asked less than CROSS_WAIT ago, no answer yet)."""
     heads = cross_pr_heads(head, shas, comments)
     pr_marks = [m for sha in heads for m in cross_marks_on(sha, comments)]
     found = []
@@ -3039,10 +3066,12 @@ def owner_decision(text):
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     moved = 0
     for i in range(at[0] + 1, len(lines)) if len(at) == 1 else ():
-        if not lines[i].startswith(("- ", "* ")):
+        if not lines[i].strip():  # finding_items reads section() lines, which drop blank lines
+            continue
+        if not lines[i].strip().startswith(("- ", "* ")):  # stripped, as section() reads it
             break
         if not any(mark in lines[i] for mark in ("보안 지적", "외부 리뷰 미판정")):
-            lines[i], n = re.subn(r"\A([-*] )\[(?:Spec|Standards)\] P1:", r"\1[소유자 판단] P1:", lines[i])
+            lines[i], n = re.subn(r"\A(\s*[-*] )\[(?:Spec|Standards)\] P1:", r"\1[소유자 판단] P1:", lines[i])
             moved += n
     return "\n".join(lines), moved
 

@@ -3634,6 +3634,46 @@ class CrossReviewTests(unittest.TestCase):
             self.assertEqual(len(self.posts(gh)), 0 if counts else 1, (state, out))
             self.assertIn("이 PR에 이미 다른 모델 패밀리 리뷰가 있다" if counts else "", out)
 
+    def gemini_on_head(self, minutes=5):
+        return {"id": 8, "body": f"/gemini review\n\n<!-- baseline:cross-review head={HEAD} app=gemini effort=- why=\"x\" -->",
+                "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}
+
+    def test_an_answer_in_time_is_not_failed_by_a_later_app_s_marker(self):  # PR #360 review P1
+        gh = self.earlier("codex", 60, "completed", more=(self.gemini_on_head(),))  # codex answered 1 minute after the ask
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 끝났다", out)
+        self.assertNotIn("넘도록 끝나지 않았다", out)
+        self.assertIn(f"다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: codex(앞 head {self.EARLY[:7]}의 표시 댓글 3), gemini(표시 댓글 8)", out)
+
+    def test_an_answer_is_in_time_only_within_the_app_wait_of_the_ask(self):
+        import baseline as b
+        mark = {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+                "created_at": self.ago(60), "user": {"login": "owner"}, "author_association": "OWNER"}
+        later = {**self.gemini_on_head(), "created_at": self.ago(10)}
+        state = '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD
+        for answered, alone, with_later in ((50, set(), set()), (20, set(), {"codex"}), (None, set(), {"codex"})):
+            # answered: minutes ago (the ask was 60 minutes ago, so 50 is in time, 20 is late), None: no readable time
+            review = {"commit_id": HEAD, "user": {"login": "chatgpt-codex-connector[bot]"}}
+            if answered is not None:
+                review["submitted_at"] = self.ago(answered)
+            self.assertEqual(b.cross_failed_on(HEAD, [mark], [review]), alone, answered)
+            self.assertEqual(b.cross_failed_on(HEAD, [mark, later], [review]), with_later, answered)
+        edited = {"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "body": state,
+                  "created_at": self.ago(59), "updated_at": self.ago(20)}  # running at 59, completed at 20: late
+        self.assertEqual(b.cross_failed_on(HEAD, [mark, later, edited], []), {"codex"})
+        self.assertEqual(b.cross_failed_on(HEAD, [mark, later, {**edited, "updated_at": self.ago(45)}], []), set())
+
+    def test_an_earlier_silence_does_not_invite_the_next_app_when_the_app_answered_on_head(self):
+        done = {"id": 6, "user": {"login": "chatgpt-codex-connector[bot]"},
+                "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD}
+        code, out = self.run_cmd(self.earlier("codex", 60, more=(done,)), "review-status")
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 이 head에서는 30분 안에 답이 없었다. 댓글 6로 이 PR의 리뷰로 센다", out)
+        self.assertNotIn("다음 순서의 앱", out)
+        gh = self.earlier("codex", 60, more=(done,))
+        code, out = self.cross(gh, "gemini")
+        self.assertEqual(self.posts(gh), [], out)
+
     def test_a_marker_on_a_sha_that_is_not_a_pr_commit_is_ignored(self):
         gh = self.gh()
         gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
@@ -3831,6 +3871,14 @@ class ReviewReportTests(unittest.TestCase):
             code, out = self.report(gh, text)
             self.assertEqual(code, 0 if written else 1, out)
             self.assertIn("- [소유자 판단] P1:" if written else "src/app.py:9를 가리키는데", gh.body if written else out)
+
+    def test_owner_decision_reads_the_list_like_findings_block(self):  # blank and indented lines, as section() reads them
+        import baseline as b
+        text = "리뷰한 head: x\n남은 지적:\n\n- [Spec] P1: a.py:1 x\n\n  - [Standards] P1: b.py:1 y\n외부 리뷰 판정: 없음\n"
+        moved, count = b.owner_decision(text)
+        self.assertEqual(count, 2)
+        self.assertEqual(b.finding_items(b.section(("## Review\n" + moved).encode(), "Review")),
+                         ["[소유자 판단] P1: a.py:1 x", "[소유자 판단] P1: b.py:1 y"])
 
     def test_owner_decision_is_refused_on_an_easy_pr_and_without_a_p1(self):
         for gh, item, reason in ((self.hard(grade="쉬움"), "- [Spec] P1: x", "어려움 PR만"),
