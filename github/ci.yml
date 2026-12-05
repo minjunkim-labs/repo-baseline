@@ -22,13 +22,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Both OSes run the same .mise.toml versions (POLICY: macOS, Linux and WSL2 behave the same).
+  # Pull requests and main run both OSes; they run the same .mise.toml versions (POLICY: macOS, Linux and WSL2 behave the same).
   test:
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        # The queue skips macOS: the PR run already passed on both OSes, the queue re-test only guards against base
+        # drift, and macOS runners are slow and costly.
+        os: ${{ github.event_name == 'merge_group' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04","macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
