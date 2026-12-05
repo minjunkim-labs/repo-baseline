@@ -1,1 +1,0 @@
-- `upgrade <태그>`로 허용 훅(`allow_enqueue.py`)을 받으면 읽기·PR 댓글 명령(`review-status`, `review-report`, `bot-review`, `check` 등. `run`·`doctor`는 빼고)도 권한 확인 없이 돈다. 다른 손 작업은 없다.
