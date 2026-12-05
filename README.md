@@ -1,7 +1,7 @@
 # repo-baseline
 
 1인·소규모 팀이 언어·스택·에이전트 도구(어떤 코딩 에이전트든)와 관계없이 바로 안전하게 개발을 시작하게 하는 최소 기준이다.
-규칙은 한 쪽짜리 [POLICY.md](POLICY.md)다. 도구는 표준 라이브러리만 쓰는 `baseline.py` 하나다(Python 3.9 이상). 코어(`core/`)를 저장소에 복사하고, 복사한 파일이 그 판과 같은지 `check`가 본다.
+규칙은 [POLICY.md](POLICY.md)다. 도구는 표준 라이브러리만 쓰는 `baseline.py` 하나다(Python 3.9 이상). 코어(`core/`)를 저장소에 복사하고, 복사한 파일이 그 판과 같은지 `check`가 본다.
 
 ## 시작
 
@@ -13,14 +13,14 @@
 
 ## 명령
 
-소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`review-*`·`cross-review`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다.
+소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`review-*`·`cross-review`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로(v2.8.4부터) 읽어 대신한다.
 
 | 명령 | 하는 일 |
 | --- | --- |
 | `init <경로>` | 빈 저장소에 코어를 복사하고 `.gitignore`에 비밀값 줄을 더한다. 코어 파일이 하나라도 있으면 아무것도 쓰지 않고 `migrate`를 가리킨다 |
 | `migrate <경로> [--apply]` | 기존 저장소의 충돌(막힘·확인), 쓸 계획, `commands.json` 초안을 출력한다. 막힘이 없을 때만 `--apply`가 쓴다 |
 | `upgrade <태그>` | 관리 블록·관리 파일·`.gitattributes` 맨 앞 줄·스킬 사본을 그 태그 판으로 바꾼다. `.claude/settings.json`은 `fix-settings`와 같이 고친다. 시작 파일은 건드리지 않는다. 관리 블록을 고쳐 두었으면 diff를 출력하고 멈춘다. `gh`로 태그를 읽는다 |
-| `check` | 관리 파일·블록·`.gitattributes` 맨 앞 줄이 이 판과 같은지, `AGENTS.md` 명령 칸이 `.baseline/commands.json`과 같은지, `.gitignore`가 비밀값 파일을 무시하는지, `.coderabbit.yaml`이 있으면 `reviews.auto_review.enabled`가 `false`인지, `.claude/settings.json`에 코어 deny 줄이 다 있고 v1 ask 다섯 줄이 없는지, 스킬 사본이 이 판의 해시와 같고 사본 폴더에 없는 파일이 없는지, `.agents/skills`가 `../.claude/skills`를 가리키는 symlink인지 본다. ops 프로필을 켰으면 `docs/agents/ops.md`도 본다 |
+| `check` | 관리 파일·블록·`.gitattributes` 맨 앞 줄이 이 판과 같은지, `AGENTS.md` 명령 칸이 `.baseline/commands.json`과 같은지, `.gitignore`가 비밀값 파일을 무시하는지, `.coderabbit.yaml`이 있으면 `reviews.auto_review.enabled`가 `false`인지, `.claude/settings.json`에 코어 deny 줄이 다 있고 v1 ask 다섯 줄이 없는지, 스킬 사본이 이 판의 해시와 같고 사본 폴더에 없는 파일이 없는지, `.agents/skills`가 `../.claude/skills`를 가리키는 symlink인지, `.github/workflows/ci.yml`이 있으면 `check`를 도는 줄이 있는지(없으면 건너뛴다) 본다. ops 프로필을 켰으면 `docs/agents/ops.md`도 본다 |
 | `fix-settings` | `.claude/settings.json`에서 모든 `gh api` 쓰기에 걸리는 v1 ask 다섯 줄을 지우고, 빠진 코어 deny 줄을 더하고, 훅 고정값을 사본의 해시로 바꾼다. 다섯 줄은 프로젝트가 일부러 둔 것이어도 지운다(묻게 하려면 더 좁은 패턴을 쓴다). 다른 규칙은 그대로 둔다. 무언가 바꾸면 파일을 키 순서로 다시 쓴다 |
 | `run <setup\|check\|test\|build>` | `commands.json`의 명령을 돌린다. `.mise.toml`에 판이 있으면 `mise exec`로 돈다 |
 | `doctor` | 이 기기가 기준과 다른 곳(도구 판, WSL, 같은 이름 개인 스킬, `autoMode.environment`, `.mise.toml` 신뢰 등)과 고치는 명령을 출력한다 |
@@ -28,7 +28,7 @@
 | `review-report <PR> --file <파일>` | 리뷰어가 스레드 판정에 답하고 해결하고 PR 본문의 Review 칸을 쓴다. 리뷰어가 쓸 수 없으면 PR을 연 세션이 리뷰어의 보고를 이 명령으로 옮기고, 리뷰어가 판정하지 않고 남긴 지적도 PR을 연 세션이 이 명령으로 답한다(POLICY §3). 어려움 PR에서 리뷰한 head 뒤 커밋이 POLICY §5의 재리뷰 예외이면 `--file` 대신 `--exception <SHA>=<까닭>`(커밋마다)으로 리뷰어가 쓴 칸은 두고 `재리뷰 예외:` 줄만 더한다. 클라우드는 GraphQL 대신 프록시가 여는 `pulls/<번호>/ccr/` 경로를 쓴다. 스레드 읽기는 2026-11-27에 응답을 확인했고, 해결(`POST .../ccr/comments/<id>/resolve`)은 호출해 보지 않은 가정이다(경로 이름은 프록시가 GraphQL을 거절할 때 알려 준 안내문 출처). 해결 뒤 스레드 목록을 다시 읽어 확인하고, 안 되면 답만 달고 알린다 |
 | `review-status <PR>` | 읽기만 한다. 그 PR의 필수 CI, CodeRabbit check, 열린 리뷰 스레드(첫 댓글 id, 경로·줄, 댓글 주소), 등급별 Review 칸을 한 번에 보여 주고 "병합 준비: 예/아니요"를 낸다. 아니요면 종료 코드 1이다. 봇 리뷰는 시작한 지 15분 안일 때만 기다리고, 실패하거나 없으면 막지 않는다(건너뜀과 neutral(`리뷰 없음`, 한도 초과일 때 봤다)은 통과가 아니다. base에 `.coderabbit.yaml`이 있는 어려움 PR에서 봇이 돌지 않았고 요청 댓글도 없으면 막는다). 사람의 변경 요청, 한 head에 다른 모델 패밀리 리뷰 앱이 둘 이상, 닫힌·병합된·draft PR, base가 바뀐 경우도 막는다. 클라우드는 스레드를 프록시의 `ccr/` 경로로 읽는다 |
 | `cross-review <PR> --app <앱> --why <까닭>` | 어려움 PR head에 PR을 연 세션이 고른 다른 모델 패밀리 리뷰 앱(claude·codex·gemini·cursor)의 트리거 댓글 하나를 단다. 앱을 고르지 않고 검사한다: 등급, 커밋 trailer의 모델 이름·세션 링크로 본 구현자 패밀리와 다름(모델 표시가 없는 커밋이 하나라도 있으면 거절. 그 커밋을 모두 사람이 썼으면 `--implementer human`), 고정 우선순위(claude → codex → gemini → cursor)의 첫 앱일 것(구현자 패밀리의 앱과 같은 head에서 실패한 앱은 건너뜀), head마다 앱 하나(실패한 앱은 세지 않음), effort(받는 앱만, 최상위 제외. Bugbot은 높음→`default`, 보통→`low`), Bugbot은 PR 작성자가 트리거를 다는 gh 계정일 때만. `--effort`는 숨은 표시에 적힐 뿐 앱의 effort를 바꾸지 않으니 앱 설정과 같게 준다. `--dry-run`은 달지 않고 출력한다(POLICY §3) |
-| `enqueue <PR> <리뷰한 head>` | 문서·쉬움 PR을 다시 확인하고 머지 큐에 넣는다. 어려움 PR은 넣지 않는다. 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
+| `enqueue <PR> <리뷰한 head>` | 문서·쉬움 PR을 다시 확인하고(PR 본문의 「완료 기준」·「실행 확인」 칸이 비었으면 거부한다(upgrade·Dependabot 예외 PR은 빼고). `review-status`도 같은 판정이다) 머지 큐에 넣는다. 어려움 PR은 넣지 않는다. 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
 | `budget` | `AGENTS.md`·`REVIEW.md`·`prompts/review.md` 크기를 공식 문서의 상한과 비교한다 |
 | `skills-bump [--check]` | 스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다. lock에 없는 새 스킬도 알린다. repo-baseline 전용 |
 | `github <plan\|apply>` | 저장소 설정과 상태 라벨을 기준과 비교한다. `apply`는 소유자만 한다 |

@@ -12,6 +12,7 @@ import unittest
 
 REAL_RUN = subprocess.run  # tests patch subprocess.run; git still runs for real
 ROOT = Path(__file__).resolve().parent
+CORE_GA = (ROOT / "core/.gitattributes").read_bytes()  # the core lines every repo starts .gitattributes with
 sys.path.insert(0, str(ROOT))
 
 
@@ -117,7 +118,7 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(sorted(set(written) & set(skills)), skills)
         self.assertEqual((self.repo / ".claude/skills/tdd/SKILL.md").read_bytes(),
                          (ROOT / "skills/tdd/SKILL.md").read_bytes())
-        self.assertEqual((self.repo / ".gitattributes").read_bytes(), b"* text=auto eol=lf\n")
+        self.assertEqual((self.repo / ".gitattributes").read_bytes(), CORE_GA)
         self.assertEqual((self.repo / "CLAUDE.md").read_bytes(), b"@AGENTS.md\n")
         self.assertEqual(self.copy.read_bytes(), (ROOT / "baseline.py").read_bytes())
 
@@ -130,6 +131,49 @@ class InitCheckTests(unittest.TestCase):
         self.assertCheck(0)
         (self.repo / ".gitattributes").write_text("*.png binary\n* text=auto eol=lf\n", encoding="utf-8")
         self.assertCheck(1, ".gitattributes: 맨 앞 줄이 이 판과 다르다")
+
+    def test_check_wants_the_ci_workflow_to_run_check(self):
+        self.init()
+        ci = self.repo / ".github/workflows/ci.yml"
+        ci.parent.mkdir(parents=True)
+        ci.write_text((ROOT / "github/ci.yml").read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertCheck(0)  # the template as copied
+        with ci.open("a", encoding="utf-8") as f:
+            f.write("  extra:\n    steps:\n      - run: echo hi\n")
+        self.assertCheck(0)  # a job added by the repo
+        ci.write_text("jobs:\n  ci:\n    steps:\n      # run: python3 -I .baseline/baseline.py check\n"
+                      "      - run: python3 -I .baseline/baseline.py run test\n", encoding="utf-8")
+        self.assertCheck(1, ".github/workflows/ci.yml: `python3 -I .baseline/baseline.py check`를 도는 단계가 없다")
+        ci.unlink()
+        self.assertCheck(0)  # not on GitHub: skipped
+
+    def test_review_round_two_fixes(self):
+        import baseline as b
+        # a list right under the label fills it; the template's 「Closes #」 line does not
+        listed = "## Summary\n완료 기준:\n- 테스트가 통과한다\n\n## Evidence\n실행 확인:\n- make test → OK\n"
+        self.assertEqual(b.body_problems(listed, {"reasons": []}), [])
+        numbered = "## Summary\n완료 기준:\n1. 통과\n\n## Evidence\n실행 확인: ok\n"
+        self.assertEqual(b.body_problems(numbered, {"reasons": []}), [])
+        empty = "## Summary\n완료 기준:\nCloses #\n\n## Evidence\n실행 확인:\n"
+        self.assertEqual(len(b.body_problems(empty, {"reasons": []})), 2)
+        # only the managed hook's pin changes
+        own = b'"args": ["-I", "hooks/my_allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"]'
+        self.assertEqual(b.pin_settings(own, "2" * 64), own)
+        managed = b'"${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"'
+        self.assertIn(b"2" * 64, b.pin_settings(managed, "2" * 64))
+        # a trailing comment after the check command is still the check step
+        self.assertTrue(b.CI_CHECK.fullmatch("      - run: python3 -I .baseline/baseline.py check  # 관리 검사"))
+
+    def test_git_diff_check_ignores_skill_copies(self):
+        # upstream skills may end in a blank line; core .gitattributes keeps `git diff --check` quiet there (#280)
+        self.init()
+        self.assertTrue((self.repo / ".claude/skills/automate-me/SKILL.md").read_bytes().endswith(b"\n\n"))
+        git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True)  # noqa: E731
+        if not (self.repo / ".git").exists():
+            git("init", "-q")
+        git("add", "-A")
+        result = git("diff", "--cached", "--check")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_check_refuses_a_symlinked_seed_file(self):
         self.init()
@@ -484,12 +528,21 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_gitattributes_with_lines_below_the_core_line_stays(self):
-        text = "* text=auto eol=lf\n*.png binary\n"
+        text = CORE_GA.decode() + "*.png binary\n"
         self.write(".gitattributes", text)
         result = self.migrate("--apply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn(".gitattributes", result.stdout)
         self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"), text)
+        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+
+    def test_gitattributes_with_the_old_core_line_gets_the_new_lines_once(self):
+        first = CORE_GA.splitlines(keepends=True)[0].decode()
+        self.write(".gitattributes", first + "*.png binary\n")
+        result = self.migrate("--apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("renormalize", result.stdout)
+        self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"), CORE_GA.decode() + "*.png binary\n")
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_gitattributes_without_the_core_line_gets_it_on_top(self):
@@ -499,7 +552,7 @@ class MigrateTests(unittest.TestCase):
         self.assertIn("확인 .gitattributes: 맨 앞에 코어 줄을 넣는다. `git add --renormalize .`", result.stdout)
         self.assertIn("- 고친다 .gitattributes", result.stdout)
         self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"),
-                         "* text=auto eol=lf\n*.png filter=lfs diff=lfs merge=lfs -text\n")
+                         CORE_GA.decode() + "*.png filter=lfs diff=lfs merge=lfs -text\n")
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_pristine_v1_copy_is_replaced(self):
@@ -1619,6 +1672,79 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual((self.repo / ".gitattributes").read_bytes(), self.NEW_HEAD + b"*.png binary\n")
 
+    def git_origin(self, on_main=True):
+        """A local origin for GIT_HOST holding the v2.0.0 and v2.0.1 trees; v2.0.1 off main when on_main is False."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name) / "origin"
+        work = Path(scratch.name) / "work"
+        bare = root / self.b.BASELINE_REPO
+        bare = bare.with_name(bare.name + ".git")
+        bare.mkdir(parents=True)
+        real = subprocess.run
+
+        def git(*args, cwd=work):
+            real(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                 cwd=cwd, check=True, capture_output=True)
+
+        def commit(tree, message):
+            for old in work.iterdir():
+                if old.name != ".git":
+                    shutil.rmtree(old) if old.is_dir() else old.unlink()
+            for rel, data in tree.items():
+                (work / rel).parent.mkdir(parents=True, exist_ok=True)
+                (work / rel).write_bytes(data)
+            git("add", "-A")
+            git("commit", "-q", "-m", message)
+        work.mkdir()
+        git("init", "-q", "-b", "main")
+        commit(self.before_remote, "v2.0.0")
+        git("tag", "-a", "-m", "v2.0.0", "v2.0.0")
+        if not on_main:
+            git("checkout", "-q", "-b", "side")
+        commit(self.after_remote, "v2.0.1")
+        git("tag", "-a", "-m", "v2.0.1", "v2.0.1")
+        git("clone", "-q", "--bare", str(work), str(bare), cwd=root)
+        return str(root)
+
+    def refused_gh(self):
+        """subprocess.run where every gh call is refused as in a session that lacks the repo, git runs for real."""
+        real = subprocess.run
+
+        def run(argv, **kwargs):
+            if argv[:1] == ["gh"]:
+                return subprocess.CompletedProcess(argv, 1, b"", b"gh: GitHub access to this repository is not enabled (HTTP 403)")
+            return real(argv, **kwargs)
+        return run
+
+    def test_upgrade_falls_back_to_git_when_rest_is_refused(self):
+        from unittest import mock
+        host = self.git_origin()
+        with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host):
+            sha = self.b.tag_commit("v2.0.1")
+            self.assertEqual(self.b.contents(self.b.BASELINE_REPO, "baseline.py", sha), self.after_source)
+            self.assertIsNone(self.b.contents(self.b.BASELINE_REPO, "nope.txt", sha))
+        # the fallback must not need the fake REST answers at all
+        self.gh.extra.clear()
+        self.gh.raw.clear()
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        out = StringIO()
+        with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host), \
+                mock.patch.object(self.b, "repo_root", lambda: self.repo), redirect_stdout(out), redirect_stderr(out):
+            code = self.b.main(["upgrade", "v2.0.1"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
+
+    def test_git_fallback_refuses_a_tag_main_does_not_hold(self):
+        from unittest import mock
+        host = self.git_origin(on_main=False)
+        with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host):
+            with self.assertRaisesRegex(OSError, "main에 없는 커밋"):
+                self.b.tag_commit("v2.0.1")
+            with self.assertRaisesRegex(OSError, "git ls-remote|에 없다"):
+                self.b.tag_commit("v9.9.9")
+
     def test_upgrade_problem_accepts_only_the_new_core_line(self):
         before = (self.repo / ".gitattributes").read_bytes() + b"*.png binary\n"
         (self.repo / ".gitattributes").write_bytes(before)
@@ -1642,7 +1768,7 @@ class UpgradeTests(unittest.TestCase):
     def test_leaves_seed_files_and_replaces_only_the_gitattributes_head(self):
         seed = self.repo / "docs/agents/domain.md"
         seed.write_bytes("# 우리 도메인\n".encode())
-        (self.repo / ".gitattributes").write_bytes(b"* text=auto eol=lf\n*.png binary\n")
+        (self.repo / ".gitattributes").write_bytes(CORE_GA + b"*.png binary\n")
         self.new_gitattributes_head()  # the new tag also changes the seed file
         b, new_head = self.b, self.NEW_HEAD
         self.gh.raw[(b.BASELINE_REPO, "core/docs/agents/domain.md", self.sha)] = b"# changed core seed\n"
@@ -1696,7 +1822,7 @@ class UpgradeTests(unittest.TestCase):
         extra = self.repo / ".claude/skills/code-review/local.md"
         extra.parent.mkdir(parents=True, exist_ok=True)
         extra.write_bytes(b"local\n")
-        settings = (b'{"args": ["--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
+        settings = (b'{"args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
                     b'"Bash(gh api */variables*)"], "deny": ["Bash(git push)"]}}\n')  # v1 leftovers
         (self.repo / ".claude/settings.json").write_bytes(settings)
         code, out = self.run_upgrade()
@@ -1841,8 +1967,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(json.loads((self.repo / ".baseline/baseline.json").read_bytes())["version"], "2.0.1")
 
 
-REPORT = ("## Summary\n완료 기준: x\n\n## Review\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n"
+REPORT = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n"
           "등급: {grade}\n고친 것: 없음\n남은 지적: {left}\n외부 리뷰 판정: 없음\n\n## Summary by CodeRabbit\n등급: 문서\n")
+DOC_BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n"
 REPORTED = "2026-01-01T00:10:00Z"
 
 
@@ -1928,7 +2055,7 @@ class EnqueueTests(unittest.TestCase):
     def gh(self, changes=None, grade="쉬움", left="없음", reviewed=HEAD, **kwargs):
         tree = core_tree()
         head = dict(tree, **(changes or {"src/app.py": b"x\n"}))
-        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else ""
+        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
         return EnqueueGitHub(tree, head, body=body, **kwargs)
 
     def enqueue(self, gh, sha=HEAD, remote="false"):
@@ -1963,14 +2090,31 @@ class EnqueueTests(unittest.TestCase):
         gh.checks[0]["conclusion"] = "failure"
         self.assertRefused(gh, "ci")
 
-    def test_docs_pr_with_the_unfilled_template_is_queued(self):
+    def test_docs_pr_with_the_unfilled_template_is_refused_for_the_empty_body_fields(self):
         template = (ROOT / "core/.github/pull_request_template.md").read_text(encoding="utf-8")
         gh = self.gh({"docs/a.md": b"a\n"}, grade=None)
         gh.body = template
+        self.assertRefused(gh, "Summary의 「완료 기준:」 칸이 비어 있다")
+        code, out = self.enqueue(gh)
+        self.assertIn("Evidence의 「실행 확인:」 칸이 비어 있다", out)
+        gh.body = template.replace("완료 기준:", "완료 기준: x", 1).replace("실행 확인:", "실행 확인: 없음: 문서뿐", 1)
         self.assertQueued(gh)
         gh = self.gh(grade=None)  # an easy PR still needs every field filled
         gh.body = template
         self.assertRefused(gh, "「등급」이 없다")
+
+    def test_a_missing_body_field_is_refused_and_an_upgrade_or_dependabot_pr_is_not(self):
+        gh = self.gh()
+        gh.body = gh.body.replace("완료 기준: x", "완료 기준:")
+        self.assertRefused(gh, "「완료 기준:」")
+        gh.body = REPORT.format(head=HEAD, grade="쉬움", left="없음").replace("실행 확인: 없음: 시험", "")
+        self.assertRefused(gh, "「실행 확인:」")
+        gh = self.gh()
+        gh.body = gh.body.replace("완료 기준: x", "").replace("실행 확인: 없음: 시험", "")
+        import baseline as b
+        for name in ("upgrade", "Dependabot"):
+            self.assertEqual(b.body_problems(gh.body, {"reasons": [f"{name} 예외"]}), [])
+        self.assertEqual(len(b.body_problems(gh.body, {"reasons": ["민감한 경로"]})), 2)
 
     def test_two_grade_lines_are_refused_not_read_as_blank(self):
         gh = self.gh({"docs/a.md": b"a\n"})
@@ -2459,15 +2603,15 @@ class EnqueueTests(unittest.TestCase):
 class ReviewStatusTests(unittest.TestCase):
     def gh(self, reviewed=HEAD, changes=None, grade="쉬움", left="없음"):
         tree = core_tree()
-        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else ""
+        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
         gh = EnqueueGitHub(tree, dict(tree, **(changes or {"src/app.py": b"x\n"})), body=body)
         gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}},
                       {"id": "T2", "isResolved": True, "comments": {"nodes": [{"databaseId": 6}]}}]
         bot = {"login": "coderabbitai[bot]", "type": "Bot"}
         gh.extra["repos/o/r/pulls/7/comments"] = [
-            {"id": 5, "user": bot, "path": "src/app.py", "line": 3, "body": "첫 줄 지적\n둘째 줄", "html_url": "https://github.com/o/r/pull/7#r5"},
-            {"id": 9, "user": bot, "in_reply_to_id": 5, "path": "src/app.py", "line": 3, "body": "답"},
-            {"id": 6, "user": bot, "path": "src/app.py", "line": 8, "body": "닫힌 지적"}]
+            {"id": 5, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "src/app.py", "line": 3, "body": "첫 줄 지적\n둘째 줄", "html_url": "https://github.com/o/r/pull/7#r5"},
+            {"id": 9, "created_at": "2026-01-01T00:05:00Z", "user": bot, "in_reply_to_id": 5, "path": "src/app.py", "line": 3, "body": "답"},
+            {"id": 6, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "src/app.py", "line": 8, "body": "닫힌 지적"}]
         return gh
 
     def resolved(self, gh):
@@ -2490,6 +2634,26 @@ class ReviewStatusTests(unittest.TestCase):
         done = state != "in_progress"
         return {"id": 2, "name": "CodeRabbit", "status": "completed" if done else "in_progress",
                 "conclusion": state if done else None, "app": {"id": 1}, "started_at": started}
+
+    def test_review_status_and_enqueue_agree_on_a_late_external_review_and_empty_fields(self):
+        late = {"user": {"login": "coderabbitai[bot]"}, "created_at": "2026-01-01T00:20:00Z", "body": "새 지적"}
+        enq = EnqueueTests()
+        for change, text in (("late", "판정하지 않은 외부 리뷰"), ("empty", "「완료 기준:」"), ("none", None)):
+            gh = self.resolved(self.gh())
+            if change == "late":
+                gh.extra["repos/o/r/issues/7/comments"] = [late]
+            if change == "empty":
+                gh.body = gh.body.replace("완료 기준: x", "완료 기준:")
+            code, out = self.status(gh)
+            enqueued, said = enq.enqueue(gh)
+            self.assertEqual(code, enqueued, (change, out, said))
+            self.assertEqual(code, 0 if text is None else 1, out)
+            if text:
+                self.assertIn("병합 준비: 아니요", out)
+                self.assertIn(text, out)
+                self.assertIn(text, said)
+            else:
+                self.assertIn("병합 준비: 예", out)
 
     def test_shows_each_open_thread_once_without_the_comment_text(self):
         gh = self.gh()
@@ -3183,7 +3347,7 @@ class CrossReviewTests(unittest.TestCase):
 
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
-    BODY = "## Summary\n완료 기준: x\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
+    BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
 
     def report(self, gh, text, *extra, remote="false"):
         import baseline as b
@@ -3225,7 +3389,7 @@ class ReviewReportTests(unittest.TestCase):
 
     def hard(self, commits=(HEAD,), status="ahead", grade="어려움", changes=None):
         gh = self.gh(changes)
-        gh.body = ("## Summary\n완료 기준: x\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
+        gh.body = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
                    + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
         gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
                                                                    "commits": [{"sha": sha} for sha in commits]}
@@ -3236,7 +3400,7 @@ class ReviewReportTests(unittest.TestCase):
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
         report = self.HARD.format(head=self.REVIEWED)
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + report + f"\n재리뷰 예외: {HEAD} 문서만 고쳤다\n"
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + report + f"\n재리뷰 예외: {HEAD} 문서만 고쳤다\n"
                          "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
         code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
         self.assertEqual(code, 0, out)
@@ -3318,7 +3482,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual([w[:2] for w in gh.writes], [("POST", "repos/o/r/pulls/7/comments/5/replies"),
                                                      ("RESOLVE", "T1"), ("PATCH", "repos/o/r/pulls/7")])
         self.assertEqual(gh.writes[0][2], {"body": "판정: 버림. 이유"})
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음")
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음")
                          + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
         gh.threads[0]["isResolved"] = True  # what it wrote is what enqueue reads
         gh.edits = [("2026-01-01T00:30:00Z", "User", "owner")]
@@ -3599,6 +3763,19 @@ class SettingsFixTests(unittest.TestCase):
         self.assertIn("Bash(npm publish *)", rules["ask"])
         self.assertEqual(rules["allow"], ["Bash(npm test)"])
         self.assertEqual(after["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
+
+    def test_pin_changes_only_the_managed_hook_and_upgrade_rejects_another_hook_s_change(self):
+        """#299: a project hook with the same --sha256 shape keeps its hash; upgrade_problem compares the same way."""
+        core = json.loads((ROOT / "core/.claude/settings.json").read_bytes())
+        core["hooks"]["PreToolUse"].append({"hooks": [{"args": ["-I", "x/guard.py", "--sha256", "b" * 64],
+                                                       "command": "python3", "type": "command"}]})
+        old = self.b.dump_json(core)
+        pinned = json.loads(self.b.pin_settings(old, self.PIN))
+        self.assertEqual(pinned["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
+        self.assertEqual(pinned["hooks"]["PreToolUse"][1]["hooks"][0]["args"][-1], "b" * 64)
+        self.assertEqual(self.b.upgraded_settings(old, self.PIN, self.b.CORE_DENY), self.b.settings_fix(old, self.PIN, self.b.CORE_DENY))
+        tampered = self.b.pin_settings(old, self.PIN).replace(b"b" * 64, b"c" * 64)  # the PR also edits the project hook
+        self.assertNotEqual(tampered, self.b.upgraded_settings(old, self.PIN, self.b.CORE_DENY))
 
     def test_fix_is_idempotent_and_leaves_bytes_alone_when_nothing_changes(self):
         once = self.b.settings_fix(self.b.dump_json(self.v1()), self.PIN, self.b.CORE_DENY)
@@ -4101,7 +4278,7 @@ class SkillsBumpTests(unittest.TestCase):
         lock = json.loads(self.read("skills/skills.lock.json"))["sources"]["p"]
         self.assertEqual((lock["commit"], lock["version"]), ("b" * 40, "0.2.0"))
         self.assertEqual(self.read("skills/blast/SKILL.md"), b"b2\n")
-        self.assertEqual(self.read(".claude/skills/blast/LICENSE"), b"MIT p\n")
+        self.assertEqual(self.read("skills/blast/LICENSE"), b"MIT p\n")
 
     def test_an_agent_moves_with_its_source_pin(self):
         files = dict(self.gh.trees["c/p", "a" * 40])
@@ -4109,7 +4286,7 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read("core/.claude/agents/sicko.md"), b"sicko 2\n")
-        self.assertEqual(self.read(".claude/agents/sicko.md"), b"sicko 2\n")
+        self.assertIsNone(self.read(".claude/agents/sicko.md"))  # the root copy waits for upgrade
         self.assertIsNone(self.read("skills/sicko.md"))
         self.assertEqual(self.b.embedded_managed(self.read("baseline.py"))[".claude/agents/sicko.md"],
                          {"sha256": self.b.sha256(b"sicko 2\n")})
@@ -4128,9 +4305,7 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertIsNone(self.read("core/.claude/agents/sicko.md"))
-        self.assertIsNone(self.read(".claude/agents/sicko.md"))
         self.assertNotIn(".claude/agents/sicko.md", self.b.embedded_managed(self.read("baseline.py")))
-        self.assertNotIn(".claude/agents/sicko.md", json.loads(self.read(".baseline/baseline.json"))["managed"])
         code, out = self.bump("--check")
         self.assertEqual(code, 0, out)
 
@@ -4168,53 +4343,39 @@ class SkillsBumpTests(unittest.TestCase):
     def test_a_skill_folder_with_uncommitted_changes_is_not_written(self):
         self.m_release("2" * 40, 10, "1.1.0")
         (self.root / "skills/grill/SKILL.md").write_bytes(b"local edit\n")
-        (self.root / ".claude/skills/grilling/notes.md").write_bytes(b"untracked\n")
+        (self.root / "skills/grilling/notes.md").write_bytes(b"untracked\n")
         lock = self.read("skills/skills.lock.json")
         code, out = self.bump()
         self.assertEqual(code, 2, out)
         self.assertIn("skills/grill/SKILL.md", out)
-        self.assertIn(".claude/skills/grilling/notes.md", out)
+        self.assertIn("skills/grilling/notes.md", out)
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"local edit\n")
-        self.assertEqual(self.read(".claude/skills/grilling/notes.md"), b"untracked\n")
+        self.assertEqual(self.read("skills/grilling/notes.md"), b"untracked\n")
         self.assertEqual(self.read("skills/skills.lock.json"), lock)
 
     def test_an_edit_git_status_hides_is_not_written_over(self):
         self.m_release("2" * 40, 10, "1.1.0")
-        for flag, rel in (("--assume-unchanged", "skills/grill/SKILL.md"), ("--skip-worktree", ".claude/skills/grilling/SKILL.md")):
+        for flag, rel in (("--assume-unchanged", "skills/grill/SKILL.md"), ("--skip-worktree", "skills/grilling/SKILL.md")):
             self.git("update-index", flag, rel)
             (self.root / rel).write_bytes(b"hidden edit\n")
         code, out = self.bump()
         self.assertEqual(code, 2, out)
         self.assertIn("skills/grill/SKILL.md", out)
-        self.assertIn(".claude/skills/grilling/SKILL.md", out)
+        self.assertIn("skills/grilling/SKILL.md", out)
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"hidden edit\n")
-        self.assertEqual(self.read(".claude/skills/grilling/SKILL.md"), b"hidden edit\n")
-
-    def test_a_linked_write_target_outside_the_skill_folders_stops_every_write(self):
-        self.m_release("2" * 40, 10, "1.1.0")
-        outside = Path(self.tmp.name + "-outside.json")
-        outside.write_bytes(b"{}\n")
-        self.addCleanup(outside.unlink)
-        (self.root / ".baseline/baseline.json").unlink()
-        (self.root / ".baseline/baseline.json").symlink_to(outside)
-        code, out = self.bump()
-        self.assertEqual(code, 2, out)
-        self.assertIn(".baseline/baseline.json", out)
-        self.assertEqual(outside.read_bytes(), b"{}\n")
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # nothing written
+        self.assertEqual(self.read("skills/grilling/SKILL.md"), b"hidden edit\n")
 
     def test_a_linked_skill_folder_is_not_written_through(self):
         self.m_release("2" * 40, 10, "1.1.0")
         outside = Path(self.tmp.name + "-outside")
         outside.mkdir()
         self.addCleanup(shutil.rmtree, outside)
-        shutil.rmtree(self.root / ".claude/skills/grill")
-        (self.root / ".claude/skills/grill").symlink_to(outside)
+        shutil.rmtree(self.root / "skills/grill")
+        (self.root / "skills/grill").symlink_to(outside)
         code, out = self.bump()
         self.assertEqual(code, 2, out)
-        self.assertIn(".claude/skills/grill", out)
+        self.assertIn("skills/grill", out)
         self.assertEqual(list(outside.iterdir()), [])
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
 
     def test_git_files_in_a_skill_folder_are_refused(self):
         self.m_release("2" * 40, 10, "1.1.0")
@@ -4226,19 +4387,26 @@ class SkillsBumpTests(unittest.TestCase):
 
     def test_changing_a_skill_moves_its_required_skills_and_drops_removed_files(self):
         self.m_release("2" * 40, 10, "1.1.0")
-        for root in ("skills", ".claude/skills"):
-            self.assertEqual(self.read(f"{root}/grilling/old.md"), b"old\n")
+        self.assertEqual(self.read("skills/grilling/old.md"), b"old\n")
         code, out = self.bump()
         self.assertEqual(code, 0, out)
-        for root in ("skills", ".claude/skills"):
-            self.assertEqual(self.read(f"{root}/grilling/SKILL.md"), b"grilling 2\n")
-            self.assertIsNone(self.read(f"{root}/grilling/old.md"))
+        self.assertEqual(self.read("skills/grilling/SKILL.md"), b"grilling 2\n")
+        self.assertIsNone(self.read("skills/grilling/old.md"))
         managed = self.b.embedded_managed(self.read("baseline.py"))
         self.assertEqual(managed[".claude/skills/grilling/SKILL.md"], {"sha256": self.b.sha256(b"grilling 2\n")})
         self.assertNotIn(".claude/skills/grilling/old.md", managed)
-        self.assertEqual(self.read(".baseline/baseline.py"), self.read("baseline.py"))
-        self.assertEqual(json.loads(self.read(".baseline/baseline.json"))["managed"], managed)
-        self.assertEqual(self.read(".claude/settings.json").decode(), self.pin % self.b.sha256(self.read("baseline.py")))
+
+    def test_the_root_tag_copy_is_left_to_upgrade(self):
+        """#266: .baseline/, .claude/ (skill and agent copies, the hook pin) stay the tag's; check keeps passing there."""
+        self.m_release("2" * 40, 10, "1.1.0")
+        before = {rel: self.read(rel) for rel in (".baseline/baseline.json", ".claude/settings.json")}
+        self.assertIsNone(self.read(".baseline/baseline.py"))
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        self.assertNotEqual(self.read("baseline.py"), (ROOT / "baseline.py").read_bytes())  # MANAGED did change
+        self.assertEqual({rel: self.read(rel) for rel in before}, before)
+        self.assertIsNone(self.read(".baseline/baseline.py"))
+        self.assertIsNone(self.read(".claude/skills/grilling/SKILL.md"))
 
     def test_a_skill_added_to_the_lock_comes_from_the_pinned_version(self):
         code, out = self.bump()  # copies of the pins; no newer version exists
@@ -4252,7 +4420,7 @@ class SkillsBumpTests(unittest.TestCase):
         self.write_lock()
         code, out = self.bump()
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.read(".claude/skills/other/SKILL.md"), b"other\n")
+        self.assertEqual(self.read("skills/other/SKILL.md"), b"other\n")
         self.assertEqual(json.loads(self.read("skills/skills.lock.json"))["sources"]["m"]["tag"], "v1.0.0")
         self.assertEqual(self.bump("--check")[0], 0)
 
