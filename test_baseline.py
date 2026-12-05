@@ -536,6 +536,15 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"), text)
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
+    def test_gitattributes_with_the_old_core_line_gets_the_new_lines_once(self):
+        first = CORE_GA.splitlines(keepends=True)[0].decode()
+        self.write(".gitattributes", first + "*.png binary\n")
+        result = self.migrate("--apply")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("renormalize", result.stdout)
+        self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"), CORE_GA.decode() + "*.png binary\n")
+        self.assertEqual(self.check().returncode, 0, self.check().stderr)
+
     def test_gitattributes_without_the_core_line_gets_it_on_top(self):
         self.write(".gitattributes", "*.png filter=lfs diff=lfs merge=lfs -text\n")
         result = self.migrate("--apply")

@@ -862,8 +862,13 @@ def migrate_plan(target):
             notes.append(f"{rel}: 코어 판과 다르다. 시작 파일이라 저장소 판을 둔다")
         elif kind_of(rel) == "prefix_sha256":
             if after_prefix(old, MANAGED[rel]["prefix_sha256"]) is None:
-                writes[rel] = data + old
-                notes.append(f"{rel}: 맨 앞에 코어 줄을 넣는다. `git add --renormalize .`로 줄 끝을 다시 맞춰 커밋한다")
+                first = data.splitlines(keepends=True)[0]  # the line-ending rule: already there means no renormalize
+                if old.startswith(first):
+                    writes[rel] = data + old[len(first):]
+                    notes.append(f"{rel}: 코어 줄 아래에 이 판의 코어 줄을 더한다")
+                else:
+                    writes[rel] = data + old
+                    notes.append(f"{rel}: 맨 앞에 코어 줄을 넣는다. `git add --renormalize .`로 줄 끝을 다시 맞춰 커밋한다")
         elif kind_of(rel) == "block_sha256":
             new = with_block(old, data)
             if new is None:
