@@ -1,1 +1,0 @@
-- `review-status`가 한도 초과로 리뷰하지 않은 CodeRabbit(check `neutral`)을 「통과」로 보여 주던 것을 `CodeRabbit 리뷰 없음(한도 초과)`로 고쳤다. 병합 준비 판정은 그대로다(봇은 막지 않는다). 소비 레포가 옮길 일은 없다.
