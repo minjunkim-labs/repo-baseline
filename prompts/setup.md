@@ -52,7 +52,7 @@
 ## 4. 판 올리기
 
 1. `.baseline/baseline.json`의 `version`을 적어 둔다.
-2. `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`(로그인된 `gh`가 필요하다). 관리 블록을 고쳐 두었으면 도구가 diff를 출력하고 멈춘다. 그때는 diff를 보고하고, 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다.
+2. `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`(로그인된 `gh`가 필요하다. repo-baseline을 `gh`로 읽지 못하면 익명 `git`으로 대신 읽는다). 관리 블록을 고쳐 두었으면 도구가 diff를 출력하고 멈춘다. 그때는 diff를 보고하고, 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다.
 3. 1번 판과 새 판 사이 태그의 `docs/releases/v*.md`에서 소비 레포가 손으로 옮길 일을 한다.
 4. `check`가 `.claude/settings.json`을 지적하면 `python3 -I .baseline/baseline.py fix-settings`를 돌리고 diff를 보고에 붙인다.
 

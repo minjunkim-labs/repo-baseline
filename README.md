@@ -13,7 +13,7 @@
 
 ## 명령
 
-소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`review-*`·`cross-review`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다.
+소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`review-*`·`cross-review`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로 읽어 대신한다.
 
 | 명령 | 하는 일 |
 | --- | --- |

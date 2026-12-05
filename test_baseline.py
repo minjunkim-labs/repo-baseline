@@ -1641,6 +1641,79 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual((self.repo / ".gitattributes").read_bytes(), self.NEW_HEAD + b"*.png binary\n")
 
+    def git_origin(self, on_main=True):
+        """A local origin for GIT_HOST holding the v2.0.0 and v2.0.1 trees; v2.0.1 off main when on_main is False."""
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name) / "origin"
+        work = Path(scratch.name) / "work"
+        bare = root / self.b.BASELINE_REPO
+        bare = bare.with_name(bare.name + ".git")
+        bare.mkdir(parents=True)
+        real = subprocess.run
+
+        def git(*args, cwd=work):
+            real(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                 cwd=cwd, check=True, capture_output=True)
+
+        def commit(tree, message):
+            for old in work.iterdir():
+                if old.name != ".git":
+                    shutil.rmtree(old) if old.is_dir() else old.unlink()
+            for rel, data in tree.items():
+                (work / rel).parent.mkdir(parents=True, exist_ok=True)
+                (work / rel).write_bytes(data)
+            git("add", "-A")
+            git("commit", "-q", "-m", message)
+        work.mkdir()
+        git("init", "-q", "-b", "main")
+        commit(self.before_remote, "v2.0.0")
+        git("tag", "-a", "-m", "v2.0.0", "v2.0.0")
+        if not on_main:
+            git("checkout", "-q", "-b", "side")
+        commit(self.after_remote, "v2.0.1")
+        git("tag", "-a", "-m", "v2.0.1", "v2.0.1")
+        git("clone", "-q", "--bare", str(work), str(bare), cwd=root)
+        return str(root)
+
+    def refused_gh(self):
+        """subprocess.run where every gh call is refused as in a session that lacks the repo, git runs for real."""
+        real = subprocess.run
+
+        def run(argv, **kwargs):
+            if argv[:1] == ["gh"]:
+                return subprocess.CompletedProcess(argv, 1, b"", b"gh: GitHub access to this repository is not enabled (HTTP 403)")
+            return real(argv, **kwargs)
+        return run
+
+    def test_upgrade_falls_back_to_git_when_rest_is_refused(self):
+        from unittest import mock
+        host = self.git_origin()
+        with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host):
+            sha = self.b.tag_commit("v2.0.1")
+            self.assertEqual(self.b.contents(self.b.BASELINE_REPO, "baseline.py", sha), self.after_source)
+            self.assertIsNone(self.b.contents(self.b.BASELINE_REPO, "nope.txt", sha))
+        # the fallback must not need the fake REST answers at all
+        self.gh.extra.clear()
+        self.gh.raw.clear()
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        out = StringIO()
+        with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host), \
+                mock.patch.object(self.b, "repo_root", lambda: self.repo), redirect_stdout(out), redirect_stderr(out):
+            code = self.b.main(["upgrade", "v2.0.1"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
+
+    def test_git_fallback_refuses_a_tag_main_does_not_hold(self):
+        from unittest import mock
+        host = self.git_origin(on_main=False)
+        with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host):
+            with self.assertRaisesRegex(OSError, "main에 없는 커밋"):
+                self.b.tag_commit("v2.0.1")
+            with self.assertRaisesRegex(OSError, "git ls-remote|에 없다"):
+                self.b.tag_commit("v9.9.9")
+
     def test_upgrade_problem_accepts_only_the_new_core_line(self):
         before = (self.repo / ".gitattributes").read_bytes() + b"*.png binary\n"
         (self.repo / ".gitattributes").write_bytes(before)

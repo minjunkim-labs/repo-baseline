@@ -1250,6 +1250,13 @@ def pages(path, key=None):
 
 
 def contents(repo, rel, ref):
+    if repo == BASELINE_REPO and ref in GIT_TAGS:  # the tag was read over git: so are its files
+        run = bare_git(GIT_TAGS[ref], "cat-file", "blob", f"{ref}:{rel}", check=False)
+        if run.returncode:
+            return None
+        if len(run.stdout) > MAX_READ:
+            raise OSError(f"{rel}: {MAX_READ}바이트를 넘는다")
+        return run.stdout
     return gh_api(f"repos/{repo}/contents/{quote(rel)}?ref={quote(ref)}", raw=True)
 
 
@@ -1346,8 +1353,57 @@ def replace_block(data, inner):
     return b"".join(lines[:start + 1]) + inner + b"".join(lines[end:])
 
 
+GIT_TAGS = {}  # commit SHA -> bare clone of BASELINE_REPO that holds it (set by git_tag)
+
+
+def bare_git(git_dir, *args, check=True):
+    """git in a bare repo with no login or prompt: the public repo needs none."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LITERAL_PATHSPECS="1")
+    try:  # credential.helper= : an empty list, so no token or login goes with the request
+        run = subprocess.run(["git", "-c", "credential.helper=", "--git-dir", git_dir, *args],
+                             capture_output=True, env=env, timeout=120)
+    except subprocess.TimeoutExpired as error:
+        raise OSError(f"git {args[0]}: 120초 안에 끝나지 않았다") from error
+    if check and run.returncode:
+        raise OSError(f"git {args[0]} {BASELINE_REPO}: {run.stderr.decode('utf-8', 'replace').strip()}")
+    return run
+
+
+def git_tag(tag):
+    """tag_commit over anonymous git, for a session whose GitHub API scope leaves out BASELINE_REPO.
+    The tag's commit from ls-remote must be the one fetched, and main must hold it (the REST path's checks)."""
+    import atexit
+    git_dir = tempfile.mkdtemp(prefix="baseline-tag-")
+    atexit.register(shutil.rmtree, git_dir, True)
+    bare_git(git_dir, "init", "-q", "--bare")
+    url = f"{GIT_HOST}/{BASELINE_REPO}.git"
+    bare_git(git_dir, "remote", "add", "origin", url)
+    listed = bare_git(git_dir, "ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}").stdout.decode()
+    refs = dict(line.split("\t")[::-1] for line in listed.splitlines())
+    want = refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}")  # a tag only: a branch can share the name
+    if not want:
+        raise OSError(f"태그 {tag}가 {BASELINE_REPO}에 없다")
+    bare_git(git_dir, "fetch", "-q", "--no-tags", "--filter=blob:none", "origin",
+             f"+refs/tags/{tag}:refs/tags/{tag}", "+refs/heads/main:refs/heads/main")
+    sha = bare_git(git_dir, "rev-parse", f"refs/tags/{tag}^{{commit}}").stdout.decode().strip()
+    if sha != want:
+        raise OSError(f"태그 {tag}: ls-remote의 커밋 {want}과 받은 커밋 {sha}가 다르다")
+    if bare_git(git_dir, "merge-base", "--is-ancestor", sha, "refs/heads/main", check=False).returncode:
+        raise OSError(f"태그 {tag}가 {BASELINE_REPO} main에 없는 커밋이다")
+    GIT_TAGS[sha] = git_dir
+    return sha
+
+
 def tag_commit(tag):
-    """Commit SHA of a tag that main already holds."""
+    """Commit SHA of a tag that main already holds: REST, or git when REST refuses (#344)."""
+    try:
+        return rest_tag_commit(tag)
+    except (OSError, KeyError, TypeError) as error:
+        print(f"{BASELINE_REPO} REST 읽기 실패, git으로 읽는다: {error}", file=sys.stderr)
+        return git_tag(tag)
+
+
+def rest_tag_commit(tag):
     target = gh_api(f"repos/{BASELINE_REPO}/git/ref/tags/{tag}")["object"]
     if target["type"] == "tag":
         target = gh_api(f"repos/{BASELINE_REPO}/git/tags/{target['sha']}")["object"]
@@ -1637,16 +1693,10 @@ def upgrade_problem(paths, old, new):
         return "판을 올리지 않는다"
     tag = TAG.format(after["version"])
     try:  # a tag only (a branch can have the same name), and one that main already holds
-        target = gh_api(f"repos/{BASELINE_REPO}/git/ref/tags/{tag}")["object"]
-        if target["type"] == "tag":
-            target = gh_api(f"repos/{BASELINE_REPO}/git/tags/{target['sha']}")["object"]
-        if target["type"] != "commit":
-            return f"태그 {tag}가 커밋을 가리키지 않는다"
-        if gh_api(f"repos/{BASELINE_REPO}/compare/{target['sha']}...main")["status"] not in ("ahead", "identical"):
-            return f"태그 {tag}가 {BASELINE_REPO} main에 없는 커밋이다"
+        sha = tag_commit(tag)
     except (OSError, KeyError, TypeError) as error:
         return f"태그 {tag}를 읽지 못했다: {error}"
-    source = contents(BASELINE_REPO, "baseline.py", target["sha"])
+    source = contents(BASELINE_REPO, "baseline.py", sha)
     managed = embedded_managed(source) if source is not None else None
     if managed is None:
         return f"{BASELINE_REPO}의 태그 {tag}에서 baseline.py의 관리 해시를 읽지 못했다"
@@ -1674,7 +1724,7 @@ def upgrade_problem(paths, old, new):
             elif kind == "sha256":
                 same = True
             elif old(path) is None:
-                tagged = contents(BASELINE_REPO, repo_rel(path), target["sha"])
+                tagged = contents(BASELINE_REPO, repo_rel(path), sha)
                 same = tagged is not None and data == tagged
             else:
                 same = outside(data) == outside(old(path))
