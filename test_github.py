@@ -1243,13 +1243,17 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         for name in ("GH_TOKEN", "REPO", "PR", "BASE", "REASON"):
             self.assertIn(f"          {name}: ${{{{", self.code)
 
-    def run_script(self, reason, runs, jobs, fail_api=False):
-        """Run the step's script against a fake `gh`; the comment body it posted."""
+    def run_script(self, reason, runs, jobs, fail_api=False, merged_after=None):
+        """Run the step's script against a fake `gh`; the comment body it posted, or None.
+
+        merged_after: the PR reads as merged from that PR read on (GitHub dequeues a PR just before it merges it)."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "runs.json").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
             (tmp / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
             list_runs = "exit 1" if fail_api else f'cat "{tmp}/runs.json"'
+            read_pr = "exit 1" if fail_api else (
+                f'echo x >> "{tmp}/reads"; [ "$(wc -l < "{tmp}/reads")" -ge {merged_after or 99} ] && echo true || echo false')
             gh = tmp / "gh"
             gh.write_text(
                 "#!/bin/sh\n"
@@ -1257,13 +1261,22 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
                 f'  repos/o/r/issues/7/comments) cp "${{4#body=@}}" "{tmp}/posted" ;;\n'
                 f'  repos/o/r/actions/runs/*/jobs*) cat "{tmp}/jobs.json" ;;\n'
                 f"  repos/o/r/actions/runs?*) {list_runs} ;;\n"
+                f"  repos/o/r/pulls/7) {read_pr} ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n", encoding="utf-8")
             gh.chmod(0o755)
+            (tmp / "sleep").write_text("#!/bin/sh\n", encoding="utf-8")
+            (tmp / "sleep").chmod(0o755)
             env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GH_TOKEN": "t", "REPO": "o/r",
                    "PR": "7", "BASE": "main", "REASON": reason}
-            subprocess.run(["bash", "-e", "-c", self.step["run"]], env=env, cwd=tmp, check=True)
-            return (tmp / "posted").read_text(encoding="utf-8")
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.step["run"]], env=env, cwd=tmp, check=True)
+            posted = tmp / "posted"
+            return posted.read_text(encoding="utf-8") if posted.exists() else None
+
+    def test_no_comment_when_the_pr_merges_right_after_leaving_the_queue(self):
+        runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
+                 "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
+        self.assertIsNone(self.run_script("MERGE", runs, [], merged_after=2))
 
     def test_comment_names_reason_failed_jobs_and_run(self):
         def run(id, pr, sha, day):
