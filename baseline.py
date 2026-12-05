@@ -991,7 +991,7 @@ def coderabbit_problems(root):
     return []
 
 
-CI_CHECK = re.compile(r"\s*(?:-\s*)?(?:run:\s*)?python3 -I \.baseline/baseline\.py check\s*")
+CI_CHECK = re.compile(r"\s*(?:-\s*)?(?:run:\s*)?python3 -I \.baseline/baseline\.py check\s*(?:#.*)?")
 
 
 def ci_check_problems(root):
@@ -1431,7 +1431,7 @@ def pristine_block_file(rel, version, want):
     return data
 
 # Only the managed hook's pin: a project hook with the same arguments keeps its own hash (#299).
-PIN = re.compile(rb'(allow_enqueue\.py",\s*"--sha256",\s*")[0-9a-f]{64}"')
+PIN = re.compile(rb'("\$\{CLAUDE_PROJECT_DIR\}/\.claude/hooks/allow_enqueue\.py",\s*"--sha256",\s*")[0-9a-f]{64}"')
 
 
 def pin_settings(data, pin):
@@ -2303,8 +2303,14 @@ def cmd_review_status(args):
     if grade == "쉬움":  # the same check as enqueue: a review nobody judged after the report
         if node is None:
             notes.append("클라우드는 본문 수정 시각을 읽지 못해 보고 뒤의 외부 리뷰를 판정하지 않는다. enqueue workflow가 판정한다")
-        elif late := late_external_reviews(repo, number, node, reviews):
-            left.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
+        else:
+            try:
+                late = late_external_reviews(repo, number, node, reviews)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+                print(f"review-status: 실행 실패: {error}", file=sys.stderr)
+                return 2
+            if late:
+                left.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
     blocks, soft = findings_block(pr.get("body") or "", covered, grade == "쉬움")
     if blocks:
         left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다(막지 않는 지적 P2"
@@ -2520,9 +2526,13 @@ def body_problems(body, report):
     enqueue와 review-status가 같이 쓴다. 칸이 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
     if report["reasons"][:1] in (["upgrade 예외"], ["Dependabot 예외"]):
         return []
+    def filled(lines, name):  # the value on the label's line, or a list (`- `, `* `) right under it
+        for i, line in enumerate(lines):
+            if line.startswith(f"{name}:"):
+                return bool(line[len(name) + 1:].strip()) or (i + 1 < len(lines) and lines[i + 1].startswith(("- ", "* ")))
+        return False
     return [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
-            if not any(line.startswith(f"{name}:") and line[len(name) + 1:].strip()
-                       for line in section((body or "").encode("utf-8"), where))]
+            if not filled(section((body or "").encode("utf-8"), where), name)]
 
 
 def late_external_reviews(repo, number, pr, reviews):

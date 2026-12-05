@@ -146,6 +146,21 @@ class InitCheckTests(unittest.TestCase):
         ci.unlink()
         self.assertCheck(0)  # not on GitHub: skipped
 
+    def test_review_round_two_fixes(self):
+        import baseline as b
+        # a list right under the label fills it; the template's 「Closes #」 line does not
+        listed = "## Summary\n완료 기준:\n- 테스트가 통과한다\n\n## Evidence\n실행 확인:\n- make test → OK\n"
+        self.assertEqual(b.body_problems(listed, {"reasons": []}), [])
+        empty = "## Summary\n완료 기준:\nCloses #\n\n## Evidence\n실행 확인:\n"
+        self.assertEqual(len(b.body_problems(empty, {"reasons": []})), 2)
+        # only the managed hook's pin changes
+        own = b'"args": ["-I", "hooks/my_allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"]'
+        self.assertEqual(b.pin_settings(own, "2" * 64), own)
+        managed = b'"${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"'
+        self.assertIn(b"2" * 64, b.pin_settings(managed, "2" * 64))
+        # a trailing comment after the check command is still the check step
+        self.assertTrue(b.CI_CHECK.fullmatch("      - run: python3 -I .baseline/baseline.py check  # 관리 검사"))
+
     def test_skill_sources_end_in_one_newline(self):
         # git diff --check fails on a blank line at EOF; skills-bump trims on ingest, hashes stay plain sha256
         import baseline as b
@@ -1792,7 +1807,7 @@ class UpgradeTests(unittest.TestCase):
         extra = self.repo / ".claude/skills/code-review/local.md"
         extra.parent.mkdir(parents=True, exist_ok=True)
         extra.write_bytes(b"local\n")
-        settings = (b'{"args": ["allow_enqueue.py", "--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
+        settings = (b'{"args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
                     b'"Bash(gh api */variables*)"], "deny": ["Bash(git push)"]}}\n')  # v1 leftovers
         (self.repo / ".claude/settings.json").write_bytes(settings)
         code, out = self.run_upgrade()

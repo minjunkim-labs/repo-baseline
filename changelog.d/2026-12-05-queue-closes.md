@@ -1,1 +1,0 @@
-- `enqueue` workflow 앱이 병합한 PR은 `Closes #N`이 Issue를 닫지 않는다. PR을 연 세션이 병합을 확인한 뒤 Issue를 직접 닫는다(WORKFLOW.md).

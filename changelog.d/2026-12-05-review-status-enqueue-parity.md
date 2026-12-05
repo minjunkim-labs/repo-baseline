@@ -1,1 +1,0 @@
-- `enqueue`가 PR 본문의 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸이 비었으면 거부하고(upgrade·Dependabot 예외 PR 제외), `review-status`가 같은 검사와 보고 뒤 외부 리뷰 검사로 「병합 준비」를 낸다. 손으로 옮길 일은 없다. 템플릿을 쓰지 않는 옛 PR은 두 칸을 채워야 큐에 들어간다.

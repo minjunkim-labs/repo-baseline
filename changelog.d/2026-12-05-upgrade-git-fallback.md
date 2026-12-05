@@ -1,1 +1,0 @@
-- `upgrade`·`review-preflight`가 repo-baseline 태그를 `gh api`로 읽지 못하면(세션의 GitHub API 범위 밖, HTTP 403) 익명 `git`(`ls-remote`와 blob 없는 fetch)으로 읽는다. 태그 커밋이 ls-remote와 같고 main에 있는지 같은 검사를 한다. 소비 레포가 옮길 일은 없다.
