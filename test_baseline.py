@@ -4106,8 +4106,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_allows_the_read_and_comment_commands_in_plain_words(self):
         base = "python3 -I .baseline/baseline.py "
-        for rest in ("check", "budget", "review-preflight 7", "review-report 7 --thread 5='수용·고쳤다 「x」 — 끝…'", f"review-preflight {PR_URL} --json",
-                     "review-status 7 --remote upstream", "bot-review 7", "review-report 7 --file -",
+        for rest in ("check", "budget", "review-preflight 7", "review-report 7 --thread 5='수용·고쳤다 「x」 — 끝…'", "review-preflight 12 --json",
+                     "review-status 7 --remote origin", "bot-review 7", "review-report 7 --file -",
                      f"review-report 7 --exception {HEAD}='문서만 고쳤다' --thread 5='수용: 고쳤다'",
                      "cross-review 7 --app codex --why \"Claude가 구현해 OpenAI로 본다\" --dry-run"):
             self.assertEqual(self.hook(base + rest), "allow", rest)
@@ -4121,6 +4121,12 @@ class AllowEnqueueHookTests(unittest.TestCase):
                      "review-report 7 --file", "review-report 7 --file - < x", "review-status 7 --remote=origin",
                      "check --help", "review-status 7 \\; id", "review-status 7 *", "review-status 7 ~/x",
                      "review-status 7 =id", "review-status '7", "doctor (", "check\ttrue", ""):
+            self.assertIsNone(self.hook(base + rest), rest)
+        # Only a PR number of origin: a URL or another remote could post free text to another repository.
+        for rest in (f"review-report {PR_URL} --thread 5=x", f"review-preflight {PR_URL}", "bot-review https://github.com/x/y/pull/1",
+                     "review-report 7 --thread 5=x --remote other", "review-status 7 --remote upstream", "review-status 7 --remote",
+                     "review-status --remote origin 7", "review-status 07", "review-status 0", "review-status", "bot-review 7 8",
+                     "check 7", "budget --json"):
             self.assertIsNone(self.hook(base + rest), rest)
         for command in ("python3 .baseline/baseline.py check", "cd x && python3 -I .baseline/baseline.py check",
                         "python3 -I ./.baseline/baseline.py check", "X=1 python3 -I .baseline/baseline.py check"):
