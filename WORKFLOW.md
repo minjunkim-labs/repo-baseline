@@ -28,7 +28,7 @@ Matt 스킬은 트래커·라벨·도메인 문서 설정을 `docs/agents/`에�
 | `ready-for-human` | 사람이 해야 한다 |
 | `wontfix` | 하지 않는다 |
 
-라벨은 소유자가 `python3 -I .baseline/baseline.py github apply`로 만든다([github 프로필](github/README.md)). wayfinder가 쓰는 `wayfinder:*` 라벨 5개도 함께 만든다. 에이전트가 Issue·PR의 라벨을 뗄 때는 `python3 -I .baseline/baseline.py unlabel <번호> <라벨>`을 쓴다(`gh api -X DELETE`는 deny, 클라우드는 `gh issue edit --remove-label`의 GraphQL이 막힌다. 붙이는 것은 `gh issue edit --add-label`이나 `gh api`의 POST).
+라벨은 소유자가 `python3 -I .baseline/baseline.py github apply`로 만든다([github 프로필](github/README.md)). wayfinder가 쓰는 `wayfinder:*` 라벨 5개도 함께 만든다. 에이전트가 Issue·PR의 라벨을 뗄 때는 `python3 -I .baseline/baseline.py unlabel <번호> <라벨>`을 쓴다(저장소 settings를 불러오는 세션에서는 `gh api -X DELETE`가 deny다. Projects 스레드는 그 settings를 적용하지 않으므로 [아래 절](#projects-스레드의-deny)을 본다. 클라우드는 `gh issue edit --remove-label`의 GraphQL이 막힌다. 붙이는 것은 `gh issue edit --add-label`이나 `gh api`의 POST).
 
 ### pstack 절
 

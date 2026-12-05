@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import difflib
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -1967,7 +1968,8 @@ def findings_block(body, relax=False, required=False):
     commits all carry a 재리뷰 예외, POLICY §5) `P1` items do not block either. P0, 보안 지적, 외부 리뷰 미판정 and
     items without a recognizable severity always do. required: a missing line blocks too. A line right after the list
     that is not the next field (or the `---` or `🤖` footer line) blocks: `보안 지적(비공개 전달)` written without `- `
-    is still a finding, and so is `- [Spec] P2: 보안 지적(비공개 전달)`."""
+    is still a finding, and so is `- [Spec] P2: 보안 지적(비공개 전달)`. Blank lines and one-line HTML comments that
+    contain `coderabbit` (the bot's trailing markers) are skipped first; a multi-line or other comment is stray."""
     left = review_fields(body)["남은 지적"]
     if left is None:
         return required, []
@@ -1975,7 +1977,9 @@ def findings_block(body, relax=False, required=False):
     items = finding_items(lines) if left == " (목록이 이어진다)" else []
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
-    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖", "<!--"))  # 🤖: the tool's attribution line; <!--: the bot's trailing HTML comment
+    bot = re.compile(r"<!--(?:(?!-->).)*coderabbit(?:(?!-->).)*-->\s*")
+    after = list(itertools.dropwhile(lambda line: not line.strip() or bot.fullmatch(line), after))
+    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖"))  # 🤖: the tool's attribution line
     if left == "없음":
         return stray, []
     soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:"))
@@ -3019,14 +3023,18 @@ def cmd_unlabel(args):
     this is the allowed way. It never touches the repository's own label (`repos/{repo}/labels/...`)."""
     try:
         label = args.label
-        if not label.strip() or label.splitlines() != [label]:
-            raise ValueError("라벨은 한 줄이고 비어 있지 않다")
-        repo, number = pr_target(args.number.replace("/issues/", "/pull/"), args.remote)
+        if not label.strip() or label.splitlines() != [label] or label in (".", ".."):  # `.`·`..` survive quote() and normalize the path away
+            raise ValueError("라벨은 한 줄이고 비어 있지 않으며 `.`·`..`이 아니다")
+        repo, number = pr_target(re.sub(r"/issues/(\d+)/?$", r"/pull/\1", args.number), args.remote)  # only the segment before the number
     except ValueError as error:
         print(f"unlabel: {error}", file=sys.stderr)
         return 2
     path = f"repos/{repo}/issues/{number}/labels/{quote(label, safe='')}"
-    result = subprocess.run(["gh", "api", "--method", "DELETE", path, "--silent"], capture_output=True, text=True, timeout=60)
+    try:
+        result = subprocess.run(["gh", "api", "--method", "DELETE", path, "--silent"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"unlabel: 실행 실패: {error}. 라벨을 뗐는지 적용 여부를 모른다", file=sys.stderr)
+        return 2
     if result.returncode and "Label does not exist" in result.stderr:  # a 404 for a missing issue stays a failure
         print(f"unlabel: {repo}#{number}에 {label!r} 라벨이 붙어 있지 않다")
         return 0
