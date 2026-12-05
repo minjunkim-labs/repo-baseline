@@ -22,7 +22,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-VERSION = "2.8.2"
+VERSION = "2.8.3"
 START, END = b"<!-- baseline:start -->\n", b"<!-- baseline:end -->\n"
 ENV_IGNORE = (".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12")  # the v1 core gitignore had the same
 ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
@@ -2023,7 +2023,7 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset()):
             if path == "issues" and (c.get("user") or {}).get("login") == ACTIONS_BOT \
                     and (c.get("body") or "").startswith("<!-- claude-review-state:v1 "):
                 continue  # the claude-review workflow's state comment holds no finding (claude[bot]'s tracking comment may)
-            if path == "issues" and is_bot(c.get("user")) and BOT_NOTICE.search(c.get("body") or ""):
+            if path == "issues" and bot_notice(c):
                 continue  # "review skipped", "rate limit": the bot says it did not review, so there is nothing to judge
             # shortcut: a finding added only by editing a bot's old comment (by the bot, or by a person with
             # write access) goes unseen, e.g. a pre-merge check turning red; count those edits if that happens.
@@ -2036,7 +2036,13 @@ BOT_REVIEW = "coderabbit"  # shortcut: the check's name is matched, not its app 
 BOT_WAIT = timedelta(minutes=15)  # a bot review running longer than this is no longer waited for
 # A bot's own status notice (review skipped, rate limit) holds no finding. The first marker is read from a real
 # comment (2026-11-29); the second is from memory and not confirmed.
-BOT_NOTICE = re.compile(r"<!-- This is an auto-generated comment: (?:skip review|rate limited) by coderabbit\.ai -->")
+BOT_NOTICE = re.compile(r"<!-- This is an auto-generated comment: (?P<why>skip review|rate limited) by coderabbit\.ai -->")
+
+
+def bot_notice(comment):
+    """Why a bot's status notice says it did not review ("skip review", "rate limited"), or None for any other comment."""
+    found = is_bot(comment.get("user")) and BOT_NOTICE.search(comment.get("body") or "")
+    return found.group("why") if found else None
 
 
 def parse_time(text):
@@ -2047,14 +2053,15 @@ def parse_time(text):
 
 
 def bot_review_runs(repo, sha):
-    """[(name, state, since)] of the CodeRabbit check runs and commit statuses of sha. state: 진행 중, 통과, 건너뜀, 실패.
+    """[(name, state, since)] of the CodeRabbit check runs and commit statuses of sha. state: 진행 중, 통과, 건너뜀, 리뷰 없음, 실패.
 
-    A skipped check (auto review off) is not a review: it never counts as 통과."""
+    A skipped or neutral check (auto review off, rate limit) is not a review: it never counts as 통과."""
     found = []
     for run in pages(f"repos/{repo}/commits/{sha}/check-runs?filter=latest", "check_runs"):
         if BOT_REVIEW in (run.get("name") or "").lower():
             found.append((run["name"], "진행 중" if run.get("status") != "completed"
                           else "건너뜀" if run.get("conclusion") == "skipped"
+                          else "리뷰 없음" if run.get("conclusion") == "neutral"  # the bot did not review (seen on a rate limit)
                           else "통과" if run.get("conclusion") in PASSED else "실패", parse_time(run.get("started_at"))))
     for status in pages(f"repos/{repo}/commits/{sha}/status", "statuses"):
         if BOT_REVIEW in (status.get("context") or "").lower():
@@ -2072,9 +2079,9 @@ def waiting_for_bot(runs, now=None):
 
 
 BOT_REQUEST = re.compile(r"^\s*@coderabbitai\s+(?:full\s+)?review\s*$", re.MULTILINE | re.IGNORECASE)
-# A run that passed, is running or failed shows the bot was asked (a request by checkbox leaves no comment):
-# only a missing or skipped check can mean nobody asked. A failure (a free plan's limit) never holds the PR.
-BOT_RAN = ("통과", "진행 중", "실패")
+# A run that passed, is running, did not review (neutral) or failed shows the bot was asked (a request by checkbox
+# leaves no comment): only a missing or skipped check can mean nobody asked. A failure (a free plan's limit) never holds the PR.
+BOT_RAN = ("통과", "진행 중", "리뷰 없음", "실패")
 
 
 def bot_review_requested(comments):
@@ -2168,7 +2175,11 @@ def cmd_review_status(args):
                     + ". head마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
     print(f"review-status: {repo}#{number} head {head} 등급 {grade}")
     if runs:
-        print("CodeRabbit: " + ", ".join(f"{name} {state}" for name, state, _ in runs))
+        # The bot edits an old comment into a notice too: the notice updated last says why there was no review.
+        latest = max((c for c in issue_comments if bot_notice(c)), default=None,
+                     key=lambda c: c.get("updated_at") or c.get("created_at") or "")
+        limited = latest is not None and bot_notice(latest) == "rate limited"
+        print("CodeRabbit: " + ", ".join(f"{name} {state}" + ("(한도 초과)" if state == "리뷰 없음" and limited else "") for name, state, _ in runs))
     else:
         print("CodeRabbit: 이 head에 check가 없다(자동 리뷰가 꺼져 있고 요청하지 않았으면 정상이다)")
     if waiting_for_bot(runs):
@@ -2177,6 +2188,8 @@ def cmd_review_status(args):
         notes.append("CodeRabbit이 15분 넘게 끝나지 않았거나 시작 시각을 알 수 없다. 기다리지 않는다")
     if any(state == "실패" for _, state, _ in runs):
         notes.append("CodeRabbit이 실패로 끝났다(무료 계정 한도일 수 있다). 막지 않는다")
+    if any(state == "리뷰 없음" for _, state, _ in runs):
+        notes.append("CodeRabbit이 리뷰하지 않았다(한도 초과일 수 있다). 막지 않는다. 리뷰 없이 병합 준비여도 봇 리뷰를 거친 것은 아니다")
     if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
         if bot_config and not requested:  # .coderabbit.yaml turns the automatic review off: the bot runs only when asked
             left.append("어려움 PR인데 CodeRabbit 리뷰 요청이 없다. PR 댓글에 `@coderabbitai review` 한 줄을 한 번 단다(POLICY §3)")
