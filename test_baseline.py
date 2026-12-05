@@ -1274,6 +1274,18 @@ class PreflightTests(unittest.TestCase):
 
     def test_docs_only_is_docs(self):
         self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n"})[0], "문서")
+        self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n", "docs/notes.txt": b"n\n",
+                                     "docs/requirements.md": b"r\n"})[0], "문서")
+
+    def test_doc_grade_follows_path_case_instruction_files_and_build_files(self):
+        hard = (".CLAUDE/agents/x.md", ".Claude/commands/x.md", ".GITHUB/workflows/x.md", "Requirements.txt",
+                "constraints.txt", "sub/constraints-dev.txt", "Claude.md", "Docs/Agents/LICENSE",
+                "Docs/agents/issue-tracker.md")
+        easy = ("Skills/tdd/ref.md", "GEMINI.md", "sub/gemini.md", "Prompts/review.md", "notes/Skill.md",
+                "docs/a.mdx", "CMakeLists.txt", "src/cmakelists.txt", "dev-requirements.txt", "requirements/base.txt")
+        for path in hard + easy:
+            grade, reasons = self.grade({path: b"x\n"})
+            self.assertEqual(grade, "어려움" if path in hard else "쉬움", (path, reasons))
 
     def test_review_tier_follows_the_grade(self):
         import baseline as b
