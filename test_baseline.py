@@ -1284,7 +1284,9 @@ class PreflightTests(unittest.TestCase):
                   "docs/agents/new.md", "src/prompts/a.md", "docs/prompts/a.md", "docs/skills/a.md", "REV\u0131EW.md",
                   "docs/\u0131.md", "docs\\..\\.claude\\a.md", "docs/.vitepress/x.md", "docs/a.txt", "docs/a.mdx",
                   ".gemini/styleguide.md", "AGENTS.override.md", "CLAUDE~1.MD", "docs~1/a.md", "docs./a.md", "docs /a.md",
-                  "docs/AGENTS.md", "docs/GEMINI.local.md", "docs/SKILL.md", "skills/x/README.md", "prompts/README.md")
+                  "docs/AGENTS.md", "docs/GEMINI.local.md", "docs/SKILL.md", "skills/x/README.md", "prompts/README.md",
+                  "docs/agents/README.md", "Docs/Agents/readme.md", "docs/a~1.md", "docs/a.md.", "docs/x /a.md",
+                  "docs/CLAUDE.local.md", "docs/a\x07.md")
         for path in docs + others:
             grade, reasons = self.grade({path: b"x\n"})
             self.assertEqual(grade == "문서", path in docs, (path, grade, reasons))

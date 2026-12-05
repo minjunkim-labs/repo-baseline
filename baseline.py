@@ -1304,8 +1304,9 @@ def is_doc(path):
     # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
     plain = (path.isascii() and path.isprintable() and "\\" not in path
              and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in parts))
-    listed = (name.startswith(("readme", "changelog", "contributing")) or folders == ["changelog.d"]
-              or (folders[:1] == ["docs"] and folders[1:2] != ["agents"]))
+    # docs/agents/ holds skill settings, so even a README there is not a doc.
+    listed = folders[:2] != ["docs", "agents"] and (name.startswith(("readme", "changelog", "contributing"))
+                                                    or folders == ["changelog.d"] or folders[:1] == ["docs"])
     instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
     instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
     return (plain and listed and name.endswith(DOC_SUFFIXES) and not instruction and name != "skill.md"
