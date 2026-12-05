@@ -146,12 +146,13 @@ class InitCheckTests(unittest.TestCase):
         ci.unlink()
         self.assertCheck(0)  # not on GitHub: skipped
 
-    def test_skill_copies_end_in_one_newline_and_check_accepts_both(self):
-        self.init()
-        skill = self.repo / ".claude/skills/automate-me/SKILL.md"
-        self.assertFalse(skill.read_bytes().endswith(b"\n\n"))  # git diff --check: new blank line at EOF
-        skill.write_bytes(skill.read_bytes() + b"\n")
-        self.assertCheck(0)  # the raw upstream bytes are still the tag's file
+    def test_skill_sources_end_in_one_newline(self):
+        # git diff --check fails on a blank line at EOF; skills-bump trims on ingest, hashes stay plain sha256
+        import baseline as b
+        for rel in b.MANAGED:
+            if rel.startswith(b.SKILLS) and rel.endswith(".md"):
+                self.assertFalse(b.source(rel).read_bytes().endswith(b"\n\n"), rel)
+        self.assertEqual(b.trim_eof(b"a\n\n\n"), b"a\n")
 
     def test_check_refuses_a_symlinked_seed_file(self):
         self.init()

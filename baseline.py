@@ -424,14 +424,12 @@ KINDS = ("sha256", "block_sha256", "prefix_sha256", "seed_sha256")
 
 
 def trim_eof(data):
-    """Whole-file copies end in one newline: upstream skills end in a blank line that `git diff --check` rejects."""
+    """skills-bump stores Markdown with one final newline: an upstream blank line at EOF fails `git diff --check` in consumer repos."""
     return re.sub(rb"\n{2,}\Z", b"\n", data)
 
 
 def digest(data, kind):
-    """The hash a source file is recorded with. Only a managed block hashes part of the file; a whole file hashes without its trailing blank lines."""
-    if kind == "sha256":
-        return sha256(trim_eof(data))
+    """The hash a source file is recorded with. Only a managed block hashes part of the file."""
     if kind != "block_sha256":
         return sha256(data)
     inner = block(data)
@@ -523,7 +521,7 @@ def core_files(commands):
     """Every file init writes, keyed by repo path. core/ must sit next to this script."""
     core = Path(__file__).resolve().parent / "core"
     files = {p.relative_to(core).as_posix(): p.read_bytes() for p in sorted(core.rglob("*")) if p.is_file()}
-    files.update({rel: trim_eof(source(rel).read_bytes()) for rel in MANAGED if rel.startswith(SKILLS)})
+    files.update({rel: source(rel).read_bytes() for rel in MANAGED if rel.startswith(SKILLS)})
     files[".baseline/baseline.py"] = Path(__file__).read_bytes()
     # core/ holds a placeholder pin, so a change to this script never has to touch core/.claude/settings.json.
     files[".claude/settings.json"] = pin_settings(files[".claude/settings.json"], sha256(files[".baseline/baseline.py"]))
@@ -1600,7 +1598,7 @@ def upgrade(root, tag_name):
     for rel, data in files.items():
         (kind, _), = managed[rel].items()
         if kind == "sha256":
-            writes[rel] = trim_eof(data)
+            writes[rel] = data
             continue
         if not (root / rel).exists() and not linked(root, rel):
             writes[rel] = data
@@ -3285,7 +3283,7 @@ def skills_bump(root, check, now):
                 data = contents(src["repo"], path, commit)
                 if data is None or blob_sha(data) != entry["sha"]:
                     raise OSError(f"{src['repo']}@{commit[:7]} {path}: 받은 바이트가 트리와 다르다")
-                writes[rel] = data
+                writes[rel] = trim_eof(data) if rel.endswith(".md") else data
             version = json.loads(contents(src["repo"], src["plugin"], commit) or b"null")
             version = version.get("version") if isinstance(version, dict) else None
             if not isinstance(version, str):
