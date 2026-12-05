@@ -64,10 +64,11 @@ jobs:
               '[.workflow_runs[] | select(.head_branch | startswith($p))] | sort_by(.created_at) | (last | .head_sha) as $sha
                | [.[] | select(.head_sha == $sha)] | reverse | .[0:10]') || runs="[]"
           run_url=$(printf '%s' "${runs:-[]}" | jq -r '.[0].html_url // empty' 2>/dev/null) || run_url=""
+          # Job names come from the API; cap each at 100 characters so a very long name cannot flood the comment.
           for id in $(printf '%s' "${runs:-[]}" | jq -r '.[].id' 2>/dev/null); do
             more=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --paginate 2>/dev/null \
               | jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
-                       | "- [\(.name | gsub("[\\[\\]`<>]"; ""))](\(.html_url)): \(.conclusion)"') || more=""
+                       | "- [\(.name | gsub("[\\[\\]`<>]"; "") | if length > 100 then .[0:100] + "…" else . end)](\(.html_url)): \(.conclusion)"') || more=""
             [ -z "$more" ] || failed="$failed$more"$'\n'
           done
           {

@@ -1311,11 +1311,13 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
                  "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
         jobs = [{"name": "a" * 100, "conclusion": "failure", "html_url": "u1"},
-                {"name": "[b]" + "b" * 200, "conclusion": "failure", "html_url": "u2"}]
+                {"name": "[b]" + "b" * 200, "conclusion": "failure", "html_url": "u2"},
+                {"name": "검" * 150, "conclusion": "failure", "html_url": "u3"}]
         body = self.run_script("CI_FAILURE", runs, jobs)
         self.assertIn(f"- [{'a' * 100}](u1): failure", body)  # exactly 100 is kept whole
         self.assertIn(f"- [{'b' * 100}…](u2): failure", body)  # sanitized first, then cut, with the marker
         self.assertNotIn("b" * 101, body)
+        self.assertIn(f"- [{'검' * 100}…](u3): failure", body)  # counts characters, not bytes
 
     def test_api_error_still_posts_the_sanitized_reason(self):
         body = self.run_script("MANUAL`$(id)\n<b>", [], [], fail_api=True)
