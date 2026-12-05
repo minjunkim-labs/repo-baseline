@@ -82,7 +82,7 @@ MANAGED = {
     ".claude/skills/ask-matt/SKILL.md": {"sha256": "1371f5ce005de0992a44b137748bfb960a56948aa9871b405fe9d90b24332e3c"},
     ".claude/skills/ask-matt/agents/openai.yaml": {"sha256": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c"},
     ".claude/skills/automate-me/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
-    ".claude/skills/automate-me/SKILL.md": {"sha256": "ffdb2db6d56b29518f50837d4e5d9194034bb3a767d77eb76efe82351ab1489c"},
+    ".claude/skills/automate-me/SKILL.md": {"sha256": "9a90dc3b41bb847dd5d35d806f2f249d3985d53ca27a5afd16fb03a7266f71c8"},
     ".claude/skills/benchmark-checklist/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
     ".claude/skills/benchmark-checklist/SKILL.md": {"sha256": "5efd79495e3eebf3b53814861330fe812458212958f8f009492e866c329161f6"},
     ".claude/skills/blast-radius/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
@@ -423,8 +423,15 @@ def block(data):
 KINDS = ("sha256", "block_sha256", "prefix_sha256", "seed_sha256")
 
 
+def trim_eof(data):
+    """Whole-file copies end in one newline: upstream skills end in a blank line that `git diff --check` rejects."""
+    return re.sub(rb"\n{2,}\Z", b"\n", data)
+
+
 def digest(data, kind):
-    """The hash a source file is recorded with. Only a managed block hashes part of the file."""
+    """The hash a source file is recorded with. Only a managed block hashes part of the file; a whole file hashes without its trailing blank lines."""
+    if kind == "sha256":
+        return sha256(trim_eof(data))
     if kind != "block_sha256":
         return sha256(data)
     inner = block(data)
@@ -516,7 +523,7 @@ def core_files(commands):
     """Every file init writes, keyed by repo path. core/ must sit next to this script."""
     core = Path(__file__).resolve().parent / "core"
     files = {p.relative_to(core).as_posix(): p.read_bytes() for p in sorted(core.rglob("*")) if p.is_file()}
-    files.update({rel: source(rel).read_bytes() for rel in MANAGED if rel.startswith(SKILLS)})
+    files.update({rel: trim_eof(source(rel).read_bytes()) for rel in MANAGED if rel.startswith(SKILLS)})
     files[".baseline/baseline.py"] = Path(__file__).read_bytes()
     # core/ holds a placeholder pin, so a change to this script never has to touch core/.claude/settings.json.
     files[".claude/settings.json"] = re.sub(rb'("--sha256",\s*")[0-9a-f]{64}"', b'\\g<1>' + sha256(files[".baseline/baseline.py"]).encode()
@@ -987,6 +994,23 @@ def coderabbit_problems(root):
     return []
 
 
+CI_CHECK = re.compile(r"\s*(?:-\s*)?(?:run:\s*)?python3 -I \.baseline/baseline\.py check\s*")
+
+
+def ci_check_problems(root):
+    """`.github/workflows/ci.yml` must still run `check`. A text match on one line, no YAML; no ci.yml (not on GitHub) is skipped."""
+    rel = ".github/workflows/ci.yml"
+    if not ((root / rel).exists() or linked(root, rel)):
+        return []
+    try:
+        lines = read_file(root, rel).decode("utf-8", "replace").splitlines()
+    except OSError as error:
+        return [f"{rel}: {error}"]
+    if any(CI_CHECK.fullmatch(line) for line in lines):
+        return []
+    return [f"{rel}: `python3 -I .baseline/baseline.py check`를 도는 단계가 없다. github/ci.yml의 check 단계를 되살린다"]
+
+
 def cmd_check(args):
     root = repo_root()
     problems = []
@@ -1047,6 +1071,7 @@ def cmd_check(args):
                 rel = Path(folder, entry).relative_to(root).as_posix()
                 if rel not in MANAGED:
                     problems.append(f"{rel}: 이 판의 스킬 사본에 없는 파일이다")
+    problems += ci_check_problems(root)
     commands, command_problems = load_commands(root)
     problems += command_problems
     if commands is not None:
@@ -1519,7 +1544,7 @@ def upgrade(root, tag_name):
     for rel, data in files.items():
         (kind, _), = managed[rel].items()
         if kind == "sha256":
-            writes[rel] = data
+            writes[rel] = trim_eof(data)
             continue
         if not (root / rel).exists() and not linked(root, rel):
             writes[rel] = data
@@ -3211,9 +3236,9 @@ def skills_bump(root, check, now):
     for name in sorted(lock["skills"]):
         for path in sorted((root / "skills" / name).rglob("*")):
             if path.is_file():
-                managed[SKILLS + path.relative_to(root / "skills").as_posix()] = {"sha256": sha256(path.read_bytes())}
+                managed[SKILLS + path.relative_to(root / "skills").as_posix()] = {"sha256": digest(path.read_bytes(), "sha256")}
     for name in sorted(lock.get("agents", {})):
-        managed[f"{AGENT_COPIES}{name}.md"] = {"sha256": sha256((root / "core" / AGENT_COPIES / f"{name}.md").read_bytes())}
+        managed[f"{AGENT_COPIES}{name}.md"] = {"sha256": digest((root / "core" / AGENT_COPIES / f"{name}.md").read_bytes(), "sha256")}
     write_managed(root / "baseline.py", managed)
     after = sha256((root / "baseline.py").read_bytes())
     settings = root / ".claude/settings.json"  # the enqueue hook pins baseline.py; core/ keeps its placeholder

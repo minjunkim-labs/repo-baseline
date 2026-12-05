@@ -1,0 +1,1 @@
+- `check`가 `.github/workflows/ci.yml`이 있으면 `python3 -I .baseline/baseline.py check`를 도는 줄이 있는지 본다. 없으면 `github/ci.yml`의 check 단계를 되살린다. `init`·`upgrade`가 스킬 사본을 끝 빈 줄 없이 쓴다(`git diff --check`의 `new blank line at EOF` 실패). 이미 올린 사본은 `.gitattributes` 우회 없이 `upgrade` 때 고쳐진다.

@@ -131,6 +131,28 @@ class InitCheckTests(unittest.TestCase):
         (self.repo / ".gitattributes").write_text("*.png binary\n* text=auto eol=lf\n", encoding="utf-8")
         self.assertCheck(1, ".gitattributes: 맨 앞 줄이 이 판과 다르다")
 
+    def test_check_wants_the_ci_workflow_to_run_check(self):
+        self.init()
+        ci = self.repo / ".github/workflows/ci.yml"
+        ci.parent.mkdir(parents=True)
+        ci.write_text((ROOT / "github/ci.yml").read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertCheck(0)  # the template as copied
+        with ci.open("a", encoding="utf-8") as f:
+            f.write("  extra:\n    steps:\n      - run: echo hi\n")
+        self.assertCheck(0)  # a job added by the repo
+        ci.write_text("jobs:\n  ci:\n    steps:\n      # run: python3 -I .baseline/baseline.py check\n"
+                      "      - run: python3 -I .baseline/baseline.py run test\n", encoding="utf-8")
+        self.assertCheck(1, ".github/workflows/ci.yml: `python3 -I .baseline/baseline.py check`를 도는 단계가 없다")
+        ci.unlink()
+        self.assertCheck(0)  # not on GitHub: skipped
+
+    def test_skill_copies_end_in_one_newline_and_check_accepts_both(self):
+        self.init()
+        skill = self.repo / ".claude/skills/automate-me/SKILL.md"
+        self.assertFalse(skill.read_bytes().endswith(b"\n\n"))  # git diff --check: new blank line at EOF
+        skill.write_bytes(skill.read_bytes() + b"\n")
+        self.assertCheck(0)  # the raw upstream bytes are still the tag's file
+
     def test_check_refuses_a_symlinked_seed_file(self):
         self.init()
         seed = self.repo / "docs/agents/issue-tracker.md"
