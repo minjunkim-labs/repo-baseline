@@ -3282,6 +3282,11 @@ class CrossReviewTests(unittest.TestCase):
         code, out = self.run_cmd(gh, "bot-review")  # round 2 or a later head: not again
         self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
         self.assertIn("이미 요청이 있다(댓글 101)", out)
+        gh = self.gh()
+        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "completed", "conclusion": "success"})
+        code, out = self.run_cmd(gh, "bot-review")  # a checkbox request leaves only the bot's check
+        self.assertEqual((code, self.posts(gh)), (0, []), out)
+        self.assertIn("이미 돌았다", out)
 
     def test_posts_one_trigger_with_the_marker_for_another_family(self):
         gh = self.gh()

@@ -2566,6 +2566,8 @@ def cmd_bot_review(args):
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         asked = [c.get("id") for c in pages(f"repos/{repo}/issues/{number}/comments")
                  if c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR") and BOT_REQUEST.search(c.get("body") or "")]
+        # A checkbox request leaves no comment: a bot run on this head is the request (review-status reads it the same way).
+        ran = any(state in BOT_RAN for _, state, _ in bot_review_runs(repo, report["head"]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"bot-review: 실행 실패: {error}", file=sys.stderr)
         return 2
@@ -2574,6 +2576,9 @@ def cmd_bot_review(args):
         return 1
     if asked:
         print(f"bot-review: 달지 않는다: 이 PR에 이미 요청이 있다(댓글 {asked[0]}). 리뷰 봇은 PR마다 한 번만 요청한다(POLICY §3)")
+        return 0
+    if ran:
+        print("bot-review: 달지 않는다: 리뷰 봇이 이 head에서 이미 돌았다(체크박스 요청 등). 리뷰 봇은 PR마다 한 번만 요청한다(POLICY §3)")
         return 0
     try:
         if gh_api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != report["head"]:
@@ -2584,6 +2589,7 @@ def cmd_bot_review(args):
         return 2
     print(f"bot-review: head {report['head']}에 `@coderabbitai review`를 달았다(댓글 {posted.get('id')})")
     return 0
+
 
 def body_problems(body, report):
     """PR 본문에서 비어 있는 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸(POLICY §2). upgrade·Dependabot 예외 PR은 템플릿이 없어 건너뛴다.
