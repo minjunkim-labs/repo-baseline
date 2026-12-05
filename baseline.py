@@ -1739,11 +1739,13 @@ def upgrade_problem(paths, old, new):
                 same = outside(data) == outside(old(path))
         elif path == OPS_PATH and isinstance(before.get("profiles"), list) and "ops" in before["profiles"]:
             # Only the tag's text and the old `뺀 도구:` lines, whichever copy of this code runs the review.
-            ops, same = tag_ops(source), False
-            if ops is not None and data is not None and old(path) is not None:
+            # The old file must be the base copy's text: upgrade refuses a hand-edited one.
+            ops, base_ops, same = tag_ops(source), tag_ops(old(".baseline/baseline.py") or b""), False
+            if ops is not None and base_ops is not None and data is not None and old(path) is not None:
                 try:
                     excluded, bad = ops_exclusions(old(path).decode("utf-8"))
-                    same = not bad and data == ops_text(excluded, *ops).encode("utf-8")
+                    same = (not bad and old(path) == ops_text(excluded, *base_ops).encode("utf-8")
+                            and data == ops_text(excluded, *ops).encode("utf-8"))
                 except ValueError:
                     pass
         elif data is None and path.startswith(SKILLS):

@@ -1821,23 +1821,25 @@ class UpgradeTests(unittest.TestCase):
         self.assertNotIn(f"upgrade: {self.b.OPS_PATH}", out)
         self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), want)
 
-    def test_a_failed_write_leaves_an_ops_md_that_the_retry_accepts(self):
-        """ops.md is written before .baseline/baseline.py: a retry runs that copy, which knows only its own text."""
+    def test_a_retry_by_the_tag_copy_accepts_the_ops_md_after_a_failed_write(self):
+        """A write that fails after .baseline/baseline.py leaves a tree that the tag's copy upgrades again."""
         from unittest import mock
+        b = self.b
         want = self.ops_repo()
         real = Path.write_bytes
 
         def write_bytes(path, data):
-            if path == self.repo / ".baseline/baseline.py":
+            if path == self.repo / "AGENTS.md":
                 raise PermissionError("막힘")
             return real(path, data)
         with mock.patch.object(Path, "write_bytes", write_bytes):
             code, out = self.run_upgrade()
         self.assertEqual(code, 2, out)
-        self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), want)
-        code, out = self.run_upgrade()
+        tag_copy = (b.OPS_MD.replace(self.OPS_OLD, self.OPS_NEW), b.OPS_TOOLS, b.OPS_NAMES)
+        with mock.patch.object(b.ops_text, "__defaults__", tag_copy):  # the retry runs the tag's .baseline/baseline.py
+            code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)
-        self.assertEqual((self.repo / self.b.OPS_PATH).read_bytes(), want)
+        self.assertEqual((self.repo / b.OPS_PATH).read_bytes(), want)
 
     def test_upgrade_problem_accepts_only_the_rewritten_ops_md(self):
         b = self.b
@@ -1856,6 +1858,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(problem(dict(new, **{b.OPS_PATH: new[b.OPS_PATH] + "- 내 줄\n".encode()})),
                          f"{b.OPS_PATH}: 태그 v2.0.1의 기록과 다르다")
         self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: old[b.OPS_PATH]})))
+        self.assertIn(b.OPS_PATH, problem(new, dict(old, **{b.OPS_PATH: old[b.OPS_PATH] + "- 내 줄\n".encode()})))
         reason = new[b.OPS_PATH].replace("분석하지 않는다".encode(), "바꾼 이유".encode())
         self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: reason})))
         def no_ops(tree):  # the ops file is the repo's own without the profile
