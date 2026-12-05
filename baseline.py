@@ -1532,7 +1532,8 @@ def cmd_fix_settings(args):
 
 
 def upgrade(root, tag_name):
-    """Replace managed blocks, managed files and skill copies with the tag's bytes; refresh baseline.json."""
+    """Replace managed blocks, managed files and skill copies with the tag's bytes; refresh baseline.json.
+    With the ops profile, docs/agents/ops.md takes the tag's wording and keeps its `뺀 도구:` lines."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag_name or "")
     if not match:
         raise ValueError(f"태그는 vX.Y.Z 형태여야 한다: {tag_name!r}")
@@ -1620,6 +1621,12 @@ def upgrade(root, tag_name):
         if block(local) is None:
             raise OSError(f"{rel}: 관리 블록 표시가 하나씩 있어야 한다")
         writes[rel] = replace_block(local, block(data))
+    profiles = recorded.get("profiles")
+    if isinstance(profiles, list) and "ops" in profiles:  # the tag's wording, the repo's `뺀 도구:` lines
+        local = read_file(root, OPS_PATH)
+        data = upgraded_ops(local, source)
+        if data != local:
+            writes[OPS_PATH] = data
     settings = ".claude/settings.json"
     touch_settings = (root / settings).exists() or linked(root, settings)
     skill_names = sorted({rel[len(SKILLS):].split("/")[0]
@@ -1727,6 +1734,11 @@ def upgrade_problem(paths, old, new):
                 same = tagged is not None and data == tagged
             else:
                 same = outside(data) == outside(old(path))
+        elif path == OPS_PATH and isinstance(before.get("profiles"), list) and "ops" in before["profiles"]:
+            try:
+                same = data is not None and old(path) is not None and data == upgraded_ops(old(path), source)
+            except ValueError:
+                same = False
         elif data is None and path.startswith(SKILLS):
             name = path[len(SKILLS):].split("/")[0]
             same = name in skill_names and path not in managed
@@ -4547,18 +4559,60 @@ OPS_MD = """# ops
 """
 
 
-def ops_mentions(tool, line):
-    return tool in line or any(owner in tool and name in line for name, owner in OPS_NAMES.items())
+def ops_mentions(tool, line, names=OPS_NAMES):
+    return tool in line or any(owner in tool and name in line for name, owner in names.items())
 
 
-def ops_text(exclude):
-    """docs/agents/ops.md for these exclusions ({tool: reason}, in any order)."""
-    unknown = [tool for tool in exclude if tool not in OPS_TOOLS]
+def ops_text(exclude, md=OPS_MD, tools=OPS_TOOLS, names=OPS_NAMES):
+    """docs/agents/ops.md for these exclusions ({tool: reason}, in any order). md, tools and names are
+    another version's OPS_MD, OPS_TOOLS and OPS_NAMES (tag_ops)."""
+    unknown = [tool for tool in exclude if tool not in tools]
     if unknown:
         raise ValueError(f"ops 표에 없는 도구를 뺐다: {', '.join(unknown)}")
-    lines = [line for line in OPS_MD.splitlines()
-             if not (line.startswith("- ") and any(ops_mentions(tool, line) for tool in exclude))]
-    return "\n".join(lines + [f"- 뺀 도구: {tool} — {exclude[tool]}" for tool in OPS_TOOLS if tool in exclude]) + "\n"
+    lines = [line for line in md.splitlines()
+             if not (line.startswith("- ") and any(ops_mentions(tool, line, names) for tool in exclude))]
+    return "\n".join(lines + [f"- 뺀 도구: {tool} — {exclude[tool]}" for tool in tools if tool in exclude]) + "\n"
+
+
+def ops_exclusions(text):
+    """({tool: reason} of the `뺀 도구:` lines, problems with lines of another form)."""
+    excluded, problems = {}, []
+    for line in text.splitlines():
+        if line.startswith("- 뺀 도구:"):
+            match = OPS_EXCLUSION.fullmatch(line)
+            if match:
+                excluded[match.group(1)] = match.group(2)
+            else:
+                problems.append(f"{OPS_PATH}: 형식이 `- 뺀 도구: <도구> — <이유>`가 아니다: {line}")
+    return excluded, problems
+
+
+def tag_ops(source):
+    """(OPS_MD, OPS_TOOLS, OPS_NAMES) of a baseline.py, read with ast, or None. The tag's code is never run."""
+    md, tools, names = (embedded_assign(source, name) for name in ("OPS_MD", "OPS_TOOLS", "OPS_NAMES"))
+    if isinstance(md, str) and isinstance(tools, tuple) and all(isinstance(t, str) for t in tools) \
+            and isinstance(names, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in names.items()):
+        return md, tools, names
+    return None
+
+
+def upgraded_ops(data, source):
+    """docs/agents/ops.md in the tag's wording with data's `뺀 도구:` lines: what upgrade writes and
+    upgrade_problem expects. ValueError unless data is this copy's or the tag's text for those lines."""
+    tag = tag_ops(source)
+    if tag is None:
+        raise ValueError(f"{OPS_PATH}: 태그의 baseline.py에서 ops 문구를 읽지 못했다")
+    text = data.decode("utf-8")
+    excluded, problems = ops_exclusions(text)
+    if problems:
+        raise ValueError(problems[0])
+    try:
+        new = ops_text(excluded, *tag)
+        if text not in (ops_text(excluded), new):  # the tag's text: a partial upgrade already wrote it
+            raise ValueError(f"판 {VERSION}의 ops 문구와 다르다. check를 통과하게 고친 뒤 다시 upgrade한다")
+    except ValueError as error:
+        raise ValueError(f"{OPS_PATH}: {error}") from error
+    return new.encode("utf-8")
 
 
 def ops_problems(root):
@@ -4568,14 +4622,7 @@ def ops_problems(root):
         text = read_file(root, OPS_PATH).decode("utf-8")
     except (OSError, ValueError) as error:
         return [f"{OPS_PATH}: {error}"]
-    excluded, problems = {}, []
-    for line in text.splitlines():
-        if line.startswith("- 뺀 도구:"):
-            match = OPS_EXCLUSION.fullmatch(line)
-            if match:
-                excluded[match.group(1)] = match.group(2)
-            else:
-                problems.append(f"{OPS_PATH}: 형식이 `- 뺀 도구: <도구> — <이유>`가 아니다: {line}")
+    excluded, problems = ops_exclusions(text)
     try:
         expected = ops_text(excluded)
     except ValueError as error:
