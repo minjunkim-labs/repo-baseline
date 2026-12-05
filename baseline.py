@@ -331,7 +331,7 @@ MAX_READ = 1 << 20
 BASELINE_REPO, TAG = "minjunkim-labs/repo-baseline", "v{}"
 BOT = "dependabot[bot]"
 INSTRUCTIONS = {"AGENTS.MD", "CLAUDE.MD", "REVIEW.MD"}
-DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc")
+DOC_SUFFIXES = (".md", ".rst", ".adoc")  # not .mdx (a build runs it as JSX), not .txt (build and dependency lists)
 AGENT_DIRS = {".claude", ".agents", ".codex", ".cursor"}
 # shortcut: common manifest and lockfile names only; add a name when a repo's Dependabot touches another.
 MANIFESTS = {
@@ -1271,8 +1271,12 @@ def env_file_names(paths):
     return sorted(hits), sorted(examples)
 
 
-def is_manifest(name):
-    return name in MANIFESTS or fnmatch.fnmatchcase(name, "requirements*.txt") or name.endswith(".csproj")
+def is_manifest(name, fold=False):
+    """fold also matches case variants (grading); the Dependabot exception keeps exact names."""
+    key = str.casefold if fold else str
+    name = key(name)
+    return (name in {key(m) for m in MANIFESTS} or name.endswith(".csproj")
+            or any(fnmatch.fnmatchcase(name, p) for p in ("requirements*.txt", "constraints*.txt")))
 
 
 def is_mise_config(path):
@@ -1282,19 +1286,31 @@ def is_mise_config(path):
             or any(folder in {".mise", "mise"} for folder in folders))
 
 
+# Paths compare casefolded: a case-insensitive checkout (macOS, Windows) writes `.Claude/x` into `.claude/`.
 def is_sensitive(path, patterns):
-    parts = path.split("/")
+    low = path.casefold()
+    parts = low.split("/")
     # .gitattributes can hide a file's diff from review (`-diff`, `binary`), wherever its lines are.
-    return (parts[-1] in {".mcp.json", "CODEOWNERS", ".gitattributes"} or is_manifest(parts[-1]) or is_mise_config(path)
-            or any(part in AGENT_DIRS or part in {".github", ".baseline"} for part in parts)
-            or any(fnmatch.fnmatchcase(path, p) or path.startswith(p.rstrip("*").rstrip("/") + "/")
+    return (parts[-1] in {".mcp.json", "codeowners", ".gitattributes"} or is_manifest(parts[-1], fold=True)
+            or is_mise_config(low) or any(part in AGENT_DIRS or part in {".github", ".baseline"} for part in parts)
+            or any(fnmatch.fnmatchcase(low, p.casefold()) or low.startswith(p.casefold().rstrip("*").rstrip("/") + "/")
                    for p in patterns))
 
 
 def is_doc(path):
-    name = path.rsplit("/", 1)[-1]
-    return (name.endswith(DOC_SUFFIXES) and name.upper() not in INSTRUCTIONS and name != "SKILL.md"
-            and path not in MANAGED and not path.startswith("prompts/") and "skills" not in path.split("/"))
+    """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md)."""
+    low = path.casefold()
+    *folders, name = parts = low.split("/")
+    # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
+    plain = (path.isascii() and path.isprintable() and "\\" not in path
+             and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in parts))
+    # docs/agents/ holds skill settings, so even a README there is not a doc.
+    listed = folders[:2] != ["docs", "agents"] and (name.startswith(("readme", "changelog", "contributing"))
+                                                    or folders == ["changelog.d"] or folders[:1] == ["docs"])
+    instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
+    instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
+    return (plain and listed and name.endswith(DOC_SUFFIXES) and not instruction and name != "skill.md"
+            and low not in {m.casefold() for m in MANAGED} and "prompts" not in folders and "skills" not in folders)
 
 
 def outside(data):
@@ -1872,6 +1888,9 @@ def preflight(repo, number, remote):
         reasons = [f"민감한 파일: {p}" for p in sorted(paths) if is_sensitive(p, patterns)]
         reasons += [f"symlink·submodule: {p}" for p in links]
         reasons += [f"출력할 수 없는 문자가 있는 경로: {json.dumps(p)}" for p in sorted(paths) if not p.isprintable()]
+        managed = {rel.casefold() for rel in MANAGED}
+        reasons += [f"관리 파일과 대소문자만 다른 경로: {p}" for p in sorted(paths)
+                    if p not in MANAGED and p.casefold() in managed]
         for rel, spec in MANAGED.items():
             (kind, want), = spec.items()
             if rel not in paths or kind == "seed_sha256":  # a seed file is the repo's own
@@ -2928,7 +2947,7 @@ def docs_after_review(repo, reported, head, base):
 
         def not_doc(files, where):
             for path in (p for f in files for p in (f["filename"], f.get("previous_filename")) if p):
-                if not (path.isprintable() and is_doc(path) and not is_sensitive(path, patterns)):
+                if not (is_doc(path) and not is_sensitive(path, patterns)):
                     return f"{where}이 문서 아닌 파일을 바꿨다: {json.dumps(path, ensure_ascii=False)}"
             return None
 

@@ -1274,6 +1274,32 @@ class PreflightTests(unittest.TestCase):
 
     def test_docs_only_is_docs(self):
         self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n"})[0], "문서")
+        self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n", "docs/guide/intro.md": b"i\n",
+                                     "docs/requirements.md": b"r\n"})[0], "문서")
+
+    def test_only_listed_doc_paths_are_docs(self):
+        docs = ("README.md", "sub/README.md", "CHANGELOG.md", "CONTRIBUTING.md", "changelog.d/2026-01-01-x.md",
+                "docs/a.md", "docs/guide/intro.md", "docs/x.rst")
+        others = ("POLICY.md", "WORKFLOW.md", "QWEN.md", "GROK.md", "notes.md", "docs/agents/ops.md", "Docs/Agents/x.md",
+                  "docs/agents/new.md", "src/prompts/a.md", "docs/prompts/a.md", "docs/skills/a.md", "REV\u0131EW.md",
+                  "docs/\u0131.md", "docs\\..\\.claude\\a.md", "docs/.vitepress/x.md", "docs/a.txt", "docs/a.mdx",
+                  ".gemini/styleguide.md", "AGENTS.override.md", "CLAUDE~1.MD", "docs~1/a.md", "docs./a.md", "docs /a.md",
+                  "docs/AGENTS.md", "docs/GEMINI.local.md", "docs/SKILL.md", "skills/x/README.md", "prompts/README.md",
+                  "docs/agents/README.md", "Docs/Agents/readme.md", "docs/a~1.md", "docs/a.md.", "docs/x /a.md",
+                  "docs/CLAUDE.local.md", "docs/a\x07.md")
+        for path in docs + others:
+            grade, reasons = self.grade({path: b"x\n"})
+            self.assertEqual(grade == "문서", path in docs, (path, grade, reasons))
+
+    def test_doc_grade_follows_path_case_instruction_files_and_build_files(self):
+        hard = (".CLAUDE/agents/x.md", ".Claude/commands/x.md", ".GITHUB/workflows/x.md", "Requirements.txt",
+                "constraints.txt", "sub/constraints-dev.txt", "Claude.md", "Docs/Agents/LICENSE",
+                "Docs/agents/issue-tracker.md")
+        easy = ("Skills/tdd/ref.md", "GEMINI.md", "sub/gemini.md", "Prompts/review.md", "notes/Skill.md",
+                "docs/a.mdx", "CMakeLists.txt", "src/cmakelists.txt", "dev-requirements.txt", "requirements/base.txt")
+        for path in hard + easy:
+            grade, reasons = self.grade({path: b"x\n"})
+            self.assertEqual(grade, "어려움" if path in hard else "쉬움", (path, reasons))
 
     def test_review_tier_follows_the_grade(self):
         import baseline as b
