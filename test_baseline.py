@@ -12,6 +12,7 @@ import unittest
 
 REAL_RUN = subprocess.run  # tests patch subprocess.run; git still runs for real
 ROOT = Path(__file__).resolve().parent
+CORE_GA = (ROOT / "core/.gitattributes").read_bytes()  # the core lines every repo starts .gitattributes with
 sys.path.insert(0, str(ROOT))
 
 
@@ -117,7 +118,7 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(sorted(set(written) & set(skills)), skills)
         self.assertEqual((self.repo / ".claude/skills/tdd/SKILL.md").read_bytes(),
                          (ROOT / "skills/tdd/SKILL.md").read_bytes())
-        self.assertEqual((self.repo / ".gitattributes").read_bytes(), b"* text=auto eol=lf\n")
+        self.assertEqual((self.repo / ".gitattributes").read_bytes(), CORE_GA)
         self.assertEqual((self.repo / "CLAUDE.md").read_bytes(), b"@AGENTS.md\n")
         self.assertEqual(self.copy.read_bytes(), (ROOT / "baseline.py").read_bytes())
 
@@ -151,6 +152,8 @@ class InitCheckTests(unittest.TestCase):
         # a list right under the label fills it; the template's 「Closes #」 line does not
         listed = "## Summary\n완료 기준:\n- 테스트가 통과한다\n\n## Evidence\n실행 확인:\n- make test → OK\n"
         self.assertEqual(b.body_problems(listed, {"reasons": []}), [])
+        numbered = "## Summary\n완료 기준:\n1. 통과\n\n## Evidence\n실행 확인: ok\n"
+        self.assertEqual(b.body_problems(numbered, {"reasons": []}), [])
         empty = "## Summary\n완료 기준:\nCloses #\n\n## Evidence\n실행 확인:\n"
         self.assertEqual(len(b.body_problems(empty, {"reasons": []})), 2)
         # only the managed hook's pin changes
@@ -161,13 +164,16 @@ class InitCheckTests(unittest.TestCase):
         # a trailing comment after the check command is still the check step
         self.assertTrue(b.CI_CHECK.fullmatch("      - run: python3 -I .baseline/baseline.py check  # 관리 검사"))
 
-    def test_skill_sources_end_in_one_newline(self):
-        # git diff --check fails on a blank line at EOF; skills-bump trims on ingest, hashes stay plain sha256
-        import baseline as b
-        for rel in b.MANAGED:
-            if rel.startswith(b.SKILLS) and rel.endswith(".md"):
-                self.assertFalse(b.source(rel).read_bytes().endswith(b"\n\n"), rel)
-        self.assertEqual(b.trim_eof(b"a\n\n\n"), b"a\n")
+    def test_git_diff_check_ignores_skill_copies(self):
+        # upstream skills may end in a blank line; core .gitattributes keeps `git diff --check` quiet there (#280)
+        self.init()
+        self.assertTrue((self.repo / ".claude/skills/automate-me/SKILL.md").read_bytes().endswith(b"\n\n"))
+        git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True)  # noqa: E731
+        if not (self.repo / ".git").exists():
+            git("init", "-q")
+        git("add", "-A")
+        result = git("diff", "--cached", "--check")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_check_refuses_a_symlinked_seed_file(self):
         self.init()
@@ -522,7 +528,7 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_gitattributes_with_lines_below_the_core_line_stays(self):
-        text = "* text=auto eol=lf\n*.png binary\n"
+        text = CORE_GA.decode() + "*.png binary\n"
         self.write(".gitattributes", text)
         result = self.migrate("--apply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -537,7 +543,7 @@ class MigrateTests(unittest.TestCase):
         self.assertIn("확인 .gitattributes: 맨 앞에 코어 줄을 넣는다. `git add --renormalize .`", result.stdout)
         self.assertIn("- 고친다 .gitattributes", result.stdout)
         self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"),
-                         "* text=auto eol=lf\n*.png filter=lfs diff=lfs merge=lfs -text\n")
+                         CORE_GA.decode() + "*.png filter=lfs diff=lfs merge=lfs -text\n")
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_pristine_v1_copy_is_replaced(self):
@@ -1753,7 +1759,7 @@ class UpgradeTests(unittest.TestCase):
     def test_leaves_seed_files_and_replaces_only_the_gitattributes_head(self):
         seed = self.repo / "docs/agents/domain.md"
         seed.write_bytes("# 우리 도메인\n".encode())
-        (self.repo / ".gitattributes").write_bytes(b"* text=auto eol=lf\n*.png binary\n")
+        (self.repo / ".gitattributes").write_bytes(CORE_GA + b"*.png binary\n")
         self.new_gitattributes_head()  # the new tag also changes the seed file
         b, new_head = self.b, self.NEW_HEAD
         self.gh.raw[(b.BASELINE_REPO, "core/docs/agents/domain.md", self.sha)] = b"# changed core seed\n"

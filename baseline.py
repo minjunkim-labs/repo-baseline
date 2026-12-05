@@ -61,7 +61,7 @@ OLD_ASK = (
 # sha256 nothing, block_sha256 all but the managed block, prefix_sha256 the lines below the source's
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
-    ".gitattributes": {"prefix_sha256": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c"},
+    ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
     "AGENTS.md": {"block_sha256": "c39c4b23a5a7294660ad92cc60063d48616234393924f4f21961021a79bc9fc9"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "e8b5ff6f2d5e6ef60d9a9163ee83aded14a5856217eca8eee3c839ef8ebd994b"},
@@ -82,7 +82,7 @@ MANAGED = {
     ".claude/skills/ask-matt/SKILL.md": {"sha256": "1371f5ce005de0992a44b137748bfb960a56948aa9871b405fe9d90b24332e3c"},
     ".claude/skills/ask-matt/agents/openai.yaml": {"sha256": "bdffbc5a0a99ed1b6ef3253d251d755fd18162b9845972e380007f844b09b05c"},
     ".claude/skills/automate-me/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
-    ".claude/skills/automate-me/SKILL.md": {"sha256": "9a90dc3b41bb847dd5d35d806f2f249d3985d53ca27a5afd16fb03a7266f71c8"},
+    ".claude/skills/automate-me/SKILL.md": {"sha256": "ffdb2db6d56b29518f50837d4e5d9194034bb3a767d77eb76efe82351ab1489c"},
     ".claude/skills/benchmark-checklist/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
     ".claude/skills/benchmark-checklist/SKILL.md": {"sha256": "5efd79495e3eebf3b53814861330fe812458212958f8f009492e866c329161f6"},
     ".claude/skills/blast-radius/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
@@ -421,11 +421,6 @@ def block(data):
 
 
 KINDS = ("sha256", "block_sha256", "prefix_sha256", "seed_sha256")
-
-
-def trim_eof(data):
-    """skills-bump stores Markdown with one final newline: an upstream blank line at EOF fails `git diff --check` in consumer repos."""
-    return re.sub(rb"\n{2,}\Z", b"\n", data)
 
 
 def digest(data, kind):
@@ -2526,10 +2521,10 @@ def body_problems(body, report):
     enqueue와 review-status가 같이 쓴다. 칸이 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
     if report["reasons"][:1] in (["upgrade 예외"], ["Dependabot 예외"]):
         return []
-    def filled(lines, name):  # the value on the label's line, or a list (`- `, `* `) right under it
+    def filled(lines, name):  # the value on the label's line, or a list (`- `, `* `, `1. `) right under it
         for i, line in enumerate(lines):
             if line.startswith(f"{name}:"):
-                return bool(line[len(name) + 1:].strip()) or (i + 1 < len(lines) and lines[i + 1].startswith(("- ", "* ")))
+                return bool(line[len(name) + 1:].strip()) or (i + 1 < len(lines) and re.match(r"(?:[-*]|\d+[.)]) ", lines[i + 1]))
         return False
     return [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
             if not filled(section((body or "").encode("utf-8"), where), name)]
@@ -3293,7 +3288,7 @@ def skills_bump(root, check, now):
                 data = contents(src["repo"], path, commit)
                 if data is None or blob_sha(data) != entry["sha"]:
                     raise OSError(f"{src['repo']}@{commit[:7]} {path}: 받은 바이트가 트리와 다르다")
-                writes[rel] = trim_eof(data) if rel.endswith(".md") else data
+                writes[rel] = data
             version = json.loads(contents(src["repo"], src["plugin"], commit) or b"null")
             version = version.get("version") if isinstance(version, dict) else None
             if not isinstance(version, str):
