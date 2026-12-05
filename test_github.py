@@ -1226,9 +1226,10 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         self.step = workflow_step(self.text, "Comment why the PR left the queue")
 
     def test_triggers_only_on_dequeued_and_skips_merged(self):
-        self.assertIn("on:\n  pull_request:\n    types: [dequeued]\n", self.code)
+        on_block = self.code.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(on_block, "  pull_request:\n    types: [dequeued]")  # no other event or activity type
         self.assertNotIn("pull_request_target", self.code)
-        self.assertIn("github.event.pull_request.merged != true", self.code)
+        self.assertIn("\n  explain:\n    if: ${{ github.event.pull_request.merged != true }}\n", self.code)
 
     def test_permissions_are_minimal_and_nothing_is_checked_out(self):
         self.assertIn("\npermissions: {}\n", self.code)
@@ -1250,7 +1251,9 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "runs.json").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
-            (tmp / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
+            pages = jobs if jobs and isinstance(jobs[0], list) else [jobs]  # a list of pages: `--paginate` output
+            (tmp / "jobs.json").write_text(json.dumps({"jobs": pages[0]}), encoding="utf-8")
+            (tmp / "all-jobs.json").write_text("".join(json.dumps({"jobs": page}) for page in pages), encoding="utf-8")
             list_runs = "exit 1" if fail_api else f'cat "{tmp}/runs.json"'
             read_pr = "exit 1" if fail_api else (
                 f'echo x >> "{tmp}/reads"; [ "$(wc -l < "{tmp}/reads")" -ge {merged_after or 99} ] && echo true || echo false')
@@ -1259,7 +1262,8 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
                 "#!/bin/sh\n"
                 'case "$2" in\n'
                 f'  repos/o/r/issues/7/comments) cp "${{4#body=@}}" "{tmp}/posted" ;;\n'
-                f'  repos/o/r/actions/runs/*/jobs*) cat "{tmp}/jobs.json" ;;\n'
+                f'  repos/o/r/actions/runs/*/jobs*) case " $* " in *" --paginate "*) cat "{tmp}/all-jobs.json" ;;'
+                f' *) cat "{tmp}/jobs.json" ;; esac ;;\n'
                 f"  repos/o/r/actions/runs?*) {list_runs} ;;\n"
                 f"  repos/o/r/pulls/7) {read_pr} ;;\n"
                 "  *) exit 1 ;;\n"
@@ -1291,6 +1295,17 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         self.assertIn("- [test](https://github.com/o/r/actions/runs/2/job/9): failure", body)
         self.assertNotIn("lint", body)
         self.assertIn("실행: https://github.com/o/r/actions/runs/2\n", body)  # pr-70 is another PR; run 2 is pr-7's latest
+
+    def test_newest_runs_of_the_group_and_failed_jobs_on_later_pages(self):
+        runs = [{"id": i, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
+                 "created_at": f"2026-01-01T00:{i:02d}:00Z", "html_url": f"https://github.com/o/r/actions/runs/{i}"}
+                for i in range(1, 13)]
+        pages = [[{"name": f"ok{i}", "conclusion": "success", "html_url": "u"} for i in range(100)],
+                 [{"name": "late", "conclusion": "timed_out", "html_url": "https://github.com/o/r/job/1"}]]
+        body = self.run_script("CI_TIMEOUT", runs, pages)
+        self.assertIn("실행: https://github.com/o/r/actions/runs/12\n", body)  # the newest of 12 runs, not the oldest
+        self.assertIn("- [late](https://github.com/o/r/job/1): timed_out", body)
+        self.assertEqual(body.count("- [late]"), 10)  # the newest 10 runs are read; each fake run has the same jobs
 
     def test_api_error_still_posts_the_sanitized_reason(self):
         body = self.run_script("MANUAL`$(id)\n<b>", [], [], fail_api=True)

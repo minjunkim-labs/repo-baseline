@@ -56,15 +56,16 @@ jobs:
           [ -n "$reason" ] || reason="알 수 없음"
           failed=""
           run_url=""
-          # One page of the newest 100 merge_group runs is enough: a PR's group is among the last ones. API errors leave
-          # the lists empty and the comment still names the reason.
+          # One page of the newest 100 merge_group runs is enough: a PR's group is among the last ones. Of the PR's latest
+          # group, keep the newest 10 runs; jobs are read page by page. API errors leave the lists empty and the comment
+          # still names the reason.
           runs=$(gh api "repos/$REPO/actions/runs?event=merge_group&per_page=100" 2>/dev/null \
             | jq -c --arg p "gh-readonly-queue/$BASE/pr-$PR-" \
               '[.workflow_runs[] | select(.head_branch | startswith($p))] | sort_by(.created_at) | (last | .head_sha) as $sha
-               | [.[] | select(.head_sha == $sha)] | .[0:10]') || runs="[]"
+               | [.[] | select(.head_sha == $sha)] | reverse | .[0:10]') || runs="[]"
           run_url=$(printf '%s' "${runs:-[]}" | jq -r '.[0].html_url // empty' 2>/dev/null) || run_url=""
           for id in $(printf '%s' "${runs:-[]}" | jq -r '.[].id' 2>/dev/null); do
-            more=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" 2>/dev/null \
+            more=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --paginate 2>/dev/null \
               | jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")
                        | "- [\(.name | gsub("[\\[\\]`<>]"; ""))](\(.html_url)): \(.conclusion)"') || more=""
             [ -z "$more" ] || failed="$failed$more"$'\n'
