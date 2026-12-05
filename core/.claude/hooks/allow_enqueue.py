@@ -5,6 +5,11 @@ code it runs. This hook answers "allow" only when the copy has the sha256 given 
 in `.claude/settings.json`, a path Claude Code does not let an agent change without a prompt or the auto
 mode classifier. Git refs are not trusted: an agent can move them. Otherwise the hook prints nothing and
 the call goes through the normal permission flow. Deny rules still win.
+
+On allow it also sets `hookSpecificOutput.additionalContext`, so the session can see that the hook ran:
+`permissionDecisionReason` goes to the debug log only for "allow", while additionalContext is "added to Claude's
+context alongside the tool result" (PreToolUse decision control table).
+https://code.claude.com/docs/en/hooks#pretooluse-decision-control (checked 2026-12-05)
 """
 import hashlib
 import json
@@ -34,8 +39,10 @@ def main(argv):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         ok = False
     if ok:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
-                                                 "permissionDecisionReason": "baseline enqueue (pinned copy)"}}))
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow",
+            "permissionDecisionReason": "baseline enqueue (pinned copy)",
+            "additionalContext": f"baseline enqueue 훅이 고정된 baseline.py(sha256 {argv[1][:12]})로 허용했다"}}))
     return 0
 
 

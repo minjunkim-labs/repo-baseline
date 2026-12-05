@@ -2780,6 +2780,16 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertEqual(b.findings_block(head.format("외부 리뷰 판정: 없음\n")), (False, []))
         self.assertEqual(b.findings_block(head.format("")), (False, []))
 
+    def test_coderabbit_html_comment_after_the_findings_is_not_stray(self):
+        import baseline as b
+        note = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n"
+        head = "## Review\n리뷰한 head: x\n등급: 쉬움\n남은 지적: {}\n"
+        for left in ("없음", "\n- [Spec] P2: 낫다"):
+            for tail in (note, "\n" + note):
+                self.assertFalse(b.findings_block(head.format(left) + tail)[0], (left, tail))
+        self.assertTrue(b.findings_block(head.format("없음") + "보안 지적(비공개 전달)\n" + note)[0])
+        self.assertTrue(b.findings_block(head.format("\n- [Spec] P2: 낫다") + "보안 지적(비공개 전달)\n" + note)[0])
+
     def test_a_running_bot_review_without_a_start_time_is_not_waited_for(self):
         gh = self.resolved(self.gh())
         run = self.bot("in_progress", None)
@@ -3345,6 +3355,38 @@ class CrossReviewTests(unittest.TestCase):
         self.assertNotIn("앱 리뷰가 아직 없다", out)
 
 
+class UnlabelTests(unittest.TestCase):
+    def run_unlabel(self, *argv, stderr="", code=0):
+        import baseline as b
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        calls, out = [], StringIO()
+
+        def fake(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, code, "", stderr)
+        with mock.patch.object(b.subprocess, "run", fake), redirect_stdout(out), redirect_stderr(out):
+            result = b.main(["unlabel", *argv])
+        return result, out.getvalue(), calls
+
+    def test_deletes_only_the_label_of_the_issue_with_one_rest_call(self):
+        result, out, calls = self.run_unlabel("https://github.com/o/r/issues/7", "wayfinder:map x")
+        self.assertEqual(result, 0, out)
+        self.assertEqual(calls, [["gh", "api", "--method", "DELETE", "repos/o/r/issues/7/labels/wayfinder%3Amap%20x", "--silent"]])
+
+    def test_a_label_that_is_not_on_it_is_reported_with_zero(self):
+        result, out, _ = self.run_unlabel("https://github.com/o/r/pull/7", "x", code=1, stderr="Label does not exist (HTTP 404)")
+        self.assertEqual(result, 0)
+        self.assertIn("붙어 있지 않다", out)
+
+    def test_other_failures_and_bad_arguments_are_not_zero(self):
+        self.assertEqual(self.run_unlabel("https://github.com/o/r/pull/7", "x", code=1, stderr="Not Found (HTTP 404)")[0], 2)
+        for argv in (("https://github.com/o/r/pull/7", ""), ("https://github.com/o/r/pull/7", "a\nb"), ("abc", "x")):
+            result, _, calls = self.run_unlabel(*argv)
+            self.assertEqual((result, calls), (2, []), argv)
+
+
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
     BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
@@ -3847,6 +3889,14 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_allows_the_exact_command_when_the_copy_has_the_pinned_hash(self):
         self.assertEqual(self.hook(), "allow")
+
+    def test_allow_tells_the_session_with_additional_context(self):
+        event = {"tool_name": "Bash", "tool_input": {"command": self.COMMAND}, "cwd": str(self.repo)}
+        out = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned], input=json.dumps(event),
+                             capture_output=True, text=True).stdout
+        context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(self.pinned[:12], context)
+        self.assertNotIn(self.pinned[:13], context)
 
     def test_settings_pin_this_baseline_py_and_allow_no_rule(self):
         import baseline as b

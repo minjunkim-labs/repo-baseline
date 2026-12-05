@@ -66,7 +66,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "e8b5ff6f2d5e6ef60d9a9163ee83aded14a5856217eca8eee3c839ef8ebd994b"},
     ".github/pull_request_template.md": {"sha256": "be9bb5adbfed5a924d05625197af43dcd48aef4099b264d1fef58c580db5494b"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "55b4aeb5b60231948c9f6fe5190878ce9955114d4a8d87e55be33d9f27f3b5e7"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "fba3074f61764ed560a7b434b4d6a8e4a4f0702cd3772699a8cb84a3049ab1ea"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -1975,7 +1975,7 @@ def findings_block(body, relax=False, required=False):
     items = finding_items(lines) if left == " (목록이 이어진다)" else []
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
-    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖"))  # 🤖: the tool's attribution line
+    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖", "<!--"))  # 🤖: the tool's attribution line; <!--: the bot's trailing HTML comment
     if left == "없음":
         return stray, []
     soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:"))
@@ -3010,6 +3010,30 @@ def cmd_review_report(args):
         print(f"review-report: 실행 실패: {error}", file=sys.stderr)
         return 2
     print(f"review-report: {repo}#{number}의 Review 칸을 썼다(head {head})")
+    return 0
+
+
+def cmd_unlabel(args):
+    """Take one label off an Issue or PR with the one REST call `DELETE repos/{repo}/issues/{n}/labels/{label}`.
+    The deny list blocks `gh api -X DELETE` and the cloud proxy blocks GraphQL (`gh issue edit --remove-label`), so
+    this is the allowed way. It never touches the repository's own label (`repos/{repo}/labels/...`)."""
+    try:
+        label = args.label
+        if not label.strip() or label.splitlines() != [label]:
+            raise ValueError("라벨은 한 줄이고 비어 있지 않다")
+        repo, number = pr_target(args.number.replace("/issues/", "/pull/"), args.remote)
+    except ValueError as error:
+        print(f"unlabel: {error}", file=sys.stderr)
+        return 2
+    path = f"repos/{repo}/issues/{number}/labels/{quote(label, safe='')}"
+    result = subprocess.run(["gh", "api", "--method", "DELETE", path, "--silent"], capture_output=True, text=True, timeout=60)
+    if result.returncode and "Label does not exist" in result.stderr:  # a 404 for a missing issue stays a failure
+        print(f"unlabel: {repo}#{number}에 {label!r} 라벨이 붙어 있지 않다")
+        return 0
+    if result.returncode:
+        print(f"unlabel: 실행 실패: {result.stderr.strip()}", file=sys.stderr)
+        return 2
+    print(f"unlabel: {repo}#{number}에서 {label!r} 라벨을 뗐다")
     return 0
 
 
@@ -4607,6 +4631,10 @@ def main(argv=None):
     report_parser.add_argument("--thread", action="append", default=[], metavar="ID=판정",
                                help="판정한 리뷰 스레드 댓글 id와 답글(여러 번)")
     report_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
+    unlabel_parser = sub.add_parser("unlabel", help="Issue·PR에서 라벨 하나를 뗀다(REST DELETE 한 번. 저장소 라벨은 지우지 않는다)")
+    unlabel_parser.add_argument("number", help="Issue·PR 번호 또는 URL")
+    unlabel_parser.add_argument("label", help="뗄 라벨")
+    unlabel_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
     cross_parser = sub.add_parser("cross-review", help="어려움 PR head에 고른 다른 모델 패밀리 리뷰 앱의 트리거 댓글 하나를 단다(규칙만 검사한다)")
     cross_parser.add_argument("pr", help="PR URL 또는 번호")
     cross_parser.add_argument("--app", required=True, choices=tuple(CROSS_APPS), help="PR을 연 세션이 POLICY §3대로 고른 앱")
@@ -4627,7 +4655,7 @@ def main(argv=None):
                    ).add_argument("action", choices=("plan", "apply"))
     args = parser.parse_args(argv)
     return {"init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade, "fix-settings": cmd_fix_settings,
-            "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "review-status": cmd_review_status, "cross-review": cmd_cross_review,
+            "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "unlabel": cmd_unlabel, "review-status": cmd_review_status, "cross-review": cmd_cross_review,
             "skills-bump": cmd_skills_bump, "doctor": cmd_doctor, "github": cmd_github}[args.command](args)
 
 
