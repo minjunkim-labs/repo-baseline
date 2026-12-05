@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write       # enqueuePullRequest and the collaborator permission lookup need push access
+      contents: write       # enqueuePullRequest needs it; the collaborator permission lookup works with contents: read (see claude-review.yml)
       pull-requests: write
       issues: write         # the answer comment
       checks: read

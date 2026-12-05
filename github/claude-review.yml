@@ -41,8 +41,10 @@ jobs:
       # (collaborators/<login>/permission, admin or write; maintain reports as write, triage as read).
       # Docs checked 2026-12-04: https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user
       # and https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps (Metadata: read, installation
-      # tokens allowed; GITHUB_TOKEN is one). The permissions block has no metadata key, and the docs do not say this job's
-      # token holds Metadata: read; not run in a real repository yet. A failed lookup counts as no write access (nothing runs).
+      # tokens allowed; GITHUB_TOKEN is one). Neither page states which permission the lookup needs for this token; the
+      # permissions block has no metadata key. Confirmed by a real run with only contents: read (minjunkim-labs/answer-desk
+      # actions run 47461122348, 2026-12-04): the lookup worked, so it needs no push access. A failed lookup counts as no
+      # write access (nothing runs).
       - name: Commenter has write access
         id: access
         env:
