@@ -67,7 +67,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "e8b5ff6f2d5e6ef60d9a9163ee83aded14a5856217eca8eee3c839ef8ebd994b"},
     ".github/pull_request_template.md": {"sha256": "0c168d073a08ad09b32eb77cc1f70b4b374d628cde0d83189f4a9199ab6ae7da"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "fba3074f61764ed560a7b434b4d6a8e4a4f0702cd3772699a8cb84a3049ab1ea"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "b3924b2642cedf0c69d9d47516baa1ac4465add6939beec83d499cce1201d0f0"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -2292,7 +2292,8 @@ def cmd_review_status(args):
         notes.append("CodeRabbit이 리뷰하지 않았다(한도 초과일 수 있다). 막지 않는다. 리뷰 없이 병합 준비여도 봇 리뷰를 거친 것은 아니다")
     if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
         if bot_config and not requested:  # .coderabbit.yaml turns the automatic review off: the bot runs only when asked
-            left.append("어려움 PR인데 CodeRabbit 리뷰 요청이 없다. PR 댓글에 `@coderabbitai review` 한 줄을 한 번 단다(POLICY §3)")
+            left.append("어려움 PR인데 CodeRabbit 리뷰 요청이 없다. `python3 -I .baseline/baseline.py bot-review <PR>`로 "
+                        "`@coderabbitai review` 한 줄을 한 번 단다(POLICY §3)")
         else:
             notes.append("CodeRabbit이 이 head를 리뷰하지 않았다(check가 없거나 건너뜀). 요청했는데도 리뷰가 없으면 "
                          "봇이 막힌 것이다. 기다리지 않는다")
@@ -2547,6 +2548,46 @@ def cmd_cross_review(args):
         print(f"cross-review: 실행 실패: {error}", file=sys.stderr)
         return 2
     print(f"cross-review: {args.app}(`{trigger}`)를 head {head}에 요청했다(댓글 {posted.get('id')})")
+    return 0
+
+
+def cmd_bot_review(args):
+    """POLICY §3: ask the review bot once on a hard PR with the one comment line `@coderabbitai review`. It refuses a PR
+    that is not hard, and posts nothing when the PR already has a request by OWNER, MEMBER or COLLABORATOR: the bot is
+    asked once per PR, not again from round 2 (a request by anyone else does not count, so nobody can block it)."""
+    try:
+        repo, number = pr_target(args.pr, args.remote)
+        report = preflight(repo, number, args.remote)
+        if report is None:
+            raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+        if report["env_file_hits"]:
+            raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
+        fields = review_fields(gh_api(f"repos/{repo}/pulls/{number}").get("body") or "")
+        grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+        asked = [c.get("id") for c in pages(f"repos/{repo}/issues/{number}/comments")
+                 if c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR") and BOT_REQUEST.search(c.get("body") or "")]
+        # A checkbox request leaves no comment: a bot run on this head is the request (review-status reads it the same way).
+        ran = any(state in BOT_RAN for _, state, _ in bot_review_runs(repo, report["head"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        print(f"bot-review: 실행 실패: {error}", file=sys.stderr)
+        return 2
+    if grade != "어려움":
+        print(f"bot-review: 달지 않는다: {grade} 등급이다. 리뷰 봇은 어려움 PR만 요청한다(POLICY §3)", file=sys.stderr)
+        return 1
+    if asked:
+        print(f"bot-review: 달지 않는다: 이 PR에 이미 요청이 있다(댓글 {asked[0]}). 리뷰 봇은 PR마다 한 번만 요청한다(POLICY §3)")
+        return 0
+    if ran:
+        print("bot-review: 달지 않는다: 리뷰 봇이 이 head에서 이미 돌았다(체크박스 요청 등). 리뷰 봇은 PR마다 한 번만 요청한다(POLICY §3)")
+        return 0
+    try:
+        if gh_api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != report["head"]:
+            raise OSError("실행 중에 head가 바뀌었다. 다시 실행한다")
+        posted = github_post(f"repos/{repo}/issues/{number}/comments", {"body": "@coderabbitai review"})
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"bot-review: 실행 실패: {error}", file=sys.stderr)
+        return 2
+    print(f"bot-review: head {report['head']}에 `@coderabbitai review`를 달았다(댓글 {posted.get('id')})")
     return 0
 
 
@@ -2955,8 +2996,11 @@ def cmd_review_report(args):
             given[sha.strip()] = reason.strip()
         text = ""
         if args.file:
-            with open(args.file, encoding="utf-8") as f:
-                text = f.read()
+            if args.file == "-":  # stdin: no temporary file (mktemp fails under the macOS sandbox)
+                text = sys.stdin.buffer.read().decode("utf-8")
+            else:
+                with open(args.file, encoding="utf-8") as f:
+                    text = f.read()
             text = re.sub(r"\A\s*## Review[ \t]*\n", "", text)
         judged = []
         for item in args.thread:
@@ -4744,7 +4788,7 @@ def main(argv=None):
     sub.add_parser("enqueue-comment", help="enqueue workflow가 부른다: `/enqueue <SHA>` 댓글 이벤트를 읽고 큐에 넣고 답한다")
     report_parser = sub.add_parser("review-report", help="스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸만 바꾼다")
     report_parser.add_argument("pr", help="PR URL 또는 번호")
-    report_parser.add_argument("--file", help="Review 칸의 줄(「리뷰한 head:」「등급:」「남은 지적:」 등)")
+    report_parser.add_argument("--file", help="Review 칸의 줄(「리뷰한 head:」「등급:」「남은 지적:」 등). -면 stdin에서 읽는다")
     report_parser.add_argument("--exception", action="append", default=[], metavar="SHA=까닭",
                                help="어려움 PR의 리뷰한 head 뒤 커밋과 다시 리뷰하지 않는 까닭(POLICY §5, 여러 번). "
                                     "리뷰어가 쓴 칸은 두고 `재리뷰 예외:` 줄만 더한다. --file과 함께 쓰지 않는다")
@@ -4765,6 +4809,9 @@ def main(argv=None):
     cross_parser.add_argument("--why", required=True, help="고른 까닭 한 줄(표시 댓글에 남는다)")
     cross_parser.add_argument("--dry-run", action="store_true", help="검사만 하고 달 댓글을 출력한다")
     cross_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
+    bot_parser = sub.add_parser("bot-review", help="어려움 PR에 리뷰 봇 요청 댓글 `@coderabbitai review`를 PR마다 한 번 단다")
+    bot_parser.add_argument("pr", help="PR URL 또는 번호")
+    bot_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
     status_parser = sub.add_parser("review-status", help="PR의 CodeRabbit check, 열린 리뷰 스레드, Review 칸의 head를 한 번에 보여 준다(읽기만 한다)")
     status_parser.add_argument("pr", help="PR URL 또는 번호")
     status_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
@@ -4775,7 +4822,7 @@ def main(argv=None):
                    ).add_argument("action", choices=("plan", "apply"))
     args = parser.parse_args(argv)
     return {"init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade, "fix-settings": cmd_fix_settings,
-            "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "unlabel": cmd_unlabel, "review-status": cmd_review_status, "cross-review": cmd_cross_review,
+            "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "unlabel": cmd_unlabel, "review-status": cmd_review_status, "cross-review": cmd_cross_review, "bot-review": cmd_bot_review,
             "skills-bump": cmd_skills_bump, "doctor": cmd_doctor, "github": cmd_github}[args.command](args)
 
 

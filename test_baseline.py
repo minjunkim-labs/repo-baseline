@@ -3268,6 +3268,26 @@ class CrossReviewTests(unittest.TestCase):
         self.assertIn("쉬움 등급이다", out)
         self.assertEqual(self.posts(gh), [])
 
+    def test_bot_review_asks_the_bot_once_per_hard_pr(self):
+        gh = self.gh(changes={"src/app.py": b"x\n"})
+        code, out = self.run_cmd(gh, "bot-review")
+        self.assertEqual((code, self.posts(gh)), (1, []), out)
+        self.assertIn("쉬움 등급이다", out)
+        gh = self.gh()
+        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "body": "@coderabbitai review", "author_association": "NONE"}]
+        code, out = self.run_cmd(gh, "bot-review")  # an outsider's line does not count
+        self.assertEqual(code, 0, out)
+        self.assertEqual([sent for _, _, sent in self.posts(gh)], [{"body": "@coderabbitai review"}])
+        gh.extra["repos/o/r/issues/7/comments"][-1]["author_association"] = "OWNER"
+        code, out = self.run_cmd(gh, "bot-review")  # round 2 or a later head: not again
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+        self.assertIn("이미 요청이 있다(댓글 101)", out)
+        gh = self.gh()
+        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "completed", "conclusion": "success"})
+        code, out = self.run_cmd(gh, "bot-review")  # a checkbox request leaves only the bot's check
+        self.assertEqual((code, self.posts(gh)), (0, []), out)
+        self.assertIn("이미 돌았다", out)
+
     def test_posts_one_trigger_with_the_marker_for_another_family(self):
         gh = self.gh()
         code, out = self.cross(gh)
@@ -3749,6 +3769,19 @@ class ReviewReportTests(unittest.TestCase):
         gh.edits = [("2026-01-01T00:30:00Z", "User", "owner")]
         self.assertEqual(EnqueueTests.enqueue(EnqueueTests(), gh)[0], 0)
 
+    def test_file_dash_reads_the_report_from_stdin(self):
+        import baseline as b
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import BytesIO, StringIO, TextIOWrapper
+        from unittest import mock
+        gh, out = self.gh(), StringIO()
+        stdin = TextIOWrapper(BytesIO(("## Review\n" + self.SECTION.format(head=HEAD, left="없음")).encode("utf-8")))
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
+                mock.patch.object(b.sys, "stdin", stdin), redirect_stdout(out), redirect_stderr(out):
+            code = b.main(["review-report", PR_URL, "--file", "-"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
+
     def test_local_run_after_a_cloud_run_that_could_not_resolve_finishes_without_answering_again(self):
         gh = self.gh()
         gh.failing.add("repos/o/r/pulls/7/ccr/comments/5/resolve")  # the proxy route refused
@@ -4131,10 +4164,39 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_says_nothing_for_any_other_command(self):
         for command in (self.COMMAND + "; rm -rf ~", self.COMMAND + "\nrm x", "python3 .baseline/baseline.py enqueue 7 "
                         + HEAD, f"python3 -I .baseline/baseline.py enqueue {PR_URL} {HEAD}",
-                        "python3 -I .baseline/baseline.py enqueue 7 " + HEAD[:39], "python3 -I .baseline/baseline.py check",
-                        " " + self.COMMAND, "python3 -I .baseline/baseline.py enqueue 07 " + HEAD):
+                        "python3 -I .baseline/baseline.py enqueue 7 " + HEAD[:39], "python3 -I .baseline/baseline.py enqueue 7",
+                        " " + self.COMMAND, "python3 -I .baseline/baseline.py enqueue 07 " + HEAD,
+                        self.COMMAND + " --remote origin"):
             self.assertIsNone(self.hook(command), command)
         self.assertIsNone(self.hook(tool="Monitor"))
+
+    def test_allows_the_read_and_comment_commands_in_plain_words(self):
+        base = "python3 -I .baseline/baseline.py "
+        for rest in ("check", "budget", "review-preflight 7", "review-report 7 --thread 5='수용·고쳤다 「x」 — 끝…'", "review-preflight 12 --json",
+                     "review-status 7 --remote origin", "bot-review 7", "review-report 7 --file -",
+                     f"review-report 7 --exception {HEAD}='문서만 고쳤다' --thread 5='수용: 고쳤다'",
+                     "cross-review 7 --app codex --why \"Claude가 구현해 OpenAI로 본다\" --dry-run"):
+            self.assertEqual(self.hook(base + rest), "allow", rest)
+
+    def test_says_nothing_for_other_subcommands_options_or_shell_syntax(self):
+        base = "python3 -I .baseline/baseline.py "
+        for rest in ("run test", "run check", "doctor", "github apply", "github plan", "upgrade v2.8.5", "migrate .", "init .", "fix-settings", "skills-bump",
+                     "unlabel 7 x", "enqueue-comment", "check; true", "check && true", "check | sh", "check > out",
+                     "check\ntrue", "review-status 7 `id`", "review-status \"$(id)\"", "review-status $X", "check &",
+                     "review-report 7 --file .env", "review-report 7 --file=-", "review-report 7 --fi -",
+                     "review-report 7 --file", "review-report 7 --file - < x", "review-status 7 --remote=origin",
+                     "check --help", "review-status 7 \\; id", "review-status 7 *", "review-status 7 ~/x",
+                     "review-status 7 =id", "review-status '7", "doctor (", "check\ttrue", ""):
+            self.assertIsNone(self.hook(base + rest), rest)
+        # Only a PR number of origin: a URL or another remote could post free text to another repository.
+        for rest in (f"review-report {PR_URL} --thread 5=x", f"review-preflight {PR_URL}", "bot-review https://github.com/x/y/pull/1",
+                     "review-report 7 --thread 5=x --remote other", "review-status 7 --remote upstream", "review-status 7 --remote",
+                     "review-status --remote origin 7", "review-status 07", "review-status 0", "review-status", "bot-review 7 8",
+                     "check 7", "budget --json"):
+            self.assertIsNone(self.hook(base + rest), rest)
+        for command in ("python3 .baseline/baseline.py check", "cd x && python3 -I .baseline/baseline.py check",
+                        "python3 -I ./.baseline/baseline.py check", "X=1 python3 -I .baseline/baseline.py check"):
+            self.assertIsNone(self.hook(command), command)
 
     def test_says_nothing_when_the_copy_is_not_the_pinned_bytes(self):
         (self.repo / ".baseline/baseline.py").write_bytes(b"print('x')\n")
