@@ -2207,6 +2207,8 @@ def cmd_review_status(args):
         reviews = pages(f"repos/{repo}/pulls/{number}/reviews")
         blocked = changes_requested(reviews)
         issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
+        node = None if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else gh_graphql(  # the proxy blocks GraphQL
+            PR_QUERY, owner=repo.split("/")[0], name=repo.split("/")[1], number=int(number))["repository"]["pullRequest"]
         crossed = cross_reviews_on(head, issue_comments, reviews)
         failed = cross_failed_on(head, issue_comments, reviews)
         crossed = {app: how for app, how in crossed.items() if app not in failed}  # a failed app is not counted (POLICY §3)
@@ -2299,6 +2301,12 @@ def cmd_review_status(args):
     # enqueue checks these for every grade, docs included
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         left.append(f"Review 칸의 「등급」이 {'·'.join(GRADES)} 중 하나가 아니다" + HAND_WRITTEN)
+    left += body_problems(pr.get("body"), report)
+    if grade == "쉬움":  # the same check as enqueue: a review nobody judged after the report
+        if node is None:
+            notes.append("클라우드는 본문 수정 시각을 읽지 못해 보고 뒤의 외부 리뷰를 판정하지 않는다. enqueue workflow가 판정한다")
+        elif late := late_external_reviews(repo, number, node, reviews):
+            left.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
     blocks, soft = findings_block(pr.get("body") or "", covered, grade == "쉬움")
     if blocks:
         left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다(막지 않는 지적 P2"
@@ -2508,6 +2516,28 @@ def cmd_cross_review(args):
     return 0
 
 
+def body_problems(body, report):
+    """PR 본문에서 비어 있는 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸(POLICY §2). upgrade·Dependabot 예외 PR은 템플릿이 없어 건너뛴다.
+
+    enqueue와 review-status가 같이 쓴다. 칸이 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
+    if report["reasons"][:1] in (["upgrade 예외"], ["Dependabot 예외"]):
+        return []
+    return [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
+            if not any(line.startswith(f"{name}:") and line[len(name) + 1:].strip()
+                       for line in section((body or "").encode("utf-8"), where))]
+
+
+def late_external_reviews(repo, number, pr, reviews):
+    """Easy PRs: who reviewed after the report (the last body edit by a person) without a judged thread. pr: PR_QUERY's node.
+
+    enqueue and review-status share it, so both give the same verdict (#286)."""
+    threads = pr["reviewThreads"]["nodes"]
+    # The report's time is the last body edit by a person: bots (CodeRabbit) also rewrite the body.
+    edits = [e["editedAt"] for e in pr["userContentEdits"]["nodes"] if (e.get("editor") or {}).get("__typename") == "User"]
+    settled = {c["databaseId"] for t in threads if t["isResolved"] for c in t["comments"]["nodes"][1:]}
+    return external_reviews(repo, number, max(edits, default=pr["createdAt"]), reviews, settled)
+
+
 def enqueue_problems(repo, number, sha, remote, notes=None):
     """(PR node id, reasons not to queue). The checks POLICY §5 lists, all recomputed now.
 
@@ -2545,6 +2575,7 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
         problems.append(f"해결하지 않은 리뷰 스레드 {open_threads}개" + (
             f"(스레드 첫 댓글 id: {', '.join(ids)}). 지적마다 수용·거절·범위 밖 이슈 중 하나로 판정해 "
             f"`review-report <PR> --file <파일> --thread {ids[0]}=<판정>`으로 답하고 해결한다. 자세한 목록은 `review-status <PR>`" if ids else ""))
+    problems += body_problems(pr["body"], report)
     problems += ci_problems(repo, report["head"], required_checks(repo, report["base_branch"]))
     if notes is not None:
         notes += [f"CodeRabbit이 아직 리뷰 중이다({name}). 기다리지 않는다. 뒤에 달리는 지적은 `review-status <PR>`로 보고 판정한다"
@@ -2554,11 +2585,7 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
     if blocked:
         problems.append("변경 요청: " + ", ".join(blocked))
     if grade == "쉬움":  # docs PRs have no reviewer to judge bot comments: CI only (POLICY §3)
-        # The report's time is the last body edit by a person: bots (CodeRabbit) also rewrite the body.
-        edits = [e["editedAt"] for e in pr["userContentEdits"]["nodes"]
-                 if (e.get("editor") or {}).get("__typename") == "User"]
-        settled = {c["databaseId"] for t in threads["nodes"] if t["isResolved"] for c in t["comments"]["nodes"][1:]}
-        late = external_reviews(repo, number, max(edits, default=pr["createdAt"]), reviews, settled)
+        late = late_external_reviews(repo, number, pr, reviews)
         if late:
             problems.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
     return pr["id"], problems

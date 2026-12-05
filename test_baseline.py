@@ -1936,8 +1936,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(json.loads((self.repo / ".baseline/baseline.json").read_bytes())["version"], "2.0.1")
 
 
-REPORT = ("## Summary\n완료 기준: x\n\n## Review\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n"
+REPORT = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n"
           "등급: {grade}\n고친 것: 없음\n남은 지적: {left}\n외부 리뷰 판정: 없음\n\n## Summary by CodeRabbit\n등급: 문서\n")
+DOC_BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n"
 REPORTED = "2026-01-01T00:10:00Z"
 
 
@@ -2023,7 +2024,7 @@ class EnqueueTests(unittest.TestCase):
     def gh(self, changes=None, grade="쉬움", left="없음", reviewed=HEAD, **kwargs):
         tree = core_tree()
         head = dict(tree, **(changes or {"src/app.py": b"x\n"}))
-        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else ""
+        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
         return EnqueueGitHub(tree, head, body=body, **kwargs)
 
     def enqueue(self, gh, sha=HEAD, remote="false"):
@@ -2058,14 +2059,31 @@ class EnqueueTests(unittest.TestCase):
         gh.checks[0]["conclusion"] = "failure"
         self.assertRefused(gh, "ci")
 
-    def test_docs_pr_with_the_unfilled_template_is_queued(self):
+    def test_docs_pr_with_the_unfilled_template_is_refused_for_the_empty_body_fields(self):
         template = (ROOT / "core/.github/pull_request_template.md").read_text(encoding="utf-8")
         gh = self.gh({"docs/a.md": b"a\n"}, grade=None)
         gh.body = template
+        self.assertRefused(gh, "Summary의 「완료 기준:」 칸이 비어 있다")
+        code, out = self.enqueue(gh)
+        self.assertIn("Evidence의 「실행 확인:」 칸이 비어 있다", out)
+        gh.body = template.replace("완료 기준:", "완료 기준: x", 1).replace("실행 확인:", "실행 확인: 없음: 문서뿐", 1)
         self.assertQueued(gh)
         gh = self.gh(grade=None)  # an easy PR still needs every field filled
         gh.body = template
         self.assertRefused(gh, "「등급」이 없다")
+
+    def test_a_missing_body_field_is_refused_and_an_upgrade_or_dependabot_pr_is_not(self):
+        gh = self.gh()
+        gh.body = gh.body.replace("완료 기준: x", "완료 기준:")
+        self.assertRefused(gh, "「완료 기준:」")
+        gh.body = REPORT.format(head=HEAD, grade="쉬움", left="없음").replace("실행 확인: 없음: 시험", "")
+        self.assertRefused(gh, "「실행 확인:」")
+        gh = self.gh()
+        gh.body = gh.body.replace("완료 기준: x", "").replace("실행 확인: 없음: 시험", "")
+        import baseline as b
+        for name in ("upgrade", "Dependabot"):
+            self.assertEqual(b.body_problems(gh.body, {"reasons": [f"{name} 예외"]}), [])
+        self.assertEqual(len(b.body_problems(gh.body, {"reasons": ["민감한 경로"]})), 2)
 
     def test_two_grade_lines_are_refused_not_read_as_blank(self):
         gh = self.gh({"docs/a.md": b"a\n"})
@@ -2554,15 +2572,15 @@ class EnqueueTests(unittest.TestCase):
 class ReviewStatusTests(unittest.TestCase):
     def gh(self, reviewed=HEAD, changes=None, grade="쉬움", left="없음"):
         tree = core_tree()
-        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else ""
+        body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
         gh = EnqueueGitHub(tree, dict(tree, **(changes or {"src/app.py": b"x\n"})), body=body)
         gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}},
                       {"id": "T2", "isResolved": True, "comments": {"nodes": [{"databaseId": 6}]}}]
         bot = {"login": "coderabbitai[bot]", "type": "Bot"}
         gh.extra["repos/o/r/pulls/7/comments"] = [
-            {"id": 5, "user": bot, "path": "src/app.py", "line": 3, "body": "첫 줄 지적\n둘째 줄", "html_url": "https://github.com/o/r/pull/7#r5"},
-            {"id": 9, "user": bot, "in_reply_to_id": 5, "path": "src/app.py", "line": 3, "body": "답"},
-            {"id": 6, "user": bot, "path": "src/app.py", "line": 8, "body": "닫힌 지적"}]
+            {"id": 5, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "src/app.py", "line": 3, "body": "첫 줄 지적\n둘째 줄", "html_url": "https://github.com/o/r/pull/7#r5"},
+            {"id": 9, "created_at": "2026-01-01T00:05:00Z", "user": bot, "in_reply_to_id": 5, "path": "src/app.py", "line": 3, "body": "답"},
+            {"id": 6, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "src/app.py", "line": 8, "body": "닫힌 지적"}]
         return gh
 
     def resolved(self, gh):
@@ -2585,6 +2603,26 @@ class ReviewStatusTests(unittest.TestCase):
         done = state != "in_progress"
         return {"id": 2, "name": "CodeRabbit", "status": "completed" if done else "in_progress",
                 "conclusion": state if done else None, "app": {"id": 1}, "started_at": started}
+
+    def test_review_status_and_enqueue_agree_on_a_late_external_review_and_empty_fields(self):
+        late = {"user": {"login": "coderabbitai[bot]"}, "created_at": "2026-01-01T00:20:00Z", "body": "새 지적"}
+        enq = EnqueueTests()
+        for change, text in (("late", "판정하지 않은 외부 리뷰"), ("empty", "「완료 기준:」"), ("none", None)):
+            gh = self.resolved(self.gh())
+            if change == "late":
+                gh.extra["repos/o/r/issues/7/comments"] = [late]
+            if change == "empty":
+                gh.body = gh.body.replace("완료 기준: x", "완료 기준:")
+            code, out = self.status(gh)
+            enqueued, said = enq.enqueue(gh)
+            self.assertEqual(code, enqueued, (change, out, said))
+            self.assertEqual(code, 0 if text is None else 1, out)
+            if text:
+                self.assertIn("병합 준비: 아니요", out)
+                self.assertIn(text, out)
+                self.assertIn(text, said)
+            else:
+                self.assertIn("병합 준비: 예", out)
 
     def test_shows_each_open_thread_once_without_the_comment_text(self):
         gh = self.gh()
@@ -3278,7 +3316,7 @@ class CrossReviewTests(unittest.TestCase):
 
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
-    BODY = "## Summary\n완료 기준: x\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
+    BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
 
     def report(self, gh, text, *extra, remote="false"):
         import baseline as b
@@ -3320,7 +3358,7 @@ class ReviewReportTests(unittest.TestCase):
 
     def hard(self, commits=(HEAD,), status="ahead", grade="어려움", changes=None):
         gh = self.gh(changes)
-        gh.body = ("## Summary\n완료 기준: x\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
+        gh.body = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
                    + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
         gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
                                                                    "commits": [{"sha": sha} for sha in commits]}
@@ -3331,7 +3369,7 @@ class ReviewReportTests(unittest.TestCase):
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
         report = self.HARD.format(head=self.REVIEWED)
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + report + f"\n재리뷰 예외: {HEAD} 문서만 고쳤다\n"
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + report + f"\n재리뷰 예외: {HEAD} 문서만 고쳤다\n"
                          "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
         code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
         self.assertEqual(code, 0, out)
@@ -3413,7 +3451,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual([w[:2] for w in gh.writes], [("POST", "repos/o/r/pulls/7/comments/5/replies"),
                                                      ("RESOLVE", "T1"), ("PATCH", "repos/o/r/pulls/7")])
         self.assertEqual(gh.writes[0][2], {"body": "판정: 버림. 이유"})
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음")
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음")
                          + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
         gh.threads[0]["isResolved"] = True  # what it wrote is what enqueue reads
         gh.edits = [("2026-01-01T00:30:00Z", "User", "owner")]
