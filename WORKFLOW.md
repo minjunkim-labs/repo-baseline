@@ -224,7 +224,7 @@ for home in sys.argv[1:]:
 PY
 ```
 
-시험에서 setup과 두 스레드는 `root`(`HOME=/root`)로 돌았다(근거: 위 #82 댓글). `/home/claude`는 예비다. 스레드가 다른 사용자로 돌면 그 사용자의 `~/.claude` 소유자를 확인한다.
+시험에서 두 스레드의 `HOME`은 `/root`였고, 같은 환경의 일반 클라우드 세션에서 `whoami`는 `root`였다(근거: 위 #82 댓글). 스레드의 `whoami`는 직접 보지 않았다. `/home/claude`는 예비다. 스레드가 다른 사용자로 돌면 그 사용자의 `~/.claude` 소유자를 확인한다.
 
 - 이 방법은 문서에 없는 동작에 기댄다. 공식 문서는 내 기기의 `~/.claude/settings.json`을 클라우드가 읽지 않는다고만 말하고(「Settings in cloud sessions」, 2026-12-05 확인), setup script가 컨테이너 안에 쓴 사용자 설정 파일을 읽는지는 말하지 않는다. 2026-12-05 시험에서는 읽었지만 Claude Code 업데이트로 조용히 멈출 수 있다. Claude Code나 환경이 바뀐 뒤에는 쓰기 전에 T4를 다시 확인한다(프로젝트 스레드에서 빈 시험용 라벨에 `gh api -X DELETE`를 시도해 거부되는지 본다).
 - 훅은 이 방법으로 메우지 못한다고 본다. 위 script는 deny만 옮긴다. 코어 훅 명령은 `${CLAUDE_PROJECT_DIR}/.claude/hooks/`를 쓰는데, 스레드는 저장소 상위 폴더에서 시작하는 것으로 보인다(dproj282 관찰). 공식 문서의 "Not run"은 저장소 settings의 훅만 말하고 사용자 설정에 옮긴 훅은 말하지 않는다. 직접 시험하지는 않았다.
