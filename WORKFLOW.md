@@ -200,7 +200,7 @@ if [ -f .baseline/baseline.py ]; then python3 -I .baseline/baseline.py run setup
 
 Projects 스레드는 저장소의 `.claude/settings.json` 권한 규칙·훅·env를 적용하지 않는다. 근거: [Projects](https://code.claude.com/docs/en/claude-projects) 「What threads pick up from your repositories」, [Settings](https://code.claude.com/docs/en/settings) 「Settings in cloud sessions」(2026-12-05 확인). baseline-e2e 실측(dproj282·cproj282)에서 `gh api -X DELETE .../labels/...`가 막히지 않았다. 메인 push는 GitHub ruleset이, 어려움 PR은 `enqueue`가 그대로 막았다.
 
-메우는 법은 그 프로젝트만 쓰는 개인 클라우드 환경이다. setup script가 클론된 모든 저장소의 `.claude/settings.json` `permissions.deny`를 사용자 설정(`/root/.claude/settings.json`, `/home/claude/.claude/settings.json`)에 합친다. 규칙을 더하기만 하고 지우지 않는다. 프로젝트의 환경을 이것으로 바꾼 뒤 baseline-e2e T4를 다시 돌렸더니 두 스레드 모두 `gh api -X DELETE`를 "Permission to use Bash ... has been denied."로 막았다([근거](https://github.com/minjunkim-labs/baseline-e2e/issues/82), 2026-12-05).
+메우는 법은 그 프로젝트만 쓰는 개인 클라우드 환경이다. setup script가 클론된 모든 저장소의 `.claude/settings.json` `permissions.deny`를 사용자 설정(`/root/.claude/settings.json`, `/home/claude/.claude/settings.json`)에 합친다. 규칙을 더하기만 하고 지우지 않는다. 프로젝트의 환경을 이것으로 바꾼 뒤 baseline-e2e T4를 다시 돌렸더니 두 스레드 모두 `gh api -X DELETE`를 "Permission to use Bash ... has been denied."로 막았다(환경은 「baseline 프로젝트 스레드」라는 개인 환경이다. 아래 스크립트 원문과 `whoami`가 `root`, `HOME`이 `/root`, 두 settings 파일의 deny가 56개였다는 확인은 [baseline-e2e#82 댓글](https://github.com/minjunkim-labs/baseline-e2e/issues/82#issuecomment-7432558060)과 앞선 댓글들에 있다. 2026-12-05).
 
 ```bash
 python3 -I - /root /home/claude <<'PY'
@@ -223,6 +223,8 @@ for home in sys.argv[1:]:
     json.dump(data, open(target, "w"), indent=2)
 PY
 ```
+
+시험에서 setup과 두 스레드는 `root`(`HOME=/root`)로 돌았다(근거: 위 #82 댓글). `/home/claude`는 예비다. 스레드가 다른 사용자로 돌면 그 사용자의 `~/.claude` 소유자를 확인한다.
 
 - 이 방법은 문서에 없는 동작에 기댄다. 공식 문서는 내 기기의 `~/.claude/settings.json`을 클라우드가 읽지 않는다고만 말하고(「Settings in cloud sessions」, 2026-12-05 확인), setup script가 컨테이너 안에 쓴 사용자 설정 파일을 읽는지는 말하지 않는다. 2026-12-05 시험에서는 읽었지만 Claude Code 업데이트로 조용히 멈출 수 있다. Claude Code나 환경이 바뀐 뒤에는 쓰기 전에 T4를 다시 확인한다(프로젝트 스레드에서 빈 시험용 라벨에 `gh api -X DELETE`를 시도해 거부되는지 본다).
 - 훅은 이 방법으로 메우지 못한다고 본다. 위 script는 deny만 옮긴다. 코어 훅 명령은 `${CLAUDE_PROJECT_DIR}/.claude/hooks/`를 쓰는데, 스레드는 저장소 상위 폴더에서 시작하는 것으로 보인다(dproj282 관찰). 공식 문서의 "Not run"은 저장소 settings의 훅만 말하고 사용자 설정에 옮긴 훅은 말하지 않는다. 직접 시험하지는 않았다.
