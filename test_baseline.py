@@ -4541,10 +4541,15 @@ class AllowEnqueueHookTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):  # a git without GIT_NO_LAZY_FETCH is still blocked
             self.git(*show, env={"GIT_ALLOW_PROTOCOL": "none"})
         self.assertFalse(marker.exists())
-        self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"))
+        log, env = self.traced_git()
+        self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env))
         self.assertEqual(self.hook("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md",
-                                   argv=["--sha256", hashlib.sha256(b"print('y')\n").hexdigest()]), "allow")  # rev-parse reads no object
+                                   argv=["--sha256", hashlib.sha256(b"print('y')\n").hexdigest()], env=env), "allow")  # rev-parse reads no object
         self.assertFalse(marker.exists())
+        calls = log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(calls)
+        for call in calls:  # each variable alone blocks it on some git, so every call has both
+            self.assertTrue(call.startswith("1|none|"), call)
 
     def test_git_variables_that_could_change_what_git_reads_mean_no_answer(self):
         self.git_repo()
@@ -4562,6 +4567,37 @@ class AllowEnqueueHookTests(unittest.TestCase):
             self.assertEqual(self.hook(command, env=ok), "allow", command)
         self.assertEqual(self.hook(env={"GIT_DIR": str(other / ".git")}), "allow")  # the local copy needs no git
 
+    def traced_git(self):
+        """(log, env): with env the hook's git writes GIT_NO_LAZY_FETCH|GIT_ALLOW_PROTOCOL|args to log, then runs."""
+        log, folder = Path(self.tmp.name) / "git.log", Path(self.tmp.name) / "bin"
+        folder.mkdir(exist_ok=True)
+        real = shutil.which("git", path=self.CLEAN.get("PATH"))
+        (folder / "git").write_text(f"#!/bin/sh\nprintf '%s|%s|%s\\n' \"${{GIT_NO_LAZY_FETCH-}}\" \"${{GIT_ALLOW_PROTOCOL-}}\" "
+                                    f"\"$*\" >> '{log}'\nexec '{real}' \"$@\"\n", encoding="utf-8")
+        (folder / "git").chmod(0o755)
+        return log, {"PATH": f"{folder}{os.pathsep}{self.CLEAN.get('PATH', '')}"}
+
+    def shown(self, log):
+        return [call for call in log.read_text(encoding="utf-8").splitlines() if " show " in f" {call.split('|', 2)[2]} "]
+
+    def test_origin_main_path_that_is_not_a_blob_means_no_answer_without_show(self):
+        self.git_repo()
+        log, env = self.traced_git()
+        commit = self.git("rev-parse", "HEAD")
+
+        def tree(line):
+            return subprocess.run(["git", "mktree"], cwd=self.repo, input=line + "\n", check=True, capture_output=True,
+                                  text=True, env=self.CLEAN).stdout.strip()
+        for mode, kind, sha in (("040000", "tree", self.git("rev-parse", "HEAD^{tree}")), ("160000", "commit", commit)):
+            folder = tree(f"{mode} {kind} {sha}\tbaseline.py")  # .baseline/baseline.py is a tree, then a gitlink
+            root = tree(f"040000 tree {folder}\t.baseline")
+            self.git("update-ref", "refs/remotes/origin/main", self.git("commit-tree", root, "-m", mode))
+            self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env), mode)
+            self.assertEqual(self.shown(log), [], mode)
+        self.git("update-ref", "refs/remotes/origin/main", commit)
+        self.assertEqual(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env), "allow")
+        self.assertEqual(len(self.shown(log)), 1)  # the tracer sees show when the path is a blob
+
     def test_copy_over_the_size_limit_is_not_hashed(self):
         big = b"#" * (4 << 20) + b"\n"
         argv = ["--sha256", hashlib.sha256(big).hexdigest()]
@@ -4569,8 +4605,10 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertIsNone(self.hook(argv=argv))
         self.git_repo()
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        log, env = self.traced_git()
         self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check",
-                                    argv=argv))
+                                    argv=argv, env=env))
+        self.assertEqual(self.shown(log), [])  # the size is checked before the bytes are read
 
     def test_review_file_without_git_says_nothing(self):
         (self.repo / ".git").mkdir()

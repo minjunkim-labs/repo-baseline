@@ -87,9 +87,11 @@ def subcommand(command):
 def git(cwd, *args):
     """stdout of git in cwd. Any failure or a slow git raises, and the hook says nothing.
 
-    The folder and its git config are the agent's, and that config can name programs for git to run. The options and
-    variables here turn off the ones `rev-parse` and `show` can reach: fsmonitor, hooks, the pager, and the fetch a
-    partial clone makes for a missing object (GIT_NO_LAZY_FETCH, and GIT_ALLOW_PROTOCOL=none for a git without it).
+    The folder and its git config are the agent's, and that config can name programs for git to run. The hook calls
+    `rev-parse --git-path`, `cat-file -t`, `cat-file -s` and `show` of an object `cat-file -t` called a blob. The
+    options and variables here turn off the programs we know those calls can reach: fsmonitor, hooks, the pager,
+    and the fetch a partial clone makes for a missing object (GIT_NO_LAZY_FETCH, and
+    GIT_ALLOW_PROTOCOL=none for a git without it). This is a list of known keys, not a sandbox.
     The user's global config stays. A GIT_* variable outside GIT_ENV_OK could make the shell's git in the allowed
     command read another repository or other objects, so the hook gives no answer then; it cannot see what the
     shell profile adds.
@@ -98,7 +100,8 @@ def git(cwd, *args):
         raise ValueError("GIT_* in the environment")
     env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1",
                GIT_PAGER="cat", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
-    return subprocess.run(["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
+    return subprocess.run(["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+                           "-c", "log.showSignature=false", *args],
                           cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True).stdout
 
 
@@ -118,6 +121,9 @@ def allowed(event, want):
     if name is None:
         return None
     if command.startswith(MAIN):
+        # The allowed command must print one file's bytes, and only a blob is that.
+        if git(cwd, "--no-replace-objects", "cat-file", "-t", MAIN_COPY[-1]) != b"blob\n":
+            return None
         if int(git(cwd, "--no-replace-objects", "cat-file", "-s", MAIN_COPY[-1])) > LIMIT:
             return None
         code = git(cwd, *MAIN_COPY[1:])  # the same command the shell runs, in the same folder
