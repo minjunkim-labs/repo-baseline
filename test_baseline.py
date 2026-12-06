@@ -2731,7 +2731,7 @@ class EnqueueTests(unittest.TestCase):
         code, out = self.enqueue(gh)
         self.assertEqual(code, 1, out)
         self.assertIn("해결하지 않은 리뷰 스레드 2개(스레드 첫 댓글 id: 5, 7)", out)
-        self.assertIn("review-report <PR> --file <파일> --thread 5=<판정>", out)
+        self.assertIn("review-report <PR> --file <git rev-parse --git-path baseline-review.md가 출력한 경로> --thread 5=<판정>", out)
         self.assertNotIn("6", out.split("스레드 첫 댓글 id:")[1].split(")")[0])
 
     def test_a_missing_or_stale_review_field_points_at_review_report(self):
@@ -4494,6 +4494,21 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertEqual(self.hook(base + str(review), cwd=tree), "allow")
         for path in (".git/baseline-review.md", str(self.repo / ".git/baseline-review.md")):  # .git is a file there
             self.assertIsNone(self.hook(base + path, cwd=tree), path)
+
+    def test_git_calls_do_not_run_programs_from_the_repository_config(self):
+        self.git_repo()
+        marker = Path(self.tmp.name) / "ran"
+        script = Path(self.tmp.name) / "monitor.sh"
+        script.write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+        script.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(script))
+        self.git("status")
+        self.assertTrue(marker.exists())  # the fixture runs the program for git itself
+        marker.unlink()
+        for command in ("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md",
+                        "python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"):
+            self.assertEqual(self.hook(command), "allow", command)
+        self.assertFalse(marker.exists())
 
     def test_review_file_without_git_says_nothing(self):
         (self.repo / ".git").mkdir()

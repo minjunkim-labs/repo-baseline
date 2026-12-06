@@ -82,9 +82,15 @@ def subcommand(command):
 
 
 def git(cwd, *args):
-    """stdout of git in cwd. Any failure or a slow git raises, and the hook says nothing."""
-    return subprocess.run(["git", *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
-                          timeout=5, check=True).stdout
+    """stdout of git in cwd. Any failure or a slow git raises, and the hook says nothing.
+
+    The folder is the agent's: its git config must not make git run a program, and GIT_* from the environment
+    must not point git at another repository. The user's global config stays.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", GIT_PAGER="cat")
+    return subprocess.run(["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
+                          cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True).stdout
 
 
 def review_file(cwd, file):

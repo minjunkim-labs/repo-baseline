@@ -68,7 +68,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "ee60ed42440aeec6e3c49487d1f905c7c86d409237841f9e7f081355934d25d8"},
     ".github/pull_request_template.md": {"sha256": "0c168d073a08ad09b32eb77cc1f70b4b374d628cde0d83189f4a9199ab6ae7da"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "9e6091030b6661d860f0d67d8a9a07920d388d4de79df4a61a927d28fb49e72a"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "097e519be9ce4aef3a320bffb1e57cb5adec669843c6b6a208fdc824074b8082"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -2339,7 +2339,7 @@ def cmd_review_status(args):
     for cid, path, line, login, url in threads:
         print(f"  댓글 {cid} {show(path)}:{line} {show(login)} {url}".rstrip())
     if threads:
-        left.append("열린 스레드가 있다. 판정마다 `review-report <PR> --file <파일> --thread "
+        left.append("열린 스레드가 있다. 판정마다 `review-report <PR> --file <git rev-parse --git-path baseline-review.md가 출력한 경로> --thread "
                     f"{threads[0][0]}=<판정>`(판정한 스레드마다 `--thread`를 더한다)으로 답하고 해결한다")
     if grade == "문서":
         print("Review 칸: 문서 등급이라 필요 없다")
@@ -2764,7 +2764,7 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
         ids = [str(t["comments"]["nodes"][0]["databaseId"]) for t in threads["nodes"] if not t["isResolved"] and t["comments"]["nodes"]]
         problems.append(f"해결하지 않은 리뷰 스레드 {open_threads}개" + (
             f"(스레드 첫 댓글 id: {', '.join(ids)}). 지적마다 수용·거절·범위 밖 이슈 중 하나로 판정해 "
-            f"`review-report <PR> --file <파일> --thread {ids[0]}=<판정>`으로 답하고 해결한다. 자세한 목록은 `review-status <PR>`" if ids else ""))
+            f"`review-report <PR> --file <git rev-parse --git-path baseline-review.md가 출력한 경로> --thread {ids[0]}=<판정>`으로 답하고 해결한다. 자세한 목록은 `review-status <PR>`" if ids else ""))
     problems += body_problems(pr["body"], report)
     problems += ci_problems(repo, report["head"], required_checks(repo, report["base_branch"]))
     if notes is not None:
