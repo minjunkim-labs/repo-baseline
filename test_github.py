@@ -595,7 +595,7 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("차이 없음: owner/repo", out)
         # Written out, not b.LABELS: a label dropped from the constant must fail here.
         self.assertEqual({label["name"] for label in server.labels} - {"bug"},
-                         {"needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix", "wayfinder:map",
+                         {"needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix", "career-evidence", "wayfinder:map",
                           "wayfinder:research", "wayfinder:prototype", "wayfinder:grilling", "wayfinder:task"})
         self.assertIn({"name": "bug", "color": "d73a4a", "description": "Something isn't working"}, server.labels)
 

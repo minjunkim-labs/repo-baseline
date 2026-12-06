@@ -2250,7 +2250,10 @@ class EnqueueTests(unittest.TestCase):
         self.assertRefused(gh, "Summary의 「완료 기준:」 칸이 비어 있다")
         code, out = self.enqueue(gh)
         self.assertIn("Evidence의 「실행 확인:」 칸이 비어 있다", out)
+        self.assertIn("커리어 근거의 「왜 이 문제인가」·「버린 선택지」·「AI가 틀린 곳과 잡은 방법」·「측정 조건(결과 수치 포함)」 칸이 비어 있다", out)
         gh.body = template.replace("완료 기준:", "완료 기준: x", 1).replace("실행 확인:", "실행 확인: 없음: 문서뿐", 1)
+        self.assertRefused(gh, "커리어 근거의")  # the other two fields are filled; the career section is still blank
+        gh.body = gh.body.replace("왜 이 문제인가:", "왜 이 문제인가: 해당 없음", 1)
         self.assertQueued(gh)
         gh = self.gh(grade=None)  # an easy PR still needs every field filled
         gh.body = template
@@ -2268,6 +2271,18 @@ class EnqueueTests(unittest.TestCase):
         for name in ("upgrade", "Dependabot"):
             self.assertEqual(b.body_problems(gh.body, {"reasons": [f"{name} 예외"]}), [])
         self.assertEqual(len(b.body_problems(gh.body, {"reasons": ["민감한 경로"]})), 2)
+
+    def test_career_section_needs_all_four_lines_or_해당_없음_first_and_a_body_without_it_passes(self):
+        import baseline as b
+        names = ("왜 이 문제인가", "버린 선택지", "AI가 틀린 곳과 잡은 방법", "측정 조건(결과 수치 포함)")
+        def problems(career):
+            body = "## Summary\n완료 기준: x\n## Evidence\n실행 확인: x\n" + career
+            return b.body_problems(body, {"reasons": ["민감한 경로"]})
+        self.assertEqual(problems(""), [])  # opened before the section existed
+        self.assertEqual(problems("## 커리어 근거\n" + "".join(f"{n}: x\n" for n in names)), [])
+        self.assertEqual(problems("## 커리어 근거\n왜 이 문제인가: 해당 없음\n버린 선택지:\n"), [])
+        self.assertEqual(len(problems("## 커리어 근거\n왜 이 문제인가:\n버린 선택지: 해당 없음\n")), 1)  # only the first line may say it
+        self.assertIn("「버린 선택지」", problems("## 커리어 근거\n왜 이 문제인가: x\n버린 선택지:\n" + "".join(f"{n}: x\n" for n in names[2:]))[0])
 
     def test_two_grade_lines_are_refused_not_read_as_blank(self):
         gh = self.gh({"docs/a.md": b"a\n"})

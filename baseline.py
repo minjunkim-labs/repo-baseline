@@ -67,7 +67,7 @@ MANAGED = {
     "AGENTS.md": {"block_sha256": "4b589d3be7a7e89e8dbe999de4de234a6d2a4632403ba860113edc6bf62d02c6"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "ee60ed42440aeec6e3c49487d1f905c7c86d409237841f9e7f081355934d25d8"},
-    ".github/pull_request_template.md": {"sha256": "0c168d073a08ad09b32eb77cc1f70b4b374d628cde0d83189f4a9199ab6ae7da"},
+    ".github/pull_request_template.md": {"sha256": "cda79d2aadda12bdce3faae14f937145bf99c2827058335286c820ffa04bbdda"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "b228ae63cc232c6bea2098d6a25951f5d6a9f23d633d9d282988c5337088d820"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
@@ -2738,8 +2738,17 @@ def body_problems(body, report):
             if line.startswith(f"{name}:"):
                 return bool(line[len(name) + 1:].strip()) or (i + 1 < len(lines) and re.match(r"(?:[-*]|\d+[.)]) ", lines[i + 1]))
         return False
-    return [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
-            if not filled(section((body or "").encode("utf-8"), where), name)]
+    problems = [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
+                if not filled(section((body or "").encode("utf-8"), where), name)]
+    career = section((body or "").encode("utf-8"), "커리어 근거")
+    names = ("왜 이 문제인가", "버린 선택지", "AI가 틀린 곳과 잡은 방법", "측정 조건(결과 수치 포함)")
+    # The section is new in v2.11: a body without it (opened before the upgrade) passes. A blank one, or one with any line blank unless
+    # the first says `해당 없음`, does not.
+    blank = [name for name in names if not filled(career, name)]
+    if career and blank and not any(line.startswith(f"{names[0]}: 해당 없음") for line in career):
+        problems.append(f"PR 본문 커리어 근거의 {'·'.join(f'「{n}」' for n in blank)} 칸이 비어 있다. "
+                        f"이력서·포트폴리오에 쓸 일이 아니면 「{names[0]}:」에 `해당 없음`만 쓴다")
+    return problems
 
 
 def late_external_reviews(repo, number, pr, reviews):
@@ -4203,6 +4212,7 @@ LABELS = (
     {"name": "ready-for-agent", "color": "0e8a16", "description": "범위와 완료 기준이 정해져 에이전트가 시작할 수 있다"},
     {"name": "ready-for-human", "color": "fbca04", "description": "사람이 해야 한다"},
     {"name": "wontfix", "color": "ffffff", "description": "하지 않는다"},
+    {"name": "career-evidence", "color": "1d76db", "description": "이력서·포트폴리오 근거가 될 PR (본문 「커리어 근거」)"},
     # The wayfinder skill files maps and tickets with these; `gh issue create --label` fails on a missing one.
     {"name": "wayfinder:map", "color": "5319e7", "description": "wayfinder 지도(결정과 남은 안개)"},
     {"name": "wayfinder:research", "color": "c5def5", "description": "wayfinder 티켓: 조사"},
