@@ -116,4 +116,4 @@ python3 -I .baseline/baseline.py check
 - ops를 켰으면 `docs/agents/ops.md`를 새 판의 문구로 다시 쓰고 `뺀 도구:` 줄과 이유는 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. 이 동작이 없는 옛 사본이 upgrade를 돌리면 이 파일은 그대로라서, 새 판 문구로 손으로 고친다. 그 PR은 upgrade 예외가 아니다.
 - `.claude/settings.json`은 훅 고정값을 바꾸고, v1 ask 다섯 줄을 지우고, 빠진 코어 deny 줄을 더한다. 옛 사본이 upgrade를 돌려 `check`가 settings.json을 지적하면 `python3 -I .baseline/baseline.py fix-settings`를 돌린다.
 - 지금 판과 새 판 사이 태그의 릴리스 노트([docs/releases/](releases/))에서 소비 레포가 손으로 옮길 일을 한다.
-- 관리 바이트와 `upgrade`가 다시 쓴 `docs/agents/ops.md`만 바꾼 PR은 `review-preflight`가 upgrade 예외로 쉬움으로 본다. 손으로 다른 파일을 고쳤으면 그 파일로 등급이 정해진다.
+- 관리 바이트와 `upgrade`가 다시 쓴 `docs/agents/ops.md`만 바꾼 PR은 `review-preflight`가 upgrade 예외로 쉬움으로 본다. 손으로 다른 파일도 고쳤으면 upgrade 예외가 아니고 `.baseline/` 때문에 어려움이다.
