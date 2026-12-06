@@ -1239,8 +1239,9 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
     def test_permissions_are_minimal_and_nothing_is_checked_out(self):
         self.assertIn("\npermissions: {}\n", self.code)
         self.assertIn("    permissions:\n      actions: read ", self.code)
+        self.assertIn("\n      checks: read ", self.code)
         self.assertIn("\n      pull-requests: write ", self.code)
-        for word in ("contents:", "issues:", "id-token:", "checks:", "statuses:"):
+        for word in ("contents:", "issues:", "id-token:", "statuses:", "checks: write"):
             self.assertNotIn(word, self.code)
         self.assertNotIn("uses:", self.code)
 
@@ -1249,7 +1250,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         for name in ("GH_TOKEN", "REPO", "PR", "BASE", "REASON"):
             self.assertIn(f"          {name}: ${{{{", self.code)
 
-    def run_script(self, reason, runs, jobs, fail_api=False, merged_after=None):
+    def run_script(self, reason, runs, jobs, fail_api=False, merged_after=None, annotations=None):
         """Run the step's script against a fake `gh`; the comment body it posted, or None.
 
         merged_after: the PR reads as merged from that PR read on (GitHub dequeues a PR just before it merges it)."""
@@ -1259,7 +1260,9 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
             pages = jobs if jobs and isinstance(jobs[0], list) else [jobs]  # a list of pages: `--paginate` output
             (tmp / "jobs.json").write_text(json.dumps({"jobs": pages[0]}), encoding="utf-8")
             (tmp / "all-jobs.json").write_text("".join(json.dumps({"jobs": page}) for page in pages), encoding="utf-8")
+            (tmp / "annotations.json").write_text(json.dumps(annotations or []), encoding="utf-8")
             list_runs = "exit 1" if fail_api else f'cat "{tmp}/runs.json"'
+            read_notes = "exit 1" if annotations is None else f'echo "$2" >> "{tmp}/notes-read"; cat "{tmp}/annotations.json"'
             read_pr = "exit 1" if fail_api else (
                 f'echo x >> "{tmp}/reads"; [ "$(wc -l < "{tmp}/reads")" -ge {merged_after or 99} ] && echo true || echo false')
             gh = tmp / "gh"
@@ -1270,6 +1273,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
                 f'  repos/o/r/actions/runs/*/jobs*) case " $* " in *" --paginate "*) cat "{tmp}/all-jobs.json" ;;'
                 f' *) cat "{tmp}/jobs.json" ;; esac ;;\n'
                 f"  repos/o/r/actions/runs?*) {list_runs} ;;\n"
+                f"  repos/o/r/check-runs/*/annotations*) {read_notes} ;;\n"
                 f"  repos/o/r/pulls/7) {read_pr} ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n", encoding="utf-8")
@@ -1280,6 +1284,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
                    "PR": "7", "BASE": "main", "REASON": reason}
             subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.step["run"]], env=env, cwd=tmp, check=True)
             posted = tmp / "posted"
+            self.notes_read = (tmp / "notes-read").read_text(encoding="utf-8") if (tmp / "notes-read").exists() else ""
             return posted.read_text(encoding="utf-8") if posted.exists() else None
 
     def test_no_comment_when_the_pr_merges_right_after_leaving_the_queue(self):
@@ -1323,6 +1328,36 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         self.assertIn(f"- [{'b' * 100}…](u2): failure", body)  # sanitized first, then cut, with the marker
         self.assertNotIn("b" * 101, body)
         self.assertIn(f"- [{'검' * 100}…](u3): failure", body)  # counts characters, not bytes
+
+    def test_failed_jobs_show_their_first_error_lines_neutralized(self):
+        runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
+                 "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
+        jobs = [{"name": "policy", "conclusion": "failure", "html_url": "u1",
+                 "check_run_url": "https://api.github.com/repos/o/r/check-runs/41"},
+                {"name": "odd", "conclusion": "failure", "html_url": "u2", "check_run_url": "https://x/check-runs/4;id"},
+                {"name": "lint", "conclusion": "success", "html_url": "u3",
+                 "check_run_url": "https://api.github.com/repos/o/r/check-runs/43"}]
+        def note(message, level="failure"):
+            return {"annotation_level": level, "message": message}
+        annotations = [note("Process completed with exit code 1."), note("a warning", "warning"),
+                       note("PR #7 본문 Review 칸에 「리뷰한 head:」 SHA가 없습니다."),
+                       note("hi @owner `x` <img src=y>\n\tline2  "), note("   "), note("c" * 250), note("fourth")]
+        body = self.run_script("CI_FAILURE", runs, jobs, annotations=annotations)
+        self.assertEqual(self.notes_read, "repos/o/r/check-runs/41/annotations?per_page=50\n")  # only a safe id of a failed job
+        self.assertIn("- [policy](u1): failure\n"
+                      "  - `PR #7 본문 Review 칸에 「리뷰한 head:」 SHA가 없습니다.`\n"
+                      "  - `hi @owner x <img src=y> line2`\n"  # one line, no backticks, inside a code span
+                      f"  - `{'c' * 200}…`\n"
+                      "- [odd](u2): failure\n", body)
+        for word in ("Process completed", "a warning", "fourth", "lint"):
+            self.assertNotIn(word, body)
+
+    def test_annotation_error_still_lists_the_job(self):
+        runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
+                 "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
+        jobs = [{"name": "test", "conclusion": "failure", "html_url": "u1", "check_run_url": "https://x/check-runs/5"}]
+        body = self.run_script("CI_FAILURE", runs, jobs)  # no annotations: the fake API fails
+        self.assertIn("실패한 job:\n- [test](u1): failure\n\n", body)
 
     def test_api_error_still_posts_the_sanitized_reason(self):
         body = self.run_script("MANUAL`$(id)\n<b>", [], [], fail_api=True)
