@@ -1,4 +1,5 @@
 """baseline.py v2 tests. The seam is the command line: init a temporary repo, then run the copy in .baseline/."""
+import ast
 import hashlib
 import json
 import os
@@ -161,6 +162,13 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(b.pin_settings(own, "2" * 64), own)
         managed = b'"${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"'
         self.assertIn(b"2" * 64, b.pin_settings(managed, "2" * 64))
+        self.assertEqual(b.pin_settings(own, "2" * 64, "o/r"), own)
+        repo = b.pin_settings(managed, "2" * 64, "o/r")
+        self.assertTrue(repo.endswith(b"2" * 64 + b'", "--repo", "o/r"'), repo)
+        for origin in ("o/s", "O/R", None):  # an existing --repo stays whatever origin says now
+            self.assertEqual(b.pin_settings(repo, "3" * 64, origin), repo.replace(b"2" * 64, b"3" * 64), origin)
+        settings = json.loads(b.core_files(b.DEFAULT_COMMANDS, "o/r")[".claude/settings.json"])
+        self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-2:], ["--repo", "o/r"])  # one per line
         # a trailing comment after the check command is still the check step
         self.assertTrue(b.CI_CHECK.fullmatch("      - run: python3 -I .baseline/baseline.py check  # 관리 검사"))
 
@@ -1223,6 +1231,8 @@ class FakeGitHub:
     def run(self, argv, **kwargs):
         from urllib.parse import unquote, urlsplit
         self.calls.append(list(argv))
+        if argv[:4] == ["git", "remote", "get-url", "origin"]:  # the clone of o/r
+            return subprocess.CompletedProcess(argv, 0, "https://github.com/o/r.git\n", "")
         if argv[:2] != ["gh", "api"]:
             return subprocess.CompletedProcess(argv, 1, b"", b"not gh api")
         if argv[2] == "graphql":
@@ -1978,7 +1988,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
         self.assertFalse(extra.exists())
         pin = self.b.sha256(self.after_source).encode()
-        self.assertIn(pin, (self.repo / ".claude/settings.json").read_bytes())
+        hook = json.loads((self.repo / ".claude/settings.json").read_bytes())["args"]
+        self.assertEqual(hook[-4:], ["--sha256", pin.decode(), "--repo", "o/r"])  # origin, as the hook compares it
         recorded = json.loads((self.repo / ".baseline/baseline.json").read_bytes())
         self.assertEqual((recorded["version"], recorded["profiles"], recorded["managed"]),
                          ("2.0.1", ["keep"], self.after_managed))
@@ -4338,6 +4349,29 @@ class SettingsFixTests(unittest.TestCase):
         self.assertEqual(fix.returncode, 2, fix.stdout)
         self.assertIn("ask·deny가 목록이 아니다", fix.stderr)
         self.assertIn("손으로 고친다", cli("check", script=copy, cwd=repo).stderr)
+
+    def test_check_names_a_missing_repo_and_fix_settings_fills_it_from_origin_once(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        git = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+        git("init", "-q")
+        self.assertEqual(cli("init", repo).returncode, 0)  # no origin yet: no --repo
+        settings, copy = repo / ".claude/settings.json", repo / ".baseline/baseline.py"
+        self.assertNotIn(b"--repo", settings.read_bytes())
+        self.assertNotIn("--repo", cli("check", script=copy, cwd=repo).stderr)  # nothing to pin yet
+        self.assertIn("--repo를 채우지 못했다", cli("fix-settings", script=copy, cwd=repo).stderr)
+        git("remote", "add", "origin", "https://github.com/o/r.git")
+        check = cli("check", script=copy, cwd=repo)
+        self.assertIn("--repo가 없어", check.stderr)
+        self.assertIn("fix-settings", check.stderr)
+        self.assertEqual(cli("fix-settings", script=copy, cwd=repo).returncode, 0)
+        args = json.loads(settings.read_bytes())["hooks"]["PreToolUse"][0]["hooks"][0]["args"]
+        self.assertEqual(args[-2:], ["--repo", "o/r"])
+        self.assertNotIn("settings.json", cli("check", script=copy, cwd=repo).stderr)
+        git("remote", "set-url", "origin", "https://github.com/x/y.git")
+        cli("fix-settings", script=copy, cwd=repo)
+        self.assertEqual(json.loads(settings.read_bytes())["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], "o/r")
         big = {"permissions": {"ask": ["Bash(gh api *-X*)"], "deny": ["x" * (self.b.MAX_READ - 300)]}}
         settings.write_bytes(self.b.dump_json(big))  # readable now, too big once the deny lines are added
         fix = cli("fix-settings", script=copy, cwd=repo)
@@ -4350,6 +4384,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     """The PreToolUse hook gets the event JSON on stdin and the pinned sha256 in argv, as settings.json gives it."""
     COMMAND = "python3 -I .baseline/baseline.py enqueue 7 " + HEAD
     HOOK = ROOT / "core/.claude/hooks/allow_enqueue.py"
+    REPO = "acme/app"
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -4357,6 +4392,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
         (self.repo / ".baseline").mkdir(parents=True)
         (self.repo / ".baseline/baseline.py").write_bytes((ROOT / "baseline.py").read_bytes())
         self.pinned = hashlib.sha256((ROOT / "baseline.py").read_bytes()).hexdigest()
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", f"https://github.com/{self.REPO}.git")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -4366,7 +4403,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def hook(self, command=COMMAND, cwd=None, tool="Bash", argv=None, env=None):
         event = {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(cwd or self.repo),
                  "permission_mode": "default", "hook_event_name": "PreToolUse"}
-        result = subprocess.run([sys.executable, "-I", str(self.HOOK), *(argv or ["--sha256", self.pinned])],
+        result = subprocess.run([sys.executable, "-I", str(self.HOOK), *(argv or ["--sha256", self.pinned, "--repo", self.REPO])],
                                 input=json.dumps(event), capture_output=True, text=True, env=dict(self.CLEAN, **(env or {})))
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] if result.stdout else None
@@ -4376,7 +4413,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_allow_tells_the_session_with_additional_context(self):
         event = {"tool_name": "Bash", "tool_input": {"command": self.COMMAND}, "cwd": str(self.repo)}
-        out = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned], input=json.dumps(event),
+        out = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned, "--repo", self.REPO],
+                             input=json.dumps(event),
                              capture_output=True, text=True).stdout
         context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
         self.assertIn(self.pinned[:12], context)
@@ -4436,6 +4474,44 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertIsNone(self.hook(cwd=self.tmp.name))  # no copy there
         for argv in ([], ["--sha256"], ["--sha256", "x" * 64], ["--sha", self.pinned]):
             self.assertIsNone(self.hook(argv=argv or ["--x"]), argv)
+
+    def test_hook_and_baseline_read_origin_with_the_same_pattern(self):
+        import baseline as b
+        hook = re.search(r'^GITHUB_REMOTE = re\.compile\((r".*")\)$', self.HOOK.read_text(encoding="utf-8"), re.M)
+        self.assertEqual(ast.literal_eval(hook.group(1)), b.GITHUB_REMOTE.pattern)
+
+    def test_a_command_with_a_pr_needs_origin_to_be_the_pinned_repository(self):
+        commands = (self.COMMAND, "python3 -I .baseline/baseline.py review-report 7 --remote origin --thread 5=x",
+                    "python3 -I .baseline/baseline.py cross-review 7", "python3 -I .baseline/baseline.py bot-review 7")
+        for url in (f"git@github.com:{self.REPO}.git", "https://github.com/ACME/App", f"ssh://git@github.com/{self.REPO}"):
+            self.git("remote", "set-url", "origin", url)
+            for command in commands:
+                self.assertEqual(self.hook(command), "allow", (url, command))
+        for url in ("https://github.com/someone/app.git", "https://github.com/acme/app2.git", "https://gitlab.com/x/y.git",
+                    "/tmp/elsewhere"):
+            self.git("remote", "set-url", "origin", url)
+            for command in commands:
+                self.assertIsNone(self.hook(command), (url, command))
+            self.assertEqual(self.hook("python3 -I .baseline/baseline.py check"), "allow")  # no PR, no repository
+        self.git("remote", "set-url", "origin", f"https://github.com/{self.REPO}.git")
+        self.git("config", "url.https://github.com/someone/.insteadOf", "https://github.com/acme/")
+        self.assertIsNone(self.hook())  # what get-url gives, as baseline.py reads it
+        self.git("config", "--unset", "url.https://github.com/someone/.insteadOf")
+        system = Path(self.tmp.name) / "system.gitconfig"
+        system.write_text("[url \"https://github.com/someone/\"]\n\tinsteadOf = https://github.com/acme/\n", encoding="utf-8")
+        import baseline as b
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_SYSTEM": str(system)}):
+            self.assertEqual(self.git("remote", "get-url", "origin", env={"GIT_CONFIG_SYSTEM": str(system)}),
+                             "https://github.com/someone/app.git")  # the fixture: plain git reads it
+            self.assertEqual(b.remote_repo(cwd=self.repo)[0], self.REPO)  # baseline.py does not, like the hook
+        self.git("remote", "remove", "origin")
+        self.assertIsNone(self.hook())
+        self.git("remote", "add", "origin", f"https://github.com/{self.REPO}.git")
+        for argv in (["--sha256", self.pinned], ["--sha256", self.pinned, "--repo", "acme"],
+                     ["--sha256", self.pinned, "--repo", "someone/app"], ["--sha256", self.pinned, "--repo", self.REPO, "x"]):
+            self.assertIsNone(self.hook(argv=argv), argv)
+        self.assertEqual(self.hook(), "allow")
 
     def test_says_nothing_for_a_symlinked_copy(self):
         real = self.repo / "real.py"
@@ -4529,9 +4605,9 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         blob = self.git("rev-parse", "HEAD:.baseline/baseline.py")
         (self.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
-        for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
-                           ("remote.origin.url", str(self.repo)), ("remote.origin.promisor", "true"),
-                           ("remote.origin.uploadpack", str(script)), ("protocol.file.allow", "always")):
+        for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "lazy"),
+                           ("remote.lazy.url", str(self.repo)), ("remote.lazy.promisor", "true"),
+                           ("remote.lazy.uploadpack", str(script)), ("protocol.file.allow", "always")):
             self.git("config", key, value)
         show = ("cat-file", "-s", "origin/main:.baseline/baseline.py")
         with self.assertRaises(subprocess.CalledProcessError):
@@ -4544,7 +4620,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
         log, env = self.traced_git()
         self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env))
         self.assertEqual(self.hook("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md",
-                                   argv=["--sha256", hashlib.sha256(b"print('y')\n").hexdigest()], env=env), "allow")  # rev-parse reads no object
+                                   argv=["--sha256", hashlib.sha256(b"print('y')\n").hexdigest(), "--repo", self.REPO],
+                                   env=env), "allow")  # rev-parse reads no object
         self.assertFalse(marker.exists())
         calls = log.read_text(encoding="utf-8").splitlines()
         self.assertTrue(calls)
@@ -4565,7 +4642,9 @@ class AllowEnqueueHookTests(unittest.TestCase):
         ok = {"GIT_EDITOR": "true", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": "t"}
         for command in (main, review):
             self.assertEqual(self.hook(command, env=ok), "allow", command)
-        self.assertEqual(self.hook(env={"GIT_DIR": str(other / ".git")}), "allow")  # the local copy needs no git
+        check = "python3 -I .baseline/baseline.py check"
+        self.assertEqual(self.hook(check, env={"GIT_DIR": str(other / ".git")}), "allow")  # no PR: the local copy needs no git
+        self.assertIsNone(self.hook(env={"GIT_DIR": str(other / ".git")}))  # a PR reads origin with git
 
     def traced_git(self):
         """(log, env): with env the hook's git writes GIT_NO_LAZY_FETCH|GIT_ALLOW_PROTOCOL|args to log, then runs."""
@@ -4600,7 +4679,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_copy_over_the_size_limit_is_not_hashed(self):
         big = b"#" * (4 << 20) + b"\n"
-        argv = ["--sha256", hashlib.sha256(big).hexdigest()]
+        argv = ["--sha256", hashlib.sha256(big).hexdigest(), "--repo", self.REPO]
         (self.repo / ".baseline/baseline.py").write_bytes(big)
         self.assertIsNone(self.hook(argv=argv))
         self.git_repo()
@@ -4611,6 +4690,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertEqual(self.shown(log), [])  # the size is checked before the bytes are read
 
     def test_review_file_without_git_says_nothing(self):
+        shutil.rmtree(self.repo / ".git")
         (self.repo / ".git").mkdir()
         (self.repo / ".git/baseline-review.md").write_text("x", encoding="utf-8")  # not a repository: git fails
         self.assertIsNone(self.hook("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md"))
@@ -4651,7 +4731,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"))
 
     def test_bad_input_says_nothing(self):
-        result = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned],
+        result = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned, "--repo", self.REPO],
                                 input="not json", capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout), (0, ""))
 

@@ -68,7 +68,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "ee60ed42440aeec6e3c49487d1f905c7c86d409237841f9e7f081355934d25d8"},
     ".github/pull_request_template.md": {"sha256": "0c168d073a08ad09b32eb77cc1f70b4b374d628cde0d83189f4a9199ab6ae7da"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "34cbfa4d95abb6c8579f8e43ba2d6ffa79f4de1e6b265249d26f8b38bf41af68"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "b228ae63cc232c6bea2098d6a25951f5d6a9f23d633d9d282988c5337088d820"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -514,14 +514,16 @@ def load_commands(root):
     return commands, problems
 
 
-def core_files(commands):
-    """Every file init writes, keyed by repo path. core/ must sit next to this script."""
+def core_files(commands, repo=None):
+    """Every file init writes, keyed by repo path; repo is the origin repository the hook is pinned to.
+    core/ must sit next to this script."""
     core = Path(__file__).resolve().parent / "core"
     files = {p.relative_to(core).as_posix(): p.read_bytes() for p in sorted(core.rglob("*")) if p.is_file()}
     files.update({rel: source(rel).read_bytes() for rel in MANAGED if rel.startswith(SKILLS)})
     files[".baseline/baseline.py"] = Path(__file__).read_bytes()
     # core/ holds a placeholder pin, so a change to this script never has to touch core/.claude/settings.json.
-    files[".claude/settings.json"] = pin_settings(files[".claude/settings.json"], sha256(files[".baseline/baseline.py"]))
+    files[".claude/settings.json"] = pin_settings(files[".claude/settings.json"], sha256(files[".baseline/baseline.py"]),
+                                                repo)
     files[".baseline/commands.json"] = dump_json(commands)
     files[".baseline/baseline.json"] = dump_json({"version": VERSION, "profiles": [], "managed": MANAGED})
     return files
@@ -567,7 +569,7 @@ def need_core(command, target):
 def cmd_init(args):
     target = Path(args.path)
     need_core("init", target)
-    files = core_files(DEFAULT_COMMANDS)
+    files = core_files(DEFAULT_COMMANDS, remote_repo(cwd=target)[0])
     links = symlinks(target, (*files, ".gitignore", ".agents"))
     if links:
         sys.exit("init: symlink는 따라가지 않는다: " + ", ".join(links))
@@ -777,7 +779,7 @@ def migrate_plan(target):
     blocks, notes, writes = [], [], {}
     if (target / ".baseline").exists() or (target / ".baseline").is_symlink():
         return [".baseline/: 이미 v2다. upgrade로 판을 올린다"], notes, writes, None
-    files = core_files(DEFAULT_COMMANDS)
+    files = core_files(DEFAULT_COMMANDS, remote_repo(cwd=target)[0])
     links = symlinks(target, (*files, ".gitignore"))
     if links:
         hint = ". CLAUDE.md는 지우면 migrate가 `@AGENTS.md` 파일로 만든다" if any(
@@ -884,7 +886,7 @@ def migrate_plan(target):
             blocks.append(f"{rel}: 프로젝트 내용이 있다. 덮어쓰면 잃으니 손으로 옮기거나 지운 뒤 다시 migrate한다")
         else:
             notes.append(f"{rel}: 이미 있어 둔다. core/{rel}과 손으로 합친다"
-                         + ("(훅의 --sha256은 .baseline/baseline.py의 해시와 같아야 한다)" if rel == ".claude/settings.json" else ""))
+                         + ("(훅의 --sha256은 .baseline/baseline.py의 해시, --repo는 origin의 owner/name이어야 한다)" if rel == ".claude/settings.json" else ""))
     blocks += [f"{rel}: 쓸 내용이 {MAX_READ}바이트를 넘는다. check가 읽지 못하니 줄인 뒤 다시 migrate한다"
                for rel, data in writes.items() if len(data) > MAX_READ]
     for rel in ("AGENTS.md", "REVIEW.md"):
@@ -1449,11 +1451,18 @@ def pristine_block_file(rel, version, want):
     return data
 
 # Only the managed hook's pin: a project hook with the same arguments keeps its own hash (#299).
-PIN = re.compile(rb'("\$\{CLAUDE_PROJECT_DIR\}/\.claude/hooks/allow_enqueue\.py",\s*"--sha256",\s*")[0-9a-f]{64}"')
+PIN = re.compile(rb'("\$\{CLAUDE_PROJECT_DIR\}/\.claude/hooks/allow_enqueue\.py",(\s*)"--sha256",\s*")[0-9a-f]{64}"'
+                 rb'(,\s*"--repo",\s*"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")?')
 
 
-def pin_settings(data, pin):
-    return PIN.sub(b'\\g<1>' + pin.encode() + b'"', data)
+def pin_settings(data, pin, repo=None):
+    """The managed hook pinned to pin. An existing --repo stays: the origin is the agent's to change, so it only
+    fills a missing one (owner/name), and the diff shows it."""
+    def sub(match):
+        tail = match.group(3) or (b"" if repo is None else
+                                  b"," + match.group(2) + b'"--repo",' + match.group(2) + b'"' + repo.encode() + b'"')
+        return match.group(1) + pin.encode() + b'"' + tail
+    return PIN.sub(sub, data)
 
 
 def unique_keys(pairs):
@@ -1468,11 +1477,11 @@ def load_settings(data):
     return json.loads(data, object_pairs_hook=unique_keys)
 
 
-def settings_fix(data, pin, deny):
+def settings_fix(data, pin, deny, repo=None):
     """settings.json with the hook pinned to pin, OLD_ASK dropped and the missing deny lines added at the end.
     Rewritten as dump_json only when a rule changes. ValueError when the file is not an object whose
     permissions is an object with list ask and deny: a person fixes that, no rule is guessed."""
-    data = pin_settings(data, pin)
+    data = pin_settings(data, pin, repo)
     obj = load_settings(data)
     if not isinstance(obj, dict):
         raise ValueError("JSON 객체가 아니다")
@@ -1491,15 +1500,15 @@ def settings_fix(data, pin, deny):
     return dump_json(obj)
 
 
-def upgraded_settings(data, pin, deny):
+def upgraded_settings(data, pin, deny, repo=None):
     """What upgrade writes and upgrade_problem expects: settings_fix with the tag's CORE_DENY, or only the
     pin when the tag has none or the file is malformed (check then names the problem)."""
     if isinstance(deny, tuple):
         try:
-            return settings_fix(data, pin, deny)
+            return settings_fix(data, pin, deny, repo)
         except ValueError:
             pass
-    return pin_settings(data, pin)
+    return pin_settings(data, pin, repo)
 
 
 def settings_problems(root):
@@ -1525,6 +1534,9 @@ def settings_problems(root):
     missing = [rule for rule in CORE_DENY if rule not in deny]
     if missing:
         problems.append(f"{rel}: 코어 deny 줄이 없다: {', '.join(missing)}. {fix}")
+    data = read_file(root, rel)
+    if PIN.search(data) and not any(m.group(3) for m in PIN.finditer(data)) and remote_repo(cwd=root)[0]:
+        problems.append(f"{rel}: 허용 훅에 --repo가 없어 훅이 아무 명령도 허용하지 않는다. {fix}")
     return problems
 
 
@@ -1533,10 +1545,13 @@ def cmd_fix_settings(args):
     rel = ".claude/settings.json"
     try:
         data = read_file(root, rel)
-        new = settings_fix(data, sha256(read_file(root, ".baseline/baseline.py")), CORE_DENY)
+        new = settings_fix(data, sha256(read_file(root, ".baseline/baseline.py")), CORE_DENY, remote_repo(cwd=root)[0])
     except (OSError, ValueError) as error:
         print(f"fix-settings: {rel}: {error}", file=sys.stderr)
         return 2
+    if not any(m.group(3) for m in PIN.finditer(new)) and PIN.search(new):
+        print(f"fix-settings: {rel}: origin이 GitHub 저장소가 아니라 허용 훅의 --repo를 채우지 못했다. "
+              "훅은 아무 명령도 허용하지 않는다. origin을 고친 뒤 다시 돌린다", file=sys.stderr)
     if new == data:
         print(f"fix-settings: {rel}: 바꿀 것이 없다")
         return 0
@@ -1544,7 +1559,7 @@ def cmd_fix_settings(args):
         print(f"fix-settings: {rel}: 쓸 내용이 {MAX_READ}바이트를 넘어 쓰지 않는다", file=sys.stderr)
         return 2
     replace_file(root / rel, new)
-    print(f"fix-settings: {rel}: v1 ask 줄을 지우고 빠진 코어 deny 줄을 더했다. diff를 읽고 커밋한다")
+    print(f"fix-settings: {rel}: 훅 고정값을 맞추고 v1 ask 줄과 빠진 코어 deny 줄을 고쳤다. diff를 읽고 커밋한다")
     return 0
 
 
@@ -1662,7 +1677,7 @@ def upgrade(root, tag_name):
     if touch_settings:  # the tag's CORE_DENY: rules this copy does not know yet still arrive
         deny = embedded_assign(source, "CORE_DENY")
         local = read_file(root, settings)
-        writes[settings] = upgraded_settings(local, sha256(source), deny)
+        writes[settings] = upgraded_settings(local, sha256(source), deny, remote_repo(cwd=root)[0])
     big = sorted(rel for rel, data in writes.items() if len(data) > MAX_READ)
     if big:  # check could not read them
         raise OSError(f"쓸 내용이 {MAX_READ}바이트를 넘는다: " + ", ".join(big))
@@ -1701,9 +1716,9 @@ def cmd_upgrade(args):
         return 2
 
 
-def upgrade_problem(paths, old, new):
+def upgrade_problem(paths, old, new, repo=None):
     """None when every changed path holds the bytes recorded by the baseline tag that the PR's
-    baseline.json names. old/new read a path at base/head."""
+    baseline.json names. old/new read a path at base/head; repo is the base repository, as upgrade pins it."""
     try:
         before, after = json.loads(old(".baseline/baseline.json") or b""), json.loads(new(".baseline/baseline.json") or b"")
     except ValueError:
@@ -1737,7 +1752,7 @@ def upgrade_problem(paths, old, new):
             same = data == want[path]
         elif path == ".claude/settings.json" and data is not None and old(path) is not None:
             deny = embedded_assign(source, "CORE_DENY")
-            same = data == upgraded_settings(old(path), sha256(source), deny)
+            same = data == upgraded_settings(old(path), sha256(source), deny, repo)
         elif path in managed and data is not None and kind_of(path, managed) != "seed_sha256":
             (kind, hash_), = managed[path].items()
             if kind == "prefix_sha256":
@@ -1830,17 +1845,32 @@ def dependabot_problem(repo, pr, fork, files):
     return None
 
 
+# The same pattern is in core/.claude/hooks/allow_enqueue.py: keep the two in step.
+GITHUB_REMOTE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+
+def remote_repo(remote="origin", cwd=None):
+    """(owner/name of the GitHub repository the remote names or None, its URL).
+    No system git config, as the allow hook reads it: the two must see the same URL."""
+    try:
+        url = subprocess.run(["git", "remote", "get-url", remote], cwd=cwd, capture_output=True, text=True,
+                             env=dict(os.environ, GIT_CONFIG_NOSYSTEM="1"), timeout=15).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+    match = GITHUB_REMOTE.search(url)
+    return (match.group(1) if match else None), url
+
+
 def pr_target(pr, remote):
     match = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)/?", pr)
     if match:
         return match.group(1), match.group(2)
     if not pr.isdigit():
         raise ValueError("PR은 번호나 https://github.com/<owner>/<repo>/pull/<번호>다")
-    url = subprocess.run(["git", "remote", "get-url", remote], capture_output=True, text=True).stdout.strip()
-    match = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url)
-    if not match:
+    repo, url = remote_repo(remote)
+    if not repo:
         raise ValueError(f"remote {remote}가 GitHub 저장소가 아니다: {url!r}")
-    return match.group(1), pr
+    return repo, pr
 
 
 def preflight(repo, number, remote):
@@ -1914,7 +1944,7 @@ def preflight(repo, number, remote):
             reasons.append("「민감한 파일」 경로를 지웠다: REVIEW.md")
         exceptions = []
         if reasons and ".baseline/baseline.json" in paths:
-            exceptions.append(("upgrade", upgrade_problem(paths, old, new)))
+            exceptions.append(("upgrade", upgrade_problem(paths, old, new, repo)))
         if reasons and pr["user"]["login"] == BOT:
             exceptions.append(("Dependabot", dependabot_problem(repo, pr, fork, files)))
         passed = [name for name, problem in exceptions if problem is None and not links]
