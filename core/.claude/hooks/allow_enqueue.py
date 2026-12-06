@@ -49,6 +49,9 @@ FLAGS = {"--json", "--dry-run"}  # every other option takes one value
 OPTIONS = {"--remote", "--file", "--thread", "--exception", "--app", "--effort", "--implementer", "--why"}
 # Words, spaces, quotes, URL punctuation and Korean prose marks: bash, zsh and shlex split these the same way.
 SAFE = re.compile(r"[\w '\".,:/=@+%\-·「」—…]*")
+# GIT_* that change no repository, object or config git reads: anything else in the environment means no answer.
+GIT_ENV_OK = re.compile(r"GIT_(EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|ASKPASS|(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE))")
+LIMIT = 4 << 20  # bytes of baseline.py the hook hashes; the real copy is far smaller
 REVIEW_FILE = "baseline-review.md"  # `git rev-parse --git-path` of it is the one file `review-report --file` may read
 
 
@@ -84,11 +87,17 @@ def subcommand(command):
 def git(cwd, *args):
     """stdout of git in cwd. Any failure or a slow git raises, and the hook says nothing.
 
-    The folder is the agent's: its git config must not make git run a program, and GIT_* from the environment
-    must not point git at another repository. The user's global config stays.
+    The folder and its git config are the agent's, and that config can name programs for git to run. The options and
+    variables here turn off the ones `rev-parse` and `show` can reach: fsmonitor, hooks, the pager, and the fetch a
+    partial clone makes for a missing object (GIT_NO_LAZY_FETCH, and GIT_ALLOW_PROTOCOL=none for a git without it).
+    The user's global config stays. A GIT_* variable outside GIT_ENV_OK could make the shell's git in the allowed
+    command read another repository or other objects, so the hook gives no answer then; it cannot see what the
+    shell profile adds.
     """
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", GIT_PAGER="cat")
+    if any(k.startswith("GIT_") and not GIT_ENV_OK.fullmatch(k) for k in os.environ):
+        raise ValueError("GIT_* in the environment")
+    env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_PAGER="cat", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
     return subprocess.run(["git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args],
                           cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True).stdout
 
@@ -109,6 +118,8 @@ def allowed(event, want):
     if name is None:
         return None
     if command.startswith(MAIN):
+        if int(git(cwd, "--no-replace-objects", "cat-file", "-s", MAIN_COPY[-1])) > LIMIT:
+            return None
         code = git(cwd, *MAIN_COPY[1:])  # the same command the shell runs, in the same folder
     else:
         folder = os.path.join(cwd, ".baseline")
@@ -116,8 +127,8 @@ def allowed(event, want):
         if os.path.islink(folder) or os.path.islink(copy):
             return None
         with open(copy, "rb") as f:
-            code = f.read()
-    if hashlib.sha256(code).hexdigest() != want:
+            code = f.read(LIMIT + 1)
+    if len(code) > LIMIT or hashlib.sha256(code).hexdigest() != want:
         return None
     return name if file is None or review_file(cwd, file) else None
 
