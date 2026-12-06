@@ -1,1 +1,0 @@
-- `merge-queue-dequeued.yml`을 쓰는 소비 레포는 `github/merge-queue-dequeued.yml`을 `.github/workflows/`로 다시 복사한다. 댓글이 실패한 job마다 오류 줄(check run annotation)을 앞에서 3개까지 보인다. 권한 `checks: read`가 늘어 이 PR은 어려움이고 소유자가 병합한다.

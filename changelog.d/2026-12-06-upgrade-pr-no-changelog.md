@@ -1,1 +1,0 @@
-- 이 저장소 `AGENTS.md`의 changelog 규칙에서 `upgrade` PR을 뺐다. 소비 레포가 옮길 일은 없다.
