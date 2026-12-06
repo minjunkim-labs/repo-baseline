@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -67,7 +68,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "ee60ed42440aeec6e3c49487d1f905c7c86d409237841f9e7f081355934d25d8"},
     ".github/pull_request_template.md": {"sha256": "0c168d073a08ad09b32eb77cc1f70b4b374d628cde0d83189f4a9199ab6ae7da"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "b3924b2642cedf0c69d9d47516baa1ac4465add6939beec83d499cce1201d0f0"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "9e6091030b6661d860f0d67d8a9a07920d388d4de79df4a61a927d28fb49e72a"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -3103,6 +3104,16 @@ def exception_problems(repo, text, head, given, grade):
     return problems, resolved
 
 
+def read_report(path):
+    """The text of a regular file with one link, checked on the open descriptor: a symlink or hard link could be another file."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ValueError(f"--file은 링크가 하나인 일반 파일이어야 한다: {path}")
+        return f.read().decode("utf-8")
+
+
 def cmd_review_report(args):
     """Write the `## Review` section last: thread replies and resolutions first, so the report is the latest record."""
     try:
@@ -3122,8 +3133,7 @@ def cmd_review_report(args):
             if args.file == "-":  # stdin: no temporary file (mktemp fails under the macOS sandbox)
                 text = sys.stdin.buffer.read().decode("utf-8")
             else:
-                with open(args.file, encoding="utf-8") as f:
-                    text = f.read()
+                text = read_report(args.file)
             text = re.sub(r"\A\s*## Review[ \t]*\n", "", text)
         judged = []
         for item in args.thread:
@@ -4915,7 +4925,8 @@ def main(argv=None):
     sub.add_parser("enqueue-comment", help="enqueue workflow가 부른다: `/enqueue <SHA>` 댓글 이벤트를 읽고 큐에 넣고 답한다")
     report_parser = sub.add_parser("review-report", help="스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸만 바꾼다")
     report_parser.add_argument("pr", help="PR URL 또는 번호")
-    report_parser.add_argument("--file", help="Review 칸의 줄(「리뷰한 head:」「등급:」「남은 지적:」 등). -면 stdin에서 읽는다")
+    report_parser.add_argument("--file", help="Review 칸의 줄(「리뷰한 head:」「등급:」「남은 지적:」 등). -면 stdin에서 읽는다. "
+                               "에이전트는 `git rev-parse --git-path baseline-review.md`가 가리키는 파일을 준다(POLICY §5)")
     report_parser.add_argument("--exception", action="append", default=[], metavar="SHA=까닭",
                                help="어려움 PR의 리뷰한 head 뒤 커밋과 다시 리뷰하지 않는 까닭(POLICY §5, 여러 번). "
                                     "리뷰어가 쓴 칸은 두고 `재리뷰 예외:` 줄만 더한다. --file과 함께 쓰지 않는다")
