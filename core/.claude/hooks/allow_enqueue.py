@@ -94,7 +94,7 @@ def git(cwd, *args):
     """stdout of git in cwd. Any failure or a slow git raises, and the hook says nothing.
 
     The folder and its git config are the agent's, and that config can name programs for git to run. The hook calls
-    `rev-parse --git-path`, `cat-file -t`, `cat-file -s` and `show` of an object `cat-file -t` called a blob. The
+    `remote get-url origin`, `rev-parse --git-path`, `cat-file -t`, `cat-file -s` and `show` of an object `cat-file -t` called a blob. The
     options and variables here turn off the programs we know those calls can reach: fsmonitor, hooks, the pager,
     and the fetch a partial clone makes for a missing object (GIT_NO_LAZY_FETCH, and
     GIT_ALLOW_PROTOCOL=none for a git without it). This is a list of known keys, not a sandbox.

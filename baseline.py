@@ -68,7 +68,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "ee60ed42440aeec6e3c49487d1f905c7c86d409237841f9e7f081355934d25d8"},
     ".github/pull_request_template.md": {"sha256": "0c168d073a08ad09b32eb77cc1f70b4b374d628cde0d83189f4a9199ab6ae7da"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "ca2f938fa1ac11068b81284f47ac9b1c6f8003732f3998db5b6a8bcae72c25e9"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "b228ae63cc232c6bea2098d6a25951f5d6a9f23d633d9d282988c5337088d820"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -1456,11 +1456,11 @@ PIN = re.compile(rb'("\$\{CLAUDE_PROJECT_DIR\}/\.claude/hooks/allow_enqueue\.py"
 
 
 def pin_settings(data, pin, repo=None):
-    """The managed hook pinned to pin and, when repo is given, to that origin repository (owner/name).
-    Without repo an existing --repo stays."""
+    """The managed hook pinned to pin. An existing --repo stays: the origin is the agent's to change, so it only
+    fills a missing one (owner/name), and the diff shows it."""
     def sub(match):
-        tail = (match.group(3) or b"") if repo is None else \
-            b"," + match.group(2) + b'"--repo",' + match.group(2) + b'"' + repo.encode() + b'"'
+        tail = match.group(3) or (b"" if repo is None else
+                                  b"," + match.group(2) + b'"--repo",' + match.group(2) + b'"' + repo.encode() + b'"')
         return match.group(1) + pin.encode() + b'"' + tail
     return PIN.sub(sub, data)
 
@@ -1534,6 +1534,9 @@ def settings_problems(root):
     missing = [rule for rule in CORE_DENY if rule not in deny]
     if missing:
         problems.append(f"{rel}: 코어 deny 줄이 없다: {', '.join(missing)}. {fix}")
+    data = read_file(root, rel)
+    if PIN.search(data) and not any(m.group(3) for m in PIN.finditer(data)) and remote_repo(cwd=root)[0]:
+        problems.append(f"{rel}: 허용 훅에 --repo가 없어 훅이 아무 명령도 허용하지 않는다. {fix}")
     return problems
 
 
@@ -1546,6 +1549,9 @@ def cmd_fix_settings(args):
     except (OSError, ValueError) as error:
         print(f"fix-settings: {rel}: {error}", file=sys.stderr)
         return 2
+    if not any(m.group(3) for m in PIN.finditer(new)) and PIN.search(new):
+        print(f"fix-settings: {rel}: origin이 GitHub 저장소가 아니라 허용 훅의 --repo를 채우지 못했다. "
+              "훅은 아무 명령도 허용하지 않는다. origin을 고친 뒤 다시 돌린다", file=sys.stderr)
     if new == data:
         print(f"fix-settings: {rel}: 바꿀 것이 없다")
         return 0

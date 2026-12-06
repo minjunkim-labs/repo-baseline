@@ -1,4 +1,5 @@
 """baseline.py v2 tests. The seam is the command line: init a temporary repo, then run the copy in .baseline/."""
+import ast
 import hashlib
 import json
 import os
@@ -164,8 +165,8 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(b.pin_settings(own, "2" * 64, "o/r"), own)
         repo = b.pin_settings(managed, "2" * 64, "o/r")
         self.assertTrue(repo.endswith(b"2" * 64 + b'", "--repo", "o/r"'), repo)
-        self.assertEqual(b.pin_settings(repo, "3" * 64, "o/s"), managed.replace(b"1" * 64, b"3" * 64) + b', "--repo", "o/s"')
-        self.assertEqual(b.pin_settings(repo, "3" * 64), repo.replace(b"2" * 64, b"3" * 64))  # no origin: --repo stays
+        for origin in ("o/s", "O/R", None):  # an existing --repo stays whatever origin says now
+            self.assertEqual(b.pin_settings(repo, "3" * 64, origin), repo.replace(b"2" * 64, b"3" * 64), origin)
         settings = json.loads(b.core_files(b.DEFAULT_COMMANDS, "o/r")[".claude/settings.json"])
         self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-2:], ["--repo", "o/r"])  # one per line
         # a trailing comment after the check command is still the check step
@@ -4348,6 +4349,29 @@ class SettingsFixTests(unittest.TestCase):
         self.assertEqual(fix.returncode, 2, fix.stdout)
         self.assertIn("ask·deny가 목록이 아니다", fix.stderr)
         self.assertIn("손으로 고친다", cli("check", script=copy, cwd=repo).stderr)
+
+    def test_check_names_a_missing_repo_and_fix_settings_fills_it_from_origin_once(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        git = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+        git("init", "-q")
+        self.assertEqual(cli("init", repo).returncode, 0)  # no origin yet: no --repo
+        settings, copy = repo / ".claude/settings.json", repo / ".baseline/baseline.py"
+        self.assertNotIn(b"--repo", settings.read_bytes())
+        self.assertNotIn("--repo", cli("check", script=copy, cwd=repo).stderr)  # nothing to pin yet
+        self.assertIn("--repo를 채우지 못했다", cli("fix-settings", script=copy, cwd=repo).stderr)
+        git("remote", "add", "origin", "https://github.com/o/r.git")
+        check = cli("check", script=copy, cwd=repo)
+        self.assertIn("--repo가 없어", check.stderr)
+        self.assertIn("fix-settings", check.stderr)
+        self.assertEqual(cli("fix-settings", script=copy, cwd=repo).returncode, 0)
+        args = json.loads(settings.read_bytes())["hooks"]["PreToolUse"][0]["hooks"][0]["args"]
+        self.assertEqual(args[-2:], ["--repo", "o/r"])
+        self.assertNotIn("settings.json", cli("check", script=copy, cwd=repo).stderr)
+        git("remote", "set-url", "origin", "https://github.com/x/y.git")
+        cli("fix-settings", script=copy, cwd=repo)
+        self.assertEqual(json.loads(settings.read_bytes())["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], "o/r")
         big = {"permissions": {"ask": ["Bash(gh api *-X*)"], "deny": ["x" * (self.b.MAX_READ - 300)]}}
         settings.write_bytes(self.b.dump_json(big))  # readable now, too big once the deny lines are added
         fix = cli("fix-settings", script=copy, cwd=repo)
@@ -4450,6 +4474,11 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertIsNone(self.hook(cwd=self.tmp.name))  # no copy there
         for argv in ([], ["--sha256"], ["--sha256", "x" * 64], ["--sha", self.pinned]):
             self.assertIsNone(self.hook(argv=argv or ["--x"]), argv)
+
+    def test_hook_and_baseline_read_origin_with_the_same_pattern(self):
+        import baseline as b
+        hook = re.search(r'^GITHUB_REMOTE = re\.compile\((r".*")\)$', self.HOOK.read_text(encoding="utf-8"), re.M)
+        self.assertEqual(ast.literal_eval(hook.group(1)), b.GITHUB_REMOTE.pattern)
 
     def test_a_command_with_a_pr_needs_origin_to_be_the_pinned_repository(self):
         commands = (self.COMMAND, "python3 -I .baseline/baseline.py review-report 7 --remote origin --thread 5=x",
