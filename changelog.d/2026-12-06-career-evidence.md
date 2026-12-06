@@ -1,1 +1,0 @@
-- PR 템플릿에 「커리어 근거」 네 줄(왜 이 문제인가·버린 선택지·AI가 틀린 곳과 잡은 방법·측정 조건)을 더하고 `career-evidence` 라벨을 기준 라벨에 넣었다. `enqueue`·`review-status`는 이 섹션이 있는데 비었으면(첫 줄 `해당 없음`이면 통과) 거부한다. 판을 올린 뒤 `github apply`를 못 돌리는 레포(예: 비공개 career)는 라벨을 손으로 만든다: `gh label create career-evidence -c 1d76db`.
