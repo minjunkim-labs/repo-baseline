@@ -2731,7 +2731,7 @@ class EnqueueTests(unittest.TestCase):
         code, out = self.enqueue(gh)
         self.assertEqual(code, 1, out)
         self.assertIn("해결하지 않은 리뷰 스레드 2개(스레드 첫 댓글 id: 5, 7)", out)
-        self.assertIn("review-report <PR> --file <파일> --thread 5=<판정>", out)
+        self.assertIn("review-report <PR> --file <git rev-parse --git-path baseline-review.md가 출력한 경로> --thread 5=<판정>", out)
         self.assertNotIn("6", out.split("스레드 첫 댓글 id:")[1].split(")")[0])
 
     def test_a_missing_or_stale_review_field_points_at_review_report(self):
@@ -3984,6 +3984,34 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn("\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
 
+    def test_crlf_file_reads_like_lf(self):
+        gh = self.gh()
+        code, out = self.report(gh, ("## Review\n" + self.SECTION.format(head=HEAD, left="없음")).replace("\n", "\r\n"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
+
+    def test_file_that_is_a_symlink_or_a_hard_link_is_not_read(self):
+        import baseline as b
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp, "real.md")
+            real.write_text("## Review\n" + self.SECTION.format(head=HEAD, left="없음"), encoding="utf-8")
+            Path(tmp, "link.md").symlink_to(real)
+            os.link(real, Path(tmp, "hard.md"))
+            for name in ("link.md", "hard.md", "real.md"):
+                gh, out = self.gh(), StringIO()
+                with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
+                        redirect_stdout(out), redirect_stderr(out):
+                    code = b.main(["review-report", PR_URL, "--file", str(Path(tmp, name))])
+                self.assertEqual((code, gh.writes), (2, []), name)  # real.md has two links once hard.md exists
+            Path(tmp, "hard.md").unlink()
+            gh, out = self.gh(), StringIO()
+            with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
+                    redirect_stdout(out), redirect_stderr(out):
+                self.assertEqual(b.main(["review-report", PR_URL, "--file", str(real)]), 0, out.getvalue())
+
     def test_local_run_after_a_cloud_run_that_could_not_resolve_finishes_without_answering_again(self):
         gh = self.gh()
         gh.failing.add("repos/o/r/pulls/7/ccr/comments/5/resolve")  # the proxy route refused
@@ -4333,11 +4361,13 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def hook(self, command=COMMAND, cwd=None, tool="Bash", argv=None):
+    CLEAN = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}  # the caller's repository stays out
+
+    def hook(self, command=COMMAND, cwd=None, tool="Bash", argv=None, env=None):
         event = {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(cwd or self.repo),
                  "permission_mode": "default", "hook_event_name": "PreToolUse"}
         result = subprocess.run([sys.executable, "-I", str(self.HOOK), *(argv or ["--sha256", self.pinned])],
-                                input=json.dumps(event), capture_output=True, text=True)
+                                input=json.dumps(event), capture_output=True, text=True, env=dict(self.CLEAN, **(env or {})))
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] if result.stdout else None
 
@@ -4375,7 +4405,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_allows_the_read_and_comment_commands_in_plain_words(self):
         base = "python3 -I .baseline/baseline.py "
         for rest in ("check", "budget", "review-preflight 7", "review-report 7 --thread 5='수용·고쳤다 「x」 — 끝…'", "review-preflight 12 --json",
-                     "review-status 7 --remote origin", "bot-review 7", "review-report 7 --file -",
+                     "review-status 7 --remote origin", "bot-review 7",
                      f"review-report 7 --exception {HEAD}='문서만 고쳤다' --thread 5='수용: 고쳤다'",
                      "cross-review 7 --app codex --why \"Claude가 구현해 OpenAI로 본다\" --dry-run"):
             self.assertEqual(self.hook(base + rest), "allow", rest)
@@ -4385,7 +4415,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         for rest in ("run test", "run check", "doctor", "github apply", "github plan", "upgrade v2.8.5", "migrate .", "init .", "fix-settings", "skills-bump",
                      "unlabel 7 x", "enqueue-comment", "check; true", "check && true", "check | sh", "check > out",
                      "check\ntrue", "review-status 7 `id`", "review-status \"$(id)\"", "review-status $X", "check &",
-                     "review-report 7 --file .env", "review-report 7 --file=-", "review-report 7 --fi -",
+                     "review-report 7 --file .env", "review-report 7 --file -", "review-report 7 --file=-", "review-report 7 --fi -",
                      "review-report 7 --file", "review-report 7 --file - < x", "review-status 7 --remote=origin",
                      "check --help", "review-status 7 \\; id", "review-status 7 *", "review-status 7 ~/x",
                      "review-status 7 =id", "review-status '7", "doctor (", "check\ttrue", ""):
@@ -4412,6 +4442,213 @@ class AllowEnqueueHookTests(unittest.TestCase):
         (self.repo / ".baseline/baseline.py").rename(real)
         (self.repo / ".baseline/baseline.py").symlink_to(real)
         self.assertIsNone(self.hook())
+
+    def git(self, *args, cwd=None, env=None):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd or self.repo,
+                              check=True, capture_output=True, text=True, env=dict(self.CLEAN, **(env or {}))).stdout.strip()
+
+    def git_repo(self):
+        """self.repo as a git repository whose origin/main has the pinned baseline.py and a written review file."""
+        self.git("init", "-q", "-b", "main")
+        self.git("add", ".baseline/baseline.py")
+        self.git("commit", "-qm", "x")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        review = Path(self.repo, self.git("rev-parse", "--git-path", "baseline-review.md"))
+        review.write_text("리뷰한 head: x\n", encoding="utf-8")
+        return review
+
+    def test_review_report_reads_only_the_review_file_of_the_git_directory(self):
+        review = self.git_repo()
+        base = "python3 -I .baseline/baseline.py review-report 7 --thread 5=x --file "
+        for path in (".git/baseline-review.md", "./.git//baseline-review.md", str(review)):
+            self.assertEqual(self.hook(base + path), "allow", path)
+        (self.repo / "baseline-review.md").write_text("x", encoding="utf-8")
+        (self.repo / "sub").mkdir()
+        for path in ("baseline-review.md", ".git/config", "sub/../.git/config", ".git/../baseline-review.md",
+                     "/etc/hosts", ".GIT/baseline-review.md"):
+            self.assertIsNone(self.hook(base + path), path)
+        # A ".." through a symlinked folder resolves elsewhere: realpath, not the spelling, decides.
+        other = Path(self.tmp.name) / "other"
+        (other / ".git").mkdir(parents=True)
+        (other / ".git/baseline-review.md").write_text("x", encoding="utf-8")
+        (other / "inner").mkdir()
+        (self.repo / "link").symlink_to(other / "inner")
+        self.assertIsNone(self.hook(base + "link/../.git/baseline-review.md"))
+        self.assertEqual(self.hook(base + "sub/../.git/baseline-review.md"), "allow")
+        review.unlink()
+        self.assertIsNone(self.hook(base + ".git/baseline-review.md"))  # nothing to read
+
+    def test_review_file_that_is_a_symlink_or_a_hard_link_is_refused(self):
+        review = self.git_repo()
+        secret = self.repo / "secret"
+        secret.write_text("x", encoding="utf-8")
+        base = "python3 -I .baseline/baseline.py review-report 7 --file "
+        review.unlink()
+        review.symlink_to(secret)
+        for path in (".git/baseline-review.md", str(secret), "secret"):
+            self.assertIsNone(self.hook(base + path), path)
+        review.unlink()
+        os.link(secret, review)
+        self.assertIsNone(self.hook(base + ".git/baseline-review.md"))
+
+    def test_review_file_of_a_linked_worktree_is_its_own(self):
+        self.git_repo()
+        tree = Path(self.tmp.name) / "wt"
+        self.git("worktree", "add", "-q", "--detach", str(tree))
+        review = Path(self.git("rev-parse", "--git-path", "baseline-review.md", cwd=tree))
+        self.assertTrue(review.is_absolute())
+        review.write_text("x", encoding="utf-8")
+        base = "python3 -I .baseline/baseline.py review-report 7 --file "
+        self.assertEqual(self.hook(base + str(review), cwd=tree), "allow")
+        for path in (".git/baseline-review.md", str(self.repo / ".git/baseline-review.md")):  # .git is a file there
+            self.assertIsNone(self.hook(base + path, cwd=tree), path)
+
+    def test_git_calls_do_not_run_programs_from_the_repository_config(self):
+        self.git_repo()
+        marker = Path(self.tmp.name) / "ran"
+        script = Path(self.tmp.name) / "monitor.sh"
+        script.write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+        script.chmod(0o755)
+        self.git("config", "core.fsmonitor", str(script))
+        self.git("status")
+        self.assertTrue(marker.exists())  # the fixture runs the program for git itself
+        marker.unlink()
+        for command in ("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md",
+                        "python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"):
+            self.assertEqual(self.hook(command), "allow", command)
+        self.assertFalse(marker.exists())
+
+    def test_git_calls_do_not_fetch_a_missing_object_of_a_partial_clone(self):
+        self.git_repo()
+        marker = Path(self.tmp.name) / "ran"
+        script = Path(self.tmp.name) / "upload.sh"
+        script.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n", encoding="utf-8")
+        script.chmod(0o755)
+        (self.repo / ".baseline/baseline.py").write_bytes(b"print('y')\n")
+        self.git("commit", "-qam", "y")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        blob = self.git("rev-parse", "HEAD:.baseline/baseline.py")
+        (self.repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"),
+                           ("remote.origin.url", str(self.repo)), ("remote.origin.promisor", "true"),
+                           ("remote.origin.uploadpack", str(script)), ("protocol.file.allow", "always")):
+            self.git("config", key, value)
+        show = ("cat-file", "-s", "origin/main:.baseline/baseline.py")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git(*show)
+        self.assertTrue(marker.exists())  # the fixture: plain git runs the program to fetch the blob
+        marker.unlink()
+        with self.assertRaises(subprocess.CalledProcessError):  # a git without GIT_NO_LAZY_FETCH is still blocked
+            self.git(*show, env={"GIT_ALLOW_PROTOCOL": "none"})
+        self.assertFalse(marker.exists())
+        log, env = self.traced_git()
+        self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env))
+        self.assertEqual(self.hook("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md",
+                                   argv=["--sha256", hashlib.sha256(b"print('y')\n").hexdigest()], env=env), "allow")  # rev-parse reads no object
+        self.assertFalse(marker.exists())
+        calls = log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(calls)
+        for call in calls:  # each variable alone blocks it on some git, so every call has both
+            self.assertTrue(call.startswith("1|none|"), call)
+
+    def test_git_variables_that_could_change_what_git_reads_mean_no_answer(self):
+        self.git_repo()
+        other = Path(self.tmp.name) / "other"
+        self.git("init", "-q", str(other))
+        main = "python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"
+        review = "python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md"
+        for env in ({"GIT_DIR": str(other / ".git")}, {"GIT_OBJECT_DIRECTORY": str(other / ".git/objects")},
+                    {"GIT_CONFIG_GLOBAL": "/dev/null"}, {"GIT_CONFIG_COUNT": "0"}, {"GIT_REPLACE_REF_BASE": "refs/x/"},
+                    {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(other / ".git/objects")}, {"GIT_SOMETHING_NEW": "1"}):
+            for command in (main, review):
+                self.assertIsNone(self.hook(command, env=env), (env, command))
+        ok = {"GIT_EDITOR": "true", "GIT_PAGER": "cat", "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": "t"}
+        for command in (main, review):
+            self.assertEqual(self.hook(command, env=ok), "allow", command)
+        self.assertEqual(self.hook(env={"GIT_DIR": str(other / ".git")}), "allow")  # the local copy needs no git
+
+    def traced_git(self):
+        """(log, env): with env the hook's git writes GIT_NO_LAZY_FETCH|GIT_ALLOW_PROTOCOL|args to log, then runs."""
+        log, folder = Path(self.tmp.name) / "git.log", Path(self.tmp.name) / "bin"
+        folder.mkdir(exist_ok=True)
+        real = shutil.which("git", path=self.CLEAN.get("PATH"))
+        (folder / "git").write_text(f"#!/bin/sh\nprintf '%s|%s|%s\\n' \"${{GIT_NO_LAZY_FETCH-}}\" \"${{GIT_ALLOW_PROTOCOL-}}\" "
+                                    f"\"$*\" >> '{log}'\nexec '{real}' \"$@\"\n", encoding="utf-8")
+        (folder / "git").chmod(0o755)
+        return log, {"PATH": f"{folder}{os.pathsep}{self.CLEAN.get('PATH', '')}"}
+
+    def shown(self, log):
+        return [call for call in log.read_text(encoding="utf-8").splitlines() if " show " in f" {call.split('|', 2)[2]} "]
+
+    def test_origin_main_path_that_is_not_a_blob_means_no_answer_without_show(self):
+        self.git_repo()
+        log, env = self.traced_git()
+        commit = self.git("rev-parse", "HEAD")
+
+        def tree(line):
+            return subprocess.run(["git", "mktree"], cwd=self.repo, input=line + "\n", check=True, capture_output=True,
+                                  text=True, env=self.CLEAN).stdout.strip()
+        for mode, kind, sha in (("040000", "tree", self.git("rev-parse", "HEAD^{tree}")), ("160000", "commit", commit)):
+            folder = tree(f"{mode} {kind} {sha}\tbaseline.py")  # .baseline/baseline.py is a tree, then a gitlink
+            root = tree(f"040000 tree {folder}\t.baseline")
+            self.git("update-ref", "refs/remotes/origin/main", self.git("commit-tree", root, "-m", mode))
+            self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env), mode)
+            self.assertEqual(self.shown(log), [], mode)
+        self.git("update-ref", "refs/remotes/origin/main", commit)
+        self.assertEqual(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env), "allow")
+        self.assertEqual(len(self.shown(log)), 1)  # the tracer sees show when the path is a blob
+
+    def test_copy_over_the_size_limit_is_not_hashed(self):
+        big = b"#" * (4 << 20) + b"\n"
+        argv = ["--sha256", hashlib.sha256(big).hexdigest()]
+        (self.repo / ".baseline/baseline.py").write_bytes(big)
+        self.assertIsNone(self.hook(argv=argv))
+        self.git_repo()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        log, env = self.traced_git()
+        self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check",
+                                    argv=argv, env=env))
+        self.assertEqual(self.shown(log), [])  # the size is checked before the bytes are read
+
+    def test_review_file_without_git_says_nothing(self):
+        (self.repo / ".git").mkdir()
+        (self.repo / ".git/baseline-review.md").write_text("x", encoding="utf-8")  # not a repository: git fails
+        self.assertIsNone(self.hook("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md"))
+
+    def test_origin_main_copy_takes_the_same_commands_when_it_has_the_pinned_bytes(self):
+        self.git_repo()
+        (self.repo / ".baseline/baseline.py").write_bytes(b"print('x')\n")  # the local copy does not matter here
+        main = "python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) "
+        for rest in ("check", "review-status 7", "review-preflight 12 --json", "review-report 7 --thread 5='수용: 고쳤다'",
+                     "review-report 7 --file .git/baseline-review.md --thread 5=x"):
+            self.assertEqual(self.hook(main + rest), "allow", rest)
+        for command in (main + "enqueue 7 " + HEAD, main + "run test", main + "review-report 7 --file .env",
+                        main + "check; id", main + "check | sh", main + "review-status $X", main + "check < x",
+                        main + "review-report 7 --file - <<'EOF'\nx\nEOF",
+                        "python3 -I <(git show origin/main:.baseline/baseline.py) check",
+                        "python3 -I <(git --no-replace-objects show --no-textconv origin/other:.baseline/baseline.py) check",
+                        "python3 -I <(git --no-replace-objects show origin/main:.baseline/baseline.py) check",
+                        "python3 -I <(git show HEAD:.baseline/baseline.py) check",
+                        "python3 -I <(git show origin/main:baseline.py) check",
+                        "python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py)check",
+                        "python3 <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check",
+                        "python3 -I <(git show origin/main:.baseline/baseline.py; id) check"):
+            self.assertIsNone(self.hook(command), command)
+        # A moved origin/main gives other bytes: no answer. A `git replace` changes neither run.
+        (self.repo / "x").write_text("x", encoding="utf-8")
+        self.git("add", ".baseline/baseline.py", "x")
+        self.git("commit", "-qm", "y")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertIsNone(self.hook(main + "check"))
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD~1")
+        self.assertEqual(self.hook(main + "check"), "allow")
+        self.git("replace", self.git("rev-parse", "HEAD~1:.baseline/baseline.py"), self.git("rev-parse", "HEAD:.baseline/baseline.py"))
+        self.assertEqual(self.hook(main + "check"), "allow")
+        self.assertEqual(self.git("show", "origin/main:.baseline/baseline.py").encode() + b"\n",
+                         (self.repo / ".baseline/baseline.py").read_bytes())  # plain `git show` follows the replacement
+
+    def test_origin_main_copy_without_git_says_nothing(self):
+        self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"))
 
     def test_bad_input_says_nothing(self):
         result = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned],
