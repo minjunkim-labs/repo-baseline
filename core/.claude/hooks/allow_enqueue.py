@@ -16,6 +16,9 @@ Allowed: `enqueue <PR number> <40-hex SHA>` exactly, and the read, check or PR c
 plain words only. A command with any character outside SAFE (so no `;`, `&`, `|`, `<`, `>`, `$`, backtick,
 backslash, glob or newline), an option outside FLAGS and OPTIONS (no abbreviations, one value each), a PR that
 is not a plain number or `--remote` with any value but `origin` (either could write to another repository) gets nothing.
+A command that names a PR also needs `git remote get-url origin` to be the GitHub repository given in `--repo`, which
+sits next to `--sha256` in `.claude/settings.json`: the remote is the agent's to change, the settings file is not.
+baseline.py reads the URL with the same config (no system file), so both see the same repository.
 `review-report --file <path>` could post any local file, so the path must resolve to the one file
 `git rev-parse --git-path baseline-review.md` names (inside the git directory, so never tracked; a linked worktree
 has its own), and that file must be a regular file with one link, not a symlink. A git error means no answer.
@@ -52,6 +55,9 @@ SAFE = re.compile(r"[\w '\".,:/=@+%\-·「」—…]*")
 # GIT_* that change no repository, object or config git reads: anything else in the environment means no answer.
 GIT_ENV_OK = re.compile(r"GIT_(EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|ASKPASS|(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE))")
 LIMIT = 4 << 20  # bytes of baseline.py the hook hashes; the real copy is far smaller
+# baseline.py's GITHUB_REMOTE: keep the two in step.
+GITHUB_REMOTE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 REVIEW_FILE = "baseline-review.md"  # `git rev-parse --git-path` of it is the one file `review-report --file` may read
 
 
@@ -113,12 +119,19 @@ def review_file(cwd, file):
             and stat.S_ISREG(st.st_mode) and st.st_nlink == 1)
 
 
-def allowed(event, want):
+def origin_is(cwd, repo):
+    """True when origin is the GitHub repository repo (owner/name, case ignored as GitHub does)."""
+    url = git(cwd, "remote", "get-url", "origin").decode("utf-8").rstrip("\n")
+    match = GITHUB_REMOTE.search(url)
+    return bool(match) and match.group(1).casefold() == repo.casefold()
+
+
+def allowed(event, want, repo):
     if event.get("tool_name") != "Bash":
         return None
     command, cwd = event["tool_input"]["command"], event["cwd"]
     name, file = subcommand(command)
-    if name is None:
+    if name is None or (name not in NO_PR and not origin_is(cwd, repo)):
         return None
     if command.startswith(MAIN):
         # The allowed command must print one file's bytes, and only a blob is that.
@@ -141,9 +154,10 @@ def allowed(event, want):
 
 def main(argv):
     try:
-        if len(argv) != 2 or argv[0] != "--sha256" or not re.fullmatch(r"[0-9a-f]{64}", argv[1]):
+        if len(argv) != 4 or argv[0] != "--sha256" or not re.fullmatch(r"[0-9a-f]{64}", argv[1]) \
+                or argv[2] != "--repo" or not REPO.fullmatch(argv[3]):
             return 0
-        name = allowed(json.load(sys.stdin), argv[1])
+        name = allowed(json.load(sys.stdin), argv[1], argv[3])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         name = None
     if name:
