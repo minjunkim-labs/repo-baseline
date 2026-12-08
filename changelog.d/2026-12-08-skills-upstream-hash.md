@@ -1,0 +1,1 @@
+- `skills/skills.lock.json`의 스킬마다 upstream 해시(`tree`)가 생겼고, `skills-bump`가 새 판을 받을 때 다시 쓴다. `test_distribution`이 `skills/` 사본을 이 값과 오프라인으로 비교해 손으로 고친 외부 스킬이 있으면 CI를 실패시킨다. 소비 레포는 옮길 일이 없다(`skills/`는 이 저장소의 원본이고 `upgrade`가 받는 `.claude/skills/` 사본은 바이트가 그대로다).

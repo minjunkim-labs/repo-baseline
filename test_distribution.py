@@ -38,6 +38,12 @@ def fragment_problem(path):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_skill_copies_are_the_upstream_files_the_lock_recorded(self):
+        # skills/ holds external skills as upstream wrote them (skills-bump copies, nobody edits). The lock's `tree` is the
+        # upstream hash, so a hand edit fails here even when someone also rewrites the MANAGED hashes.
+        import baseline
+        self.assertEqual(baseline.skills_lock_problems(ROOT), [])
+
     def test_core_agents_file_stays_small(self):
         self.assertLessEqual(len((ROOT / "core/AGENTS.md").read_text(encoding="utf-8").splitlines()), 60)
 
