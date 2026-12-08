@@ -2547,7 +2547,8 @@ def cross_pr_heads(head, shas, comments):
 
 
 def cross_earlier(head, shas, comments, reviews, now=None):
-    """[(app, sha, comment id, state)] of the markers on earlier heads of the PR, as cross_failed_on judges them.
+    """[(app, sha, comment id, state)] of the markers on earlier heads of the PR: cross_failed_on, plus a failed state
+    comment updated after the ask on any commit of the PR.
     state: 완료, 실패 (the app said so, on that head or, after the ask, on another commit of the PR: a push before the
     app ran), 무응답 (no answer within CROSS_WAIT of the ask, and none at all or a later app in priority has a marker on
     the PR), 대기 (asked less than CROSS_WAIT ago, no answer yet)."""
