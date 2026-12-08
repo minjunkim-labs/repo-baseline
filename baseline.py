@@ -64,7 +64,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "a28a4882f1a8f7d9c0769c9dcb6d0665fde6b2dafb7d3986cfc454594b5505f6"},
+    "AGENTS.md": {"block_sha256": "35d8ff2027b56d258801420ace1948e7a551d8646afcf735474ee0b7e96787f6"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "d267f8db800e4dda5c4d743ea5a54ed5007a60add70702dbd8d3326176a1fa9f"},
     ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
@@ -371,8 +371,8 @@ REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 �
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
 SCOPE_RE = re.compile(r"(\d+)/(\d+)(?: \(건너뜀: (.+)\))?")
-# 「검토 범위」 may skip a whole extension at once (`*.png 25개`), but only a binary or generated one (an allow list, so an
-# extension that can hold logic is read file by file). svg is XML a viewer can run, so it is not here.
+# Binary or generated files: an easy PR may be made of them (POLICY §3), and 「검토 범위」 may skip a whole extension at once
+# (`*.png 25개`). An allow list, so an extension that can hold logic is read file by file. svg is XML a viewer can run: not here.
 ASSET_SUFFIXES = frozenset(
     "png jpg jpeg gif webp bmp ico icns tga ttf otf woff woff2 mp3 ogg wav flac mp4 webm mov pdf import".split())
 SKIP_GROUP_RE = re.compile(r"\*\.([A-Za-z0-9]+) (\d+)개")
@@ -1305,20 +1305,31 @@ def is_sensitive(path, patterns):
                    for p in patterns))
 
 
-def is_doc(path):
-    """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md)."""
+def is_doc(path, anywhere=False):
+    """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md).
+
+    anywhere: any plain markup file counts, listed or not (GLOSSARY.md, NOTICES.md). Instructions, skills, prompts, docs/agents
+    and managed files never do."""
     low = path.casefold()
     *folders, name = parts = low.split("/")
     # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
     plain = (path.isascii() and path.isprintable() and "\\" not in path
              and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in parts))
     # docs/agents/ holds skill settings, so even a README there is not a doc.
-    listed = folders[:2] != ["docs", "agents"] and (name.startswith(("readme", "changelog", "contributing"))
+    listed = folders[:2] != ["docs", "agents"] and (anywhere or name.startswith(("readme", "changelog", "contributing"))
                                                     or folders == ["changelog.d"] or folders[:1] == ["docs"])
     instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
     instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
     return (plain and listed and name.endswith(DOC_SUFFIXES) and not instruction and name != "skill.md"
             and low not in {m.casefold() for m in MANAGED} and "prompts" not in folders and "skills" not in folders)
+
+
+def needs_no_review(path):
+    """POLICY §3: markup docs (listed or not) and binary assets, which an easy PR may be made of. Callers rule out sensitive paths first."""
+    parts = path.casefold().split("/")
+    plain = (path.isascii() and path.isprintable() and "\\" not in path
+             and not any(p.startswith(".") or "~" in p or p.endswith((".", " ")) for p in parts))
+    return is_doc(path, anywhere=True) or (plain and parts[-1].rpartition(".")[2] in ASSET_SUFFIXES)
 
 
 def outside(data):
@@ -1956,7 +1967,10 @@ def preflight(repo, number, remote):
         if passed:
             report["grade"], reasons = "쉬움", [f"{passed[0]} 예외"]
         else:
-            report["grade"] = "어려움" if reasons else "문서" if all(map(is_doc, paths)) else "쉬움"
+            logic = sorted(p for p in paths if not needs_no_review(p))
+            report["grade"] = "어려움" if reasons else "문서" if all(map(is_doc, paths)) else "쉬움" if not logic else "어려움"
+            if not reasons:
+                reasons += [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {p}" for p in logic]
             reasons += [f"{name} 예외 아님: {problem}" for name, problem in exceptions]
         report["reasons"] = reasons
         report["review_tier"] = REVIEW_TIERS[report["grade"]]
