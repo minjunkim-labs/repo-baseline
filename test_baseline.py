@@ -3700,6 +3700,33 @@ class CrossReviewTests(unittest.TestCase):
         code, out = self.cross(gh, "gemini")
         self.assertEqual(self.posts(gh), [], out)
 
+    def test_a_failure_on_a_later_head_fails_the_ask_on_an_earlier_head(self):
+        # PR #376: asked on an earlier head, then a push; the app ran on the new head and failed (a usage limit)
+        failed = {"id": 6, "user": {"login": "chatgpt-codex-connector[bot]"}, "created_at": self.ago(9), "updated_at": self.ago(4),
+                  "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}
+        code, out = self.run_cmd(self.earlier("codex", 10, more=(failed,)), "review-status")
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
+        gh = self.earlier("codex", 10, more=(failed,))
+        code, out = self.cross(gh, "gemini")  # the next app now, not after CROSS_WAIT or another doomed ask
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+        code, out = self.run_cmd(self.earlier("codex", 60, more=({**failed, "updated_at": self.ago(55)},)), "review-status")
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)  # said, not silent
+        old = {**failed, "created_at": self.ago(12), "updated_at": self.ago(11)}  # a failure before the ask is not its answer
+        gh = self.earlier("codex", 10, more=(old,))
+        code, out = self.cross(gh, "gemini")
+        self.assertEqual(self.posts(gh), [], out)
+        self.assertIn("이 PR에 이미 다른 모델 패밀리 리뷰가 있다", out)
+
+    def test_pr_376_a_second_ask_overwrites_the_state_and_the_next_app_may_still_be_asked(self):
+        # Codex keeps one state comment: the ask on HEAD rewrote "EARLY failed" to "HEAD failed"
+        again = {"id": 5, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+                 "created_at": self.ago(5), "user": {"login": "owner"}, "author_association": "OWNER"}
+        state = {"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "created_at": self.ago(13), "updated_at": self.ago(4),
+                 "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}
+        gh = self.earlier("codex", 14, more=(again, state))
+        code, out = self.cross(gh, "gemini")
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+
     def test_a_marker_on_a_sha_that_is_not_a_pr_commit_is_ignored(self):
         gh = self.gh()
         gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
