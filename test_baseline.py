@@ -4134,12 +4134,15 @@ class ReviewReportTests(unittest.TestCase):
         paths = ["a/1.png", "a/2.png", "a/1.png.import", "a/2.png.import", "src/x.py", "docs/n.md"]
         def problems(scope):
             return b.scope_problems("검토 범위: " + scope + "\n", paths)
-        ok = "2/6 (건너뜀: *.png 2개 — 생성 바이너리; *.import 2개 — Godot 생성 파일)"
+        ok = "2/6 (건너뜀: *.png 2개 — 생성 바이너리; *.png.import 2개 — Godot 생성 파일)"
         self.assertEqual(problems(ok), [])
-        self.assertEqual(problems("3/6 (건너뜀: a/1.png — 이유; *.import 2개 — 이유)"), [])  # a path named one by one is not counted twice
+        self.assertEqual(problems("3/6 (건너뜀: a/1.png — 이유; *.png.import 2개 — 이유)"), [])  # a path named one by one is not counted twice
         self.assertIn("실제 1개", problems("3/6 (건너뜀: a/1.png — 이유; *.png 2개 — 이유)")[0])
         for ext in ("py", "PY", "pyi", "mts", "yml", "yaml", "json", "tscn", "md", "svg", "sh", "toml", "tres"):  # not on the allow list
             self.assertIn("묶어 건너뛸 수 없다", problems(f"5/6 (건너뜀: *.{ext} 1개 — 이유)")[0], ext)
+        self.assertIn("묶어 건너뛸 수 없다", problems("4/6 (건너뜀: *.import 2개 — 이유)")[0])  # a bare `.import` could be a scene's
+        self.assertIn("묶어 건너뛸 수 없다", problems("5/6 (건너뜀: *.glb.import 1개 — 이유)")[0])
+        self.assertIn("실제 0개", b.scope_problems("검토 범위: 5/6 (건너뜀: *.png.import 1개 — 이유)\n", ["a.png", "b.glb.import", "c.png", "d.png", "e.png", "f.png"])[0])
         self.assertTrue(problems("0/6 (건너뜀: **/* 6개 — 이유)"))  # not an extension
         self.assertTrue(problems("0/6 (건너뜀: src/* 1개 — 이유)"))
         self.assertIn("두 번", problems("2/6 (건너뜀: *.png 2개 — 이유; *.png 2개 — 이유)")[0])

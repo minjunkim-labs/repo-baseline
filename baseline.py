@@ -66,7 +66,7 @@ MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
     "AGENTS.md": {"block_sha256": "a28a4882f1a8f7d9c0769c9dcb6d0665fde6b2dafb7d3986cfc454594b5505f6"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "d267f8db800e4dda5c4d743ea5a54ed5007a60add70702dbd8d3326176a1fa9f"},
+    "REVIEW.md": {"block_sha256": "ce598e97545d52befe3005a92f5136c207b461460dcc2ebc35771b541910986b"},
     ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
@@ -371,11 +371,11 @@ REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 �
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
 SCOPE_RE = re.compile(r"(\d+)/(\d+)(?: \(건너뜀: (.+)\))?")
-# 「검토 범위」 may skip a whole extension at once (`*.png 25개`), but only a binary or generated one (an allow list, so an
+# 「검토 범위」 may skip a whole extension at once (`*.png 25개`, `*.png.import 25개`), but only a binary or generated one (an allow list, so an
 # extension that can hold logic is read file by file). svg is XML a viewer can run, so it is not here.
 ASSET_SUFFIXES = frozenset(
-    "png jpg jpeg gif webp bmp ico icns tga ttf otf woff woff2 mp3 ogg wav flac mp4 webm mov pdf import".split())
-SKIP_GROUP_RE = re.compile(r"\*\.([A-Za-z0-9]+) (\d+)개")
+    "png jpg jpeg gif webp bmp ico icns tga ttf otf woff woff2 mp3 ogg wav flac mp4 webm mov pdf".split())
+SKIP_GROUP_RE = re.compile(r"\*\.([A-Za-z0-9]+(?:\.import)?) (\d+)개")
 # `path:line` or `path:start-end` in a finding. A path that is not a changed file is left alone: a finding may cite a caller.
 CITE_RE = re.compile(r"(?<![\w/.-])([\w.-]+(?:/[\w.-]+)*):(\d+)(?:-(\d+))?(?!\d)")
 RESOLVE = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
@@ -2940,6 +2940,17 @@ def finding_items(lines):
     return items
 
 
+def asset_key(path):
+    """`png` for a.png, `png.import` for a.png.import (Godot's generated settings), else None.
+
+    A `.import` counts only behind an asset extension: the settings of a scene (`.glb.import`) can name a script to run."""
+    stem, dot, ext = path.casefold().rsplit("/", 1)[-1].rpartition(".")
+    if dot and ext == "import":
+        stem, dot, ext = stem.rpartition(".")
+        return f"{ext}.import" if dot and ext in ASSET_SUFFIXES else None
+    return ext if dot and ext in ASSET_SUFFIXES else None
+
+
 def scope_problems(text, paths):
     """Why 「검토 범위」 does not account for every changed file of the PR (paths).
 
@@ -2963,7 +2974,7 @@ def scope_problems(text, paths):
             problems.append(f"「검토 범위」의 건너뜀 항목에 까닭이 없다: {item}")
         elif group := SKIP_GROUP_RE.fullmatch(path):
             suffix = group[1].casefold()
-            if suffix not in ASSET_SUFFIXES:
+            if suffix.partition(".")[0] not in ASSET_SUFFIXES:
                 problems.append(f"「검토 범위」는 `*.{group[1]}`를 묶어 건너뛸 수 없다. 바이너리·생성 파일 확장자({', '.join(sorted(ASSET_SUFFIXES))})만 묶을 수 있고, 나머지는 파일마다 경로로 적고 읽는다")
             elif suffix in seen:
                 problems.append(f"「검토 범위」에 같은 확장자 묶음이 두 번 있다: *.{group[1]}")
@@ -2975,7 +2986,7 @@ def scope_problems(text, paths):
         else:
             named.add(path)
     for group, suffix in items:  # a path named one by one is counted there, not again in a group
-        count = sum(1 for p in paths if p not in named and p.casefold().endswith("." + suffix))
+        count = sum(1 for p in paths if p not in named and asset_key(p) == suffix)
         if count != int(group[2]):
             problems.append(f"「검토 범위」의 `*.{group[1]} {group[2]}개`가 PR의 변경 파일과 다르다(실제 {count}개)")
         grouped += count
