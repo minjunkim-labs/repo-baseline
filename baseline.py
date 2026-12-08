@@ -345,6 +345,11 @@ MANIFESTS = {
 }
 # enqueue
 GRADES = ("문서", "쉬움", "어려움")
+# POLICY §3: a PR is 쉬움 only when every changed file needs no reading: docs, binary assets, Godot `.import` (generated).
+# Anything else (code, config, data a program reads, a scene) can change behaviour, so it is 어려움. svg is XML a viewer
+# can run, so it is not here.
+ASSET_SUFFIXES = frozenset(
+    "png jpg jpeg gif webp bmp ico icns tga ttf otf woff woff2 mp3 ogg wav flac mp4 webm mov pdf import".split())
 # POLICY §3: the reviewer's model tier and effort per grade. Never model names (ADR 0002).
 REVIEW_TIERS = {"문서": None, "쉬움": {"model": "보통", "effort": "보통"}, "어려움": {"model": "무거움", "effort": "높음"}}
 STANDING = "- 상시 지시:"
@@ -1321,6 +1326,14 @@ def is_doc(path):
             and low not in {m.casefold() for m in MANAGED} and "prompts" not in folders and "skills" not in folders)
 
 
+def needs_no_review(path):
+    """POLICY §3: docs and binary assets, which an easy PR may be made of. Callers rule out sensitive paths first."""
+    parts = path.casefold().split("/")
+    plain = (path.isascii() and path.isprintable() and "\\" not in path
+             and not any(p.startswith(".") or "~" in p or p.endswith((".", " ")) for p in parts))
+    return is_doc(path) or (plain and parts[-1].rpartition(".")[2] in ASSET_SUFFIXES)
+
+
 def outside(data):
     """The bytes around the managed block, which the project writes."""
     if data is None or block(data) is None:
@@ -1956,7 +1969,10 @@ def preflight(repo, number, remote):
         if passed:
             report["grade"], reasons = "쉬움", [f"{passed[0]} 예외"]
         else:
-            report["grade"] = "어려움" if reasons else "문서" if all(map(is_doc, paths)) else "쉬움"
+            logic = sorted(p for p in paths if not needs_no_review(p))
+            report["grade"] = "어려움" if reasons else "문서" if all(map(is_doc, paths)) else "쉬움" if not logic else "어려움"
+            if not reasons:
+                reasons += [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {p}" for p in logic]
             reasons += [f"{name} 예외 아님: {problem}" for name, problem in exceptions]
         report["reasons"] = reasons
         report["review_tier"] = REVIEW_TIERS[report["grade"]]
