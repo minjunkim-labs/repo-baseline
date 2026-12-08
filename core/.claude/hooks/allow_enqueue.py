@@ -16,6 +16,8 @@ Allowed: `enqueue <PR number> <40-hex SHA>` exactly, and the read, check or PR c
 plain words only. A command with any character outside SAFE (so no `;`, `&`, `|`, `<`, `>`, `$`, backtick,
 backslash, glob or newline), an option outside FLAGS and OPTIONS (no abbreviations, one value each), a PR that
 is not a plain number or `--remote` with any value but `origin` (either could write to another repository) gets nothing.
+`review-report` also takes the flag `--owner-decision`; no other subcommand does. `unlabel <number> <label>` takes no
+option, and the label must be one of LABELS: a free label could take off one a project gates work on.
 A command that names a PR also needs `git remote get-url origin` to be the GitHub repository given in `--repo`, which
 sits next to `--sha256` in `.claude/settings.json`: the remote is the agent's to change, the settings file is not.
 baseline.py reads the URL with the same config (no system file), so both see the same repository.
@@ -44,12 +46,15 @@ MAIN_COPY = ["git", "--no-replace-objects", "show", "--no-textconv", "origin/mai
 MAIN = "python3 -I <(" + " ".join(MAIN_COPY) + ") "
 ENQUEUE = re.compile(re.escape(PREFIX) + r"enqueue [1-9][0-9]{0,9} [0-9a-f]{40}")
 # Never `run` or `doctor`: they execute what `.baseline/commands.json` or `.mise.toml` names, which is not pinned.
-READ = {"review-preflight", "review-status", "review-report", "cross-review", "bot-review", "check", "budget"}
+READ = {"review-preflight", "review-status", "review-report", "cross-review", "bot-review", "check", "budget", "unlabel"}
 NO_PR = {"check", "budget"}
 # The PR is a number of the origin repository only: a URL or another remote would write to a repository outside the project.
 PR = re.compile(r"[1-9][0-9]{0,9}")
 FLAGS = {"--json", "--dry-run"}  # every other option takes one value
 OPTIONS = {"--remote", "--file", "--thread", "--exception", "--app", "--effort", "--implementer", "--why"}
+# baseline.py's LABELS (the labels `github apply` makes), the only ones `unlabel` may take off: keep the two in step.
+LABELS = {"needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix", "career-evidence",
+          "wayfinder:map", "wayfinder:research", "wayfinder:prototype", "wayfinder:grilling", "wayfinder:task"}
 # Words, spaces, quotes, URL punctuation and Korean prose marks: bash, zsh and shlex split these the same way.
 SAFE = re.compile(r"[\w '\".,:/=@+%\-·「」—…]*")
 # GIT_* that change no repository, object or config git reads: anything else in the environment means no answer.
@@ -75,10 +80,12 @@ def subcommand(command):
         return (words[0] if len(words) == 1 else None), None
     if len(words) < 2 or not PR.fullmatch(words[1]):
         return None, None
+    if words[0] == "unlabel":
+        return ("unlabel" if len(words) == 3 and words[2] in LABELS else None), None
     rest, file = words[2:], None
     while rest:
         option, rest = rest[0], rest[1:]
-        if option in FLAGS:
+        if option in FLAGS or (option == "--owner-decision" and words[0] == "review-report"):
             continue
         if option not in OPTIONS or not rest:
             return None, None
