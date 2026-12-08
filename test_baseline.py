@@ -5191,6 +5191,34 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertEqual(self.read("skills/grill/LICENSE"), b"MIT m\n")
         self.assertIsNone(self.read("skills/other/SKILL.md"))  # not in the lock
 
+    def test_the_lock_records_the_upstream_hash_and_a_hand_edit_of_a_copy_is_found_offline(self):
+        self.assertEqual(self.b.skills_lock_problems(self.root), [])
+        lock = json.loads(self.read("skills/skills.lock.json"))
+        self.assertTrue(all(len(s["tree"]) == 64 for s in lock["skills"].values()))
+        (self.root / "skills/grill/SKILL.md").write_bytes(b"grill, edited by hand\n")
+        problems = self.b.skills_lock_problems(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("grill: skills/grill/가 lock의 upstream 해시와 다르다", problems[0])
+        self.git("checkout", "--", "skills/grill/SKILL.md")  # a new file beside the upstream ones is a difference too
+        (self.root / "skills/grill/extra.md").write_bytes(b"x\n")
+        self.assertEqual(len(self.b.skills_lock_problems(self.root)), 1)
+        (self.root / "skills/grill/extra.md").unlink()
+        del lock["skills"]["grilling"]["tree"]  # a lock without the hash cannot vouch for the copy
+        self.write_lock_of(lock)
+        self.assertIn("grilling: lock에 upstream 해시(tree)가 없다", "\n".join(self.b.skills_lock_problems(self.root)))
+
+    def test_a_bump_moves_the_recorded_upstream_hash_with_the_copy(self):
+        before = json.loads(self.read("skills/skills.lock.json"))["skills"]
+        self.m_release("2" * 40, 10, "1.1.0")
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        after = json.loads(self.read("skills/skills.lock.json"))["skills"]
+        self.assertNotEqual(before["grill"]["tree"], after["grill"]["tree"])
+        self.assertEqual(self.b.skills_lock_problems(self.root), [])
+
+    def write_lock_of(self, lock):
+        (self.root / "skills/skills.lock.json").write_bytes(self.b.dump_json(lock))
+
     def test_a_tag_newer_than_7_days_is_not_taken_even_on_an_old_commit(self):
         self.m_release("2" * 40, 30, "1.1.0", tag_age=2)
         code, out = self.bump("--check")

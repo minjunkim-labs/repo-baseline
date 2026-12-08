@@ -3582,6 +3582,29 @@ def local_shas(root, names, agents=()):
     return found
 
 
+def tree_digest(shas):
+    """One sha256 for a skill's files: {relative path: git blob id}, as the upstream tree lists them."""
+    return sha256("".join(f"{rel}\0{sha}\n" for rel, sha in sorted(shas.items())).encode("utf-8"))
+
+
+def skills_lock_problems(root):
+    """Offline: the skill copies that differ from the upstream files skills.lock.json recorded (a hand edit, a stale lock).
+
+    skills-bump writes each skill's `tree` from the upstream tree it copied; the weekly skills-bump --check compares the
+    copies with upstream itself, so the lock hash is upstream's, not a hash of whatever is in skills/."""
+    lock = json.loads(read_file(root, "skills/skills.lock.json"))
+    local = local_shas(root, sorted(lock["skills"]))
+    problems = []
+    for name, skill in sorted(lock["skills"].items()):
+        mine = {rel[len(name) + 1:]: sha for rel, sha in local.items() if rel.startswith(name + "/")}
+        if not isinstance(skill.get("tree"), str):
+            problems.append(f"{name}: lock에 upstream 해시(tree)가 없다. skills-bump가 쓴다")
+        elif tree_digest(mine) != skill["tree"]:
+            problems.append(f"{name}: skills/{name}/가 lock의 upstream 해시와 다르다. 외부 스킬 사본은 손으로 고치지 않는다. "
+                            f"되돌리거나 skills-bump로 받는다")
+    return problems
+
+
 def write_managed(path, managed):
     """Replace the MANAGED literal of a baseline.py, one entry per line."""
     text = path.read_bytes().decode("utf-8")
@@ -3673,6 +3696,10 @@ def skills_bump(root, check, now):
         print(f"skills-bump: 실행 실패: {error}", file=sys.stderr)
         return 2
     changed = [n for update in updates for n in update[3]]
+    for _, _, _, names, files in updates:  # the upstream files of each skill, not the bytes now on disk
+        for name in names:
+            lock["skills"][name]["tree"] = tree_digest({rel[len(name) + 1:]: e["sha"] for rel, (_, e) in files.items()
+                                                        if rel.startswith(name + "/")})
     for name in changed:
         shutil.rmtree(root / "skills" / name, ignore_errors=True)
     for rel, data in writes.items():
