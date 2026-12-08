@@ -1,1 +1,1 @@
-- 허용 훅(`allow_enqueue.py`)이 `unlabel <번호> <라벨>`(라벨은 `github apply`가 만드는 것만)과 `review-report <PR> --owner-decision`도 권한 확인 없이 허용한다. `upgrade <태그>`로 받고, 소비 레포가 손으로 옮길 일은 없다.
+- 허용 훅(`allow_enqueue.py`)이 `unlabel <번호> <라벨>`(라벨은 `github apply`가 만드는 것만. 에이전트를 멈추는 `ready-for-human`·`wontfix`는 빼고 묻는다)과 `review-report <PR> --owner-decision`도 권한 확인 없이 허용한다. `upgrade <태그>`로 받고, 소비 레포가 손으로 옮길 일은 없다.

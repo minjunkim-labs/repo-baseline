@@ -17,7 +17,8 @@ plain words only. A command with any character outside SAFE (so no `;`, `&`, `|`
 backslash, glob or newline), an option outside FLAGS and OPTIONS (no abbreviations, one value each), a PR that
 is not a plain number or `--remote` with any value but `origin` (either could write to another repository) gets nothing.
 `review-report` also takes the flag `--owner-decision`; no other subcommand does. `unlabel <number> <label>` takes no
-option, and the label must be one of LABELS: a free label could take off one a project gates work on.
+option, and the label must be one of LABELS: a free label could take off one a project gates work on, and
+`ready-for-human` and `wontfix` hold agents back, so taking either off always asks.
 A command that names a PR also needs `git remote get-url origin` to be the GitHub repository given in `--repo`, which
 sits next to `--sha256` in `.claude/settings.json`: the remote is the agent's to change, the settings file is not.
 baseline.py reads the URL with the same config (no system file), so both see the same repository.
@@ -52,8 +53,9 @@ NO_PR = {"check", "budget"}
 PR = re.compile(r"[1-9][0-9]{0,9}")
 FLAGS = {"--json", "--dry-run"}  # every other option takes one value
 OPTIONS = {"--remote", "--file", "--thread", "--exception", "--app", "--effort", "--implementer", "--why"}
-# baseline.py's LABELS (the labels `github apply` makes), the only ones `unlabel` may take off: keep the two in step.
-LABELS = {"needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix", "career-evidence",
+# baseline.py's LABELS (the labels `github apply` makes) minus `ready-for-human` and `wontfix`, the only ones `unlabel`
+# may take off: those two hold agents back, so an agent must not lift them without a prompt. Keep the two in step.
+LABELS = {"needs-triage", "needs-info", "ready-for-agent", "career-evidence",
           "wayfinder:map", "wayfinder:research", "wayfinder:prototype", "wayfinder:grilling", "wayfinder:task"}
 # Words, spaces, quotes, URL punctuation and Korean prose marks: bash, zsh and shlex split these the same way.
 SAFE = re.compile(r"[\w '\".,:/=@+%\-·「」—…]*")

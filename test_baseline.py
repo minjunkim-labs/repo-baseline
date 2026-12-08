@@ -4468,7 +4468,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_unlabel_takes_one_known_label_and_owner_decision_only_on_review_report(self):
         base = "python3 -I .baseline/baseline.py "
         for rest in ("unlabel 7", "unlabel 7 ready-for-agent x", "unlabel 7 bug", "unlabel 7 do-not-merge", "unlabel 7 =ls",
-                     "unlabel 7 -x", "unlabel 7 READY-FOR-AGENT", "unlabel 7 'ready-for-agent '", "unlabel 7 .", "unlabel 7 ..",
+                     "unlabel 7 -x", "unlabel 7 READY-FOR-AGENT", "unlabel 7 ready-for-human", "unlabel 7 wontfix", "unlabel 7 'ready-for-agent '", "unlabel 7 .", "unlabel 7 ..",
                      f"unlabel {PR_URL} ready-for-agent", "unlabel https://github.com/x/y/issues/1 ready-for-agent",
                      "unlabel 07 ready-for-agent", "unlabel ready-for-agent 7", "unlabel 7 ready-for-agent --remote origin",
                      "unlabel 7 ready-for-agent --json", "unlabel 7 ready-for-agent; true", "unlabel 7 ready-for-agent%2F..",
@@ -4480,7 +4480,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_hook_unlabels_only_the_labels_github_apply_makes(self):
         import baseline as b
         hook = re.search(r"^LABELS = (\{.*?\})$", self.HOOK.read_text(encoding="utf-8"), re.M | re.S)
-        self.assertEqual(ast.literal_eval(hook.group(1)), {label["name"] for label in b.LABELS})
+        self.assertEqual(ast.literal_eval(hook.group(1)), {label["name"] for label in b.LABELS} - {"ready-for-human", "wontfix"})
 
     def test_says_nothing_for_other_subcommands_options_or_shell_syntax(self):
         base = "python3 -I .baseline/baseline.py "
