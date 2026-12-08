@@ -4129,7 +4129,7 @@ class ReviewReportTests(unittest.TestCase):
                 self.assertIn(reason, out)
                 self.assertEqual(gh.writes, [])
 
-    def test_the_review_scope_may_skip_a_whole_extension_but_not_executable_code(self):
+    def test_the_review_scope_may_skip_a_whole_binary_extension_and_nothing_else(self):
         import baseline as b
         paths = ["a/1.png", "a/2.png", "a/1.png.import", "a/2.png.import", "src/x.py", "docs/n.md"]
         def problems(scope):
@@ -4138,8 +4138,8 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(problems(ok), [])
         self.assertEqual(problems("3/6 (건너뜀: a/1.png — 이유; *.import 2개 — 이유)"), [])  # a path named one by one is not counted twice
         self.assertIn("실제 1개", problems("3/6 (건너뜀: a/1.png — 이유; *.png 2개 — 이유)")[0])
-        self.assertIn("실행 코드 확장자", problems("5/6 (건너뜀: *.py 1개 — 이유)")[0])
-        self.assertIn("실행 코드 확장자", problems("5/6 (건너뜀: *.PY 1개 — 이유)")[0])
+        for ext in ("py", "PY", "pyi", "mts", "yml", "yaml", "json", "tscn", "md", "svg", "sh", "toml", "tres"):  # not on the allow list
+            self.assertIn("묶어 건너뛸 수 없다", problems(f"5/6 (건너뜀: *.{ext} 1개 — 이유)")[0], ext)
         self.assertTrue(problems("0/6 (건너뜀: **/* 6개 — 이유)"))  # not an extension
         self.assertTrue(problems("0/6 (건너뜀: src/* 1개 — 이유)"))
         self.assertIn("두 번", problems("2/6 (건너뜀: *.png 2개 — 이유; *.png 2개 — 이유)")[0])
