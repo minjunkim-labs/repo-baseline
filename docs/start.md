@@ -30,7 +30,7 @@ python3 -I .baseline/baseline.py check
 - `AGENTS.md`: 제목과 한 줄 설명, 길잡이 표. 코드에서 알 수 없는 것만 쓴다. `budget`은 200줄 이상이면 실패한다.
 - 명령 4칸(setup/check/test/build): `.baseline/commands.json`에 argv 배열로 쓴다. 셸 문법이 필요하면 `["sh", "-c", "..."]`로 쓰고, 없는 칸은 `"N/A: <이유>"`다. `AGENTS.md` 「명령」의 줄은 `check`가 출력하는 한 줄과 글자까지 같게 고친다. 각 명령을 `python3 -I .baseline/baseline.py run <이름>`으로 한 번씩 돌려 본다.
 - `.mise.toml`: 툴체인 판(예: `node = "22.12.0"`). 판이 있으면 `run`이 `mise exec`로 돈다. mise가 다루지 못하는 도구는 `AGENTS.md` 길잡이에 판과 설치법을 쓴다.
-- `REVIEW.md`: 「민감한 파일」(인증·결제·권한·migration 경로, [POLICY.md](../POLICY.md) §4). 「코딩 기준」과 「배운 규칙」은 비워 둔다.
+- `REVIEW.md`: 「민감한 파일」(인증·결제·권한·migration·저장 형식 경로, [POLICY.md](../POLICY.md) §4). 「코딩 기준」과 「배운 규칙」은 비워 둔다.
 
 ## 2. 이미 있는 저장소
 
