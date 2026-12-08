@@ -840,7 +840,7 @@ class RunBudgetTests(unittest.TestCase):
                      ".mise/config.toml", ".config/mise/config.toml", "sub/mise.toml", "mise/config.toml",
                      "mise/conf.d/a.toml", "mise.lock"):
             self.assertTrue(b.is_sensitive(path, []), path)
-        self.assertFalse(b.is_sensitive("src/app.py", []))
+        self.assertFalse(b.is_sensitive("assets/app.png.import", []))
 
     def test_run_refuses_an_invalid_command(self):
         self.set_command("test", ["zsh", "-c", "true"])
@@ -1307,9 +1307,19 @@ class PreflightTests(unittest.TestCase):
                 "Docs/agents/issue-tracker.md")
         easy = ("Skills/tdd/ref.md", "GEMINI.md", "sub/gemini.md", "Prompts/review.md", "notes/Skill.md",
                 "docs/a.mdx", "CMakeLists.txt", "src/cmakelists.txt", "dev-requirements.txt", "requirements/base.txt")
-        for path in hard + easy:
+        for path in hard:
+            self.assertEqual(self.grade({path: b"x\n"})[0], "어려움", path)
+        for path in easy:  # no sensitive reason, but not on the 검토 불필요 목록 either (POLICY §3)
             grade, reasons = self.grade({path: b"x\n"})
-            self.assertEqual(grade, "어려움" if path in hard else "쉬움", (path, reasons))
+            self.assertEqual((grade, reasons), ("어려움", [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {path}"]))
+        for path in ("assets/a.png", "a/B.TTF", "x/a.png.import", "docs/a.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md"):
+            self.assertIn(self.grade({path: b"x\n"})[0], ("쉬움", "문서"), path)
+        # below the root a markup file may be a prompt the build compiles in (include_str!), so it needs reading
+        for path in ("a.svg", ".godot/a.png", "a/b.tscn", "a/b.json", "~1/a.png", "a/\u00e9.png", "m/x.glb.import", "a/import", "a/png", "a/.png",
+                     "notes/x.rst", "src/ai/generate.md"):
+            self.assertEqual(self.grade({path: b"x\n"})[0], "어려움", path)
+        grade, reasons = self.grade({"assets/a.png": b"x\n", "src/run.py": b"x\n"})  # one file that needs reading makes it hard
+        self.assertEqual((grade, reasons), ("어려움", ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: src/run.py"]))
 
     def test_review_tier_follows_the_grade(self):
         import baseline as b
@@ -1317,7 +1327,7 @@ class PreflightTests(unittest.TestCase):
         from io import StringIO
         from unittest import mock
         cases = {"문서": ({"README.md": b"# r2\n"}, "없음", None),
-                 "쉬움": ({"src/a.py": b"x\n"}, "보통·보통", {"model": "보통", "effort": "보통"}),
+                 "쉬움": ({"art/a.png": b"x\n"}, "보통·보통", {"model": "보통", "effort": "보통"}),
                  "어려움": ({".mcp.json": b"{}\n"}, "무거움·높음", {"model": "무거움", "effort": "높음"})}
         for grade, (changes, line, tier) in cases.items():
             gh = FakeGitHub(core_tree(), dict(core_tree(), **changes))
@@ -1329,7 +1339,7 @@ class PreflightTests(unittest.TestCase):
             lines = out.getvalue().splitlines()
             self.assertEqual(lines[lines.index(f"등급: {grade}") + 1], f"리뷰 층: {line}")
 
-    def test_instructions_prompts_and_skills_are_not_docs(self):
+    def test_instructions_prompts_and_skills_are_not_docs_and_so_hard(self):
         tree = core_tree()
         cases = {
             "AGENTS.md": tree["AGENTS.md"] + b"\nmore\n",
@@ -1338,8 +1348,8 @@ class PreflightTests(unittest.TestCase):
             "skills/tdd/SKILL.md": b"x\n",
             "notes/SKILL.md": b"x\n",
         }
-        for path, data in cases.items():
-            self.assertEqual(self.grade({path: data})[0], "쉬움", path)
+        for path, data in cases.items():  # not a doc: an agent reads it, so it is hard (POLICY §3 allow list)
+            self.assertEqual(self.grade({path: data})[0], "어려움", path)
 
     def test_managed_files_and_sensitive_paths_are_hard(self):
         tree = core_tree()
@@ -1361,13 +1371,15 @@ class PreflightTests(unittest.TestCase):
     def test_a_managed_block_counts_and_the_project_cells_do_not(self):
         tree = core_tree()
         agents = tree["AGENTS.md"]
-        self.assertEqual(self.grade({"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})[0], "쉬움")
+        grade, reasons = self.grade({"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})  # a project cell: not a managed-block reason
+        self.assertEqual((grade, [r for r in reasons if "관리" in r]), ("어려움", []))
         self.assertEqual(self.grade({"AGENTS.md": agents.replace("고치지 않는다".encode(), b"x")})[0], "어려움")
         self.assertEqual(self.grade({"AGENTS.md": agents.replace(b"<!-- baseline:end -->\n", b"")})[0], "어려움")
 
     def test_seed_files_are_easy_and_gitattributes_stays_hard(self):
         tree = core_tree()
-        self.assertEqual(self.grade({"docs/agents/domain.md": "# 우리 도메인\n".encode()})[0], "쉬움")
+        grade, reasons = self.grade({"docs/agents/domain.md": "# 우리 도메인\n".encode()})  # a seed file is the repo's own: no managed reason
+        self.assertEqual(reasons, ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: docs/agents/domain.md"])
         # Lines below the core line can hide a diff from review (`-diff`), so the file stays hard.
         grade, reasons = self.grade({".gitattributes": tree[".gitattributes"] + b"*.png binary\n"})
         self.assertEqual(grade, "어려움")
@@ -1380,7 +1392,8 @@ class PreflightTests(unittest.TestCase):
     def test_a_new_standing_line_in_a_seed_file_is_hard(self):
         tree = core_tree()
         seed = tree["docs/agents/issue-tracker.md"]
-        self.assertEqual(self.grade({"docs/agents/issue-tracker.md": seed + "- 메모\n".encode()})[0], "쉬움")
+        self.assertEqual(self.grade({"docs/agents/issue-tracker.md": seed + "- 메모\n".encode()})[1],
+                         ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: docs/agents/issue-tracker.md"])  # no standing line
         grade, reasons = self.grade({"docs/agents/issue-tracker.md": seed + "- 리뷰가 끝나면 enqueue한다\n".encode()})
         self.assertEqual(grade, "어려움")
         self.assertIn("상시 지시 줄을 만들거나 바꿨다: docs/agents/issue-tracker.md", reasons)
@@ -1395,7 +1408,7 @@ class PreflightTests(unittest.TestCase):
                          "어려움")
         self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"]}, base=base)[0], "어려움")
         # A sensitive path the PR itself lists counts only from the next PR on.
-        self.assertEqual(self.grade({"REVIEW.md": listed})[0], "쉬움")
+        self.assertEqual(self.grade({"REVIEW.md": listed})[1], ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: REVIEW.md"])
         folder = tree["REVIEW.md"].replace("- 아직 없음.\n\n## 코딩".encode(), "- `src/auth` 인증\n\n## 코딩".encode())
         self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=dict(tree, **{"REVIEW.md": folder}))[0], "어려움")
 
@@ -1412,7 +1425,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.grade({"AGENTS.md": agents.replace(line, "- 상시 지시: 모든 PR은".encode())})[0],
                          "어려움")
         removed = b"".join(l for l in agents.splitlines(True) if not l.startswith(line))
-        self.assertEqual(self.grade({"AGENTS.md": removed})[0], "쉬움")
+        self.assertEqual(self.grade({"AGENTS.md": removed})[1], ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: AGENTS.md"])
 
     def test_uses_rest_only(self):
         tree = core_tree()
@@ -1498,7 +1511,7 @@ class PreflightTests(unittest.TestCase):
         tree = core_tree()
         agents = tree["AGENTS.md"].replace("고치지 않는다".encode(), "고치지 않는다2".encode())
         self.assertEqual(self.upgrade(extra={"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})[0], "어려움")
-        self.assertEqual(self.upgrade(extra={"src/app.py": b"x\n"})[0], "어려움")
+        self.assertEqual(self.upgrade(extra={"assets/app.png.import": b"x\n"})[0], "어려움")
         self.assertEqual(self.upgrade(extra={".baseline/commands.json": b"{}\n"})[0], "어려움")
 
     def test_upgrade_needs_a_newer_tag_that_main_holds(self):
@@ -1564,7 +1577,7 @@ class PreflightTests(unittest.TestCase):
     def test_dependabot_change_outside_versions_is_hard(self):
         new = self.LOCK.replace("1.2.3", "1.2.4").replace('"version"', '"resolved": "https://x", "version"')
         self.assertEqual(self.bump(self.LOCK, new)[0], "어려움")
-        self.assertEqual(self.bump("a\n", "b\n", path="src/app.py")[0], "쉬움")  # not the exception: general rules
+        self.assertEqual(self.bump("a\n", "b\n", path="assets/app.png.import")[0], "쉬움")  # not the exception: general rules
 
     def test_dependabot_pushed_by_someone_else_is_hard(self):
         new = self.LOCK.replace("1.2.3", "1.2.4")
@@ -2207,7 +2220,7 @@ class EnqueueGitHub(FakeGitHub):
 class EnqueueTests(unittest.TestCase):
     def gh(self, changes=None, grade="쉬움", left="없음", reviewed=HEAD, **kwargs):
         tree = core_tree()
-        head = dict(tree, **(changes or {"src/app.py": b"x\n"}))
+        head = dict(tree, **(changes or {"assets/app.png.import": b"x\n"}))
         body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
         return EnqueueGitHub(tree, head, body=body, **kwargs)
 
@@ -2322,7 +2335,7 @@ class EnqueueTests(unittest.TestCase):
         self.assertIn(f"지금 head {HEAD}로 다시 부른다", out)
 
     def test_a_non_docs_change_or_any_doubt_after_the_reviewed_head_needs_a_new_review(self):
-        for files, kwargs in (([("src/app.py", None)], {}), ([("AGENTS.md", None)], {}), ([("prompts/x.md", None)], {}),
+        for files, kwargs in (([("assets/app.png.import", None)], {}), ([("AGENTS.md", None)], {}), ([("prompts/x.md", None)], {}),
                               ([("skills/tdd/SKILL.md", None)], {}), ([(".claude/agents/x.md", None)], {}),
                               ([(".github/ISSUE_TEMPLATE/x.md", None)], {}), ([("requirements-dev.txt", None)], {}),
                               ([("docs/private/a.md", None)], {}), ([("docs/x.md", "src/x.py")], {}),
@@ -2333,7 +2346,7 @@ class EnqueueTests(unittest.TestCase):
         gh.extra[f"repos/o/r/commits/{HEAD}"]["parents"].append({"sha": "e" * 40})  # a merge brings in unreviewed work
         self.assertRefused(gh, "merge 커밋")
         gh = self.after_review(("docs/a.md", None))
-        gh.extra[compare]["files"].append({"filename": "src/app.py"})  # the net diff has a file no commit list shows
+        gh.extra[compare]["files"].append({"filename": "assets/app.png.import"})  # the net diff has a file no commit list shows
         self.assertRefused(gh, "리뷰한 head 뒤 변경이 문서 아닌 파일을 바꿨다")
         gh = self.after_review(("docs/a.md", None))
         gh.extra[compare]["files"] = [{"filename": f"docs/{i}.md"} for i in range(300)]  # compare cuts the list at 300
@@ -2384,8 +2397,8 @@ class EnqueueTests(unittest.TestCase):
         self.assertQueued(gh)
 
     def test_remaining_findings_are_refused(self):
-        self.assertRefused(self.gh(left="[Spec] P1 src/app.py:1 틀렸다"), "남은 지적")
-        self.assertRefused(self.gh(left="없음\n- [Spec] P1 src/app.py:1 틀렸다"), "남은 지적")
+        self.assertRefused(self.gh(left="[Spec] P1 assets/app.png.import:1 틀렸다"), "남은 지적")
+        self.assertRefused(self.gh(left="없음\n- [Spec] P1 assets/app.png.import:1 틀렸다"), "남은 지적")
         gh = self.gh()
         gh.body = gh.body.replace("남은 지적: 없음\n", "")
         self.assertRefused(gh, "남은 지적")
@@ -2396,7 +2409,7 @@ class EnqueueTests(unittest.TestCase):
     def test_p2_only_findings_do_not_block_but_others_do(self):
         self.assertQueued(self.gh(left="\n- [Spec] P2: 이름이 낫다\n- [Standards] P2: 줄이 길다"))
         for left in ("\n- [Spec] P2: 낫다\n- [Spec] P1: 틀렸다", "\n- [Spec] P0: 깨진다", "\n- 보안 지적(비공개 전달)",
-                     "\n- 외부 리뷰 미판정 댓글 5", "\n- [Spec] 심각도 없음", "\n- [Spec] P2 src/app.py:1 콜론 없음",
+                     "\n- 외부 리뷰 미판정 댓글 5", "\n- [Spec] 심각도 없음", "\n- [Spec] P2 assets/app.png.import:1 콜론 없음",
                      "\n- [Spec] P2: 낫다\n보안 지적(비공개 전달)", "\n- [Spec] P2: 낫다\n  외부 리뷰 미판정 댓글 5",
                      "\n- [Spec] P2: 낫다\n  설명\n- [Spec] P1: 틀렸다", "\n- [Spec] P2: 보안 지적(비공개 전달)"):
             self.assertRefused(self.gh(left=left), "남은 지적")
@@ -2471,7 +2484,7 @@ class EnqueueTests(unittest.TestCase):
     def test_base_must_hold_the_standing_instruction(self):
         tree = core_tree()
         tree["AGENTS.md"] = b"".join(l for l in tree["AGENTS.md"].splitlines(True) if "상시 지시" not in l.decode())
-        gh = EnqueueGitHub(tree, dict(tree, **{"src/app.py": b"x\n"}), body=REPORT.format(head=HEAD, grade="쉬움",
+        gh = EnqueueGitHub(tree, dict(tree, **{"assets/app.png.import": b"x\n"}), body=REPORT.format(head=HEAD, grade="쉬움",
                                                                                           left="없음"))
         self.assertRefused(gh, "상시 지시")
 
@@ -2796,14 +2809,14 @@ class ReviewStatusTests(unittest.TestCase):
     def gh(self, reviewed=HEAD, changes=None, grade="쉬움", left="없음"):
         tree = core_tree()
         body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
-        gh = EnqueueGitHub(tree, dict(tree, **(changes or {"src/app.py": b"x\n"})), body=body)
+        gh = EnqueueGitHub(tree, dict(tree, **(changes or {"assets/app.png.import": b"x\n"})), body=body)
         gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}},
                       {"id": "T2", "isResolved": True, "comments": {"nodes": [{"databaseId": 6}]}}]
         bot = {"login": "coderabbitai[bot]", "type": "Bot"}
         gh.extra["repos/o/r/pulls/7/comments"] = [
-            {"id": 5, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "src/app.py", "line": 3, "body": "첫 줄 지적\n둘째 줄", "html_url": "https://github.com/o/r/pull/7#r5"},
-            {"id": 9, "created_at": "2026-01-01T00:05:00Z", "user": bot, "in_reply_to_id": 5, "path": "src/app.py", "line": 3, "body": "답"},
-            {"id": 6, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "src/app.py", "line": 8, "body": "닫힌 지적"}]
+            {"id": 5, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "assets/app.png.import", "line": 3, "body": "첫 줄 지적\n둘째 줄", "html_url": "https://github.com/o/r/pull/7#r5"},
+            {"id": 9, "created_at": "2026-01-01T00:05:00Z", "user": bot, "in_reply_to_id": 5, "path": "assets/app.png.import", "line": 3, "body": "답"},
+            {"id": 6, "created_at": "2026-01-01T00:05:00Z", "user": bot, "path": "assets/app.png.import", "line": 8, "body": "닫힌 지적"}]
         return gh
 
     def resolved(self, gh):
@@ -2852,7 +2865,7 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(gh)
         self.assertEqual(code, 1, out)
         self.assertIn("열린 리뷰 스레드: 1개", out)
-        self.assertIn("댓글 5 src/app.py:3 coderabbitai[bot] https://github.com/o/r/pull/7#r5", out)
+        self.assertIn("댓글 5 assets/app.png.import:3 coderabbitai[bot] https://github.com/o/r/pull/7#r5", out)
         self.assertNotIn("첫 줄 지적", out)  # written by anyone, read by an agent
         self.assertNotIn("닫힌 지적", out)
         self.assertIn("병합 준비: 아니요", out)
@@ -2862,7 +2875,7 @@ class ReviewStatusTests(unittest.TestCase):
     def test_cloud_reads_threads_from_the_proxy_route(self):
         code, out = self.status(self.gh(), remote="true")
         self.assertEqual(code, 1, out)
-        self.assertIn("댓글 5 src/app.py:3", out)
+        self.assertIn("댓글 5 assets/app.png.import:3", out)
 
     def test_is_ready_with_ci_passed_no_open_thread_and_the_reviewed_head(self):
         code, out = self.status(self.resolved(self.gh()))
@@ -2977,11 +2990,11 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
 
     def test_an_owner_decision_p1_leaves_a_hard_pr_waiting_for_the_owner_never_ready(self):
-        left = "\n- [소유자 판단] P1: src/app.py:1 불확실: 소유자가 고른다\n- [Spec] P2: 이름이 낫다"
+        left = "\n- [소유자 판단] P1: assets/app.png.import:1 불확실: 소유자가 고른다\n- [Spec] P2: 이름이 낫다"
         code, out = self.status(self.hard(left=left))
         self.assertEqual(code, 1, out)
         self.assertIn("병합 준비: 소유자 판단 대기\n", out)
-        self.assertIn("  - [소유자 판단] P1: src/app.py:1 불확실: 소유자가 고른다", out.split("병합 준비:")[1])
+        self.assertIn("  - [소유자 판단] P1: assets/app.png.import:1 불확실: 소유자가 고른다", out.split("병합 준비:")[1])
         self.assertIn("막지 않는 지적이 1개", out)
         code, out = self.exempt(left)  # later commits all carry a 재리뷰 예외: still the owner's call, with the diff named
         self.assertEqual(code, 1, out)
@@ -3328,14 +3341,14 @@ class CrossReviewTests(unittest.TestCase):
         return [w for w in gh.writes if w[:2] == ("POST", "repos/o/r/issues/7/comments")]
 
     def test_refuses_a_pr_that_is_not_hard(self):
-        gh = self.gh(changes={"src/app.py": b"x\n"})
+        gh = self.gh(changes={"assets/app.png.import": b"x\n"})
         code, out = self.cross(gh)
         self.assertEqual(code, 1, out)
         self.assertIn("쉬움 등급이다", out)
         self.assertEqual(self.posts(gh), [])
 
     def test_bot_review_asks_the_bot_once_per_hard_pr(self):
-        gh = self.gh(changes={"src/app.py": b"x\n"})
+        gh = self.gh(changes={"assets/app.png.import": b"x\n"})
         code, out = self.run_cmd(gh, "bot-review")
         self.assertEqual((code, self.posts(gh)), (1, []), out)
         self.assertIn("쉬움 등급이다", out)
@@ -3828,7 +3841,7 @@ class ReviewReportTests(unittest.TestCase):
 
     def gh(self, changes=None):
         tree = core_tree()
-        gh = EnqueueGitHub(tree, dict(tree, **(changes or {"src/app.py": b"x\n"})), body=self.BODY)
+        gh = EnqueueGitHub(tree, dict(tree, **(changes or {"assets/app.png.import": b"x\n"})), body=self.BODY)
         gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}}]
         old = {"user": {"login": "coderabbitai[bot]", "type": "Bot"}, "created_at": "2026-01-01T00:05:00Z"}
         gh.extra["repos/o/r/pulls/7/comments"] = [dict(old, id=5), dict(old, id=9, in_reply_to_id=5)]
@@ -3883,13 +3896,13 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)  # still the head the reviewer saw
 
     def test_owner_decision_relabels_only_the_p1_items_and_keeps_the_reviewer_s_report(self):
-        items = "- [Spec] P1: src/app.py:1 불확실: 고를 일\n- [Standards] P2: 이름\n- [Spec] P1: 보안 지적(비공개 전달)\n"
+        items = "- [Spec] P1: assets/app.png.import:1 불확실: 고를 일\n- [Standards] P2: 이름\n- [Spec] P1: 보안 지적(비공개 전달)\n"
         for extra in (("--owner-decision",), ("--owner-decision", "--exception", f"{HEAD[:7]}=소유자 결정대로 고쳤다")):
             gh = self.hard()  # the head moved after the review and 검토 범위 1/1 no longer counts the PR's files
             gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n" + items)
             code, out = self.exception(gh, *extra)
             self.assertEqual(code, 0, out)
-            self.assertIn("남은 지적:\n- [소유자 판단] P1: src/app.py:1 불확실: 고를 일\n- [Standards] P2: 이름\n"
+            self.assertIn("남은 지적:\n- [소유자 판단] P1: assets/app.png.import:1 불확실: 고를 일\n- [Standards] P2: 이름\n"
                           "- [Spec] P1: 보안 지적(비공개 전달)\n", gh.body)
             import baseline as b
             self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)  # still the head the reviewer saw
@@ -3897,18 +3910,18 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_owner_decision_works_on_the_reviewed_head_itself(self):  # round 3 left a P1 and nothing came after it
         gh = self.hard()
-        gh.body = gh.body.replace(self.REVIEWED, HEAD).replace("남은 지적: 없음\n", "남은 지적:\n- [Spec] P1: src/app.py:1 x\n")
+        gh.body = gh.body.replace(self.REVIEWED, HEAD).replace("남은 지적: 없음\n", "남은 지적:\n- [Spec] P1: assets/app.png.import:1 x\n")
         code, out = self.exception(gh, "--owner-decision")
         self.assertEqual(code, 0, out)
-        self.assertIn("남은 지적:\n- [소유자 판단] P1: src/app.py:1 x\n", gh.body)
+        self.assertIn("남은 지적:\n- [소유자 판단] P1: assets/app.png.import:1 x\n", gh.body)
 
     def test_a_reviewer_may_write_an_owner_decision_item_and_its_cite_is_checked(self):
-        for line, written in ((1, True), (9, False)):  # src/app.py has one line at head
+        for line, written in ((1, True), (9, False)):  # assets/app.png.import has one line at head
             gh = self.gh()
-            text = self.SECTION.format(head=HEAD, left="").replace("남은 지적: \n", f"남은 지적:\n- [소유자 판단] P1: src/app.py:{line} x\n").replace("쉬움", "어려움")
+            text = self.SECTION.format(head=HEAD, left="").replace("남은 지적: \n", f"남은 지적:\n- [소유자 판단] P1: assets/app.png.import:{line} x\n").replace("쉬움", "어려움")
             code, out = self.report(gh, text)
             self.assertEqual(code, 0 if written else 1, out)
-            self.assertIn("- [소유자 판단] P1:" if written else "src/app.py:9를 가리키는데", gh.body if written else out)
+            self.assertIn("- [소유자 판단] P1:" if written else "assets/app.png.import:9를 가리키는데", gh.body if written else out)
 
     def test_owner_decision_reads_the_list_like_findings_block(self):  # blank and indented lines, as section() reads them
         import baseline as b
@@ -4117,10 +4130,10 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_the_review_scope_must_account_for_every_changed_file(self):
         base = self.SECTION.format(head=HEAD, left="없음")
-        for scope, reason in (("검토 범위: 1/1\n", None), ("검토 범위: 0/1 (건너뜀: src/app.py — 생성 파일)\n", None),
+        for scope, reason in (("검토 범위: 1/1\n", None), ("검토 범위: 0/1 (건너뜀: assets/app.png.import — 생성 파일)\n", None),
                               ("", "한 줄이 아니다"), ("검토 범위: 1/1\n검토 범위: 1/1\n", "한 줄이 아니다"),
                               ("검토 범위: 전부\n", "검토 범위: 6/6"), ("검토 범위: 1/1, Spec·Standards\n", "관점·설명"), ("검토 범위: 2/2\n", "변경 파일 수 1"),
-                              ("검토 범위: 0/1\n", "더해도"), ("검토 범위: 0/1 (건너뜀: src/app.py)\n", "까닭이 없다"),
+                              ("검토 범위: 0/1\n", "더해도"), ("검토 범위: 0/1 (건너뜀: assets/app.png.import)\n", "까닭이 없다"),
                               ("검토 범위: 0/1 (건너뜀: x.py — 이유)\n", "변경 파일이 아니다")):
             gh = self.gh()
             code, out = self.report(gh, base.replace("검토 범위: 1/1\n", scope))
@@ -4151,14 +4164,14 @@ class ReviewReportTests(unittest.TestCase):
         self.assertTrue(problems("4/6 (건너뜀: *.png 3개 — 이유)"))  # the count must match the PR's files
 
     def test_a_finding_that_cites_a_line_past_the_end_of_a_changed_file_is_not_written(self):
-        gh = self.gh()  # src/app.py has one line
-        text = self.SECTION.format(head=HEAD, left="\n- [Spec] P1 src/app.py:1 ok\n- [Standards] P2 src/app.py:9 x")
+        gh = self.gh()  # assets/app.png.import has one line
+        text = self.SECTION.format(head=HEAD, left="\n- [Spec] P1 assets/app.png.import:1 ok\n- [Standards] P2 assets/app.png.import:9 x")
         code, out = self.report(gh, text)
         self.assertEqual((code, gh.writes), (1, []), out)
-        self.assertIn("src/app.py:9", out)
-        self.assertNotIn("src/app.py:1 ", out)
+        self.assertIn("assets/app.png.import:9", out)
+        self.assertNotIn("assets/app.png.import:1 ", out)
         gh = self.gh()  # other paths and a range inside the file pass
-        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="\n- [Spec] P1 other.py:900 a\n- [Spec] P2 src/app.py:1-1 b"))
+        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="\n- [Spec] P1 other.py:900 a\n- [Spec] P2 assets/app.png.import:1-1 b"))
         self.assertEqual(code, 0, out)
 
     def test_a_reply_id_is_answered_in_its_thread(self):
