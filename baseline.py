@@ -2548,17 +2548,22 @@ def cross_pr_heads(head, shas, comments):
 
 def cross_earlier(head, shas, comments, reviews, now=None):
     """[(app, sha, comment id, state)] of the markers on earlier heads of the PR, as cross_failed_on judges them.
-    state: 완료, 실패 (the app said so), 무응답 (no answer within CROSS_WAIT of the ask, and none at all or a later app
-    in priority has a marker on the PR), 대기 (asked less than CROSS_WAIT ago, no answer yet)."""
+    state: 완료, 실패 (the app said so, on that head or, after the ask, on another commit of the PR: a push before the
+    app ran), 무응답 (no answer within CROSS_WAIT of the ask, and none at all or a later app in priority has a marker on
+    the PR), 대기 (asked less than CROSS_WAIT ago, no answer yet)."""
     heads = cross_pr_heads(head, shas, comments)
     pr_marks = [m for sha in heads for m in cross_marks_on(sha, comments)]
+    failures = [(app, parse_time(c.get("updated_at") or c.get("created_at")))
+                for sha in shas for app, c in state_comments(sha, comments, "failed")]
     found = []
     for sha in heads[1:]:
         gone, heard = cross_failed_on(sha, comments, reviews, now, pr_marks), cross_heard_on(sha, comments, reviews)
         said = set(state_comment_apps(sha, comments, "failed"))
         for app, c in cross_marks_on(sha, comments):
+            asked = parse_time(c.get("created_at"))
+            later = asked is not None and any(a == app and at is not None and at >= asked for a, at in failures)
             found.append((app, sha, c.get("id"), ("실패" if app in said else "무응답") if app in gone
-                          else "완료" if app in heard else "대기"))
+                          else "완료" if app in heard else "실패" if later else "대기"))
     return found
 
 
