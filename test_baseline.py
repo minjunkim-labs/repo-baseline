@@ -1312,9 +1312,11 @@ class PreflightTests(unittest.TestCase):
         for path in easy:  # no sensitive reason, but not on the 검토 불필요 목록 either (POLICY §3)
             grade, reasons = self.grade({path: b"x\n"})
             self.assertEqual((grade, reasons), ("어려움", [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {path}"]))
-        for path in ("assets/a.png", "a/B.TTF", "x/a.png.import", "docs/a.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md", "notes/x.rst"):
+        for path in ("assets/a.png", "a/B.TTF", "x/a.png.import", "docs/a.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md"):
             self.assertIn(self.grade({path: b"x\n"})[0], ("쉬움", "문서"), path)
-        for path in ("a.svg", ".godot/a.png", "a/b.tscn", "a/b.json", "~1/a.png", "a/\u00e9.png", "m/x.glb.import", "a/import", "a/png", "a/.png"):
+        # below the root a markup file may be a prompt the build compiles in (include_str!), so it needs reading
+        for path in ("a.svg", ".godot/a.png", "a/b.tscn", "a/b.json", "~1/a.png", "a/\u00e9.png", "m/x.glb.import", "a/import", "a/png", "a/.png",
+                     "notes/x.rst", "src/ai/generate.md"):
             self.assertEqual(self.grade({path: b"x\n"})[0], "어려움", path)
         grade, reasons = self.grade({"assets/a.png": b"x\n", "src/run.py": b"x\n"})  # one file that needs reading makes it hard
         self.assertEqual((grade, reasons), ("어려움", ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: src/run.py"]))

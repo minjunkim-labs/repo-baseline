@@ -1309,15 +1309,15 @@ def is_sensitive(path, patterns):
 def is_doc(path, anywhere=False):
     """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md).
 
-    anywhere: any plain markup file counts, listed or not (GLOSSARY.md, NOTICES.md). Instructions, skills, prompts, docs/agents
-    and managed files never do."""
+    anywhere: any plain markup file at the root counts, listed or not (GLOSSARY.md, NOTICES.md). A deeper one can be code
+    (a prompt a build compiles in), so it is not. Instructions, skills, prompts, docs/agents and managed files never do."""
     low = path.casefold()
     *folders, name = parts = low.split("/")
     # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
     plain = (path.isascii() and path.isprintable() and "\\" not in path
              and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in parts))
     # docs/agents/ holds skill settings, so even a README there is not a doc.
-    listed = folders[:2] != ["docs", "agents"] and (anywhere or name.startswith(("readme", "changelog", "contributing"))
+    listed = folders[:2] != ["docs", "agents"] and (name.startswith(("readme", "changelog", "contributing")) or anywhere and not folders
                                                     or folders == ["changelog.d"] or folders[:1] == ["docs"])
     instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
     instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
