@@ -1,0 +1,53 @@
+name: 버그 제보
+description: 동작이 틀렸을 때 쓴다. 에이전트가 이 칸으로 재현을 시도하고 판정한다.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        재현 판정은 [WORKFLOW.md](https://github.com/minjunkim-labs/repo-baseline/blob/main/WORKFLOW.md)의 「버그 Issue 재현 판정」을 따른다.
+        취약점이면 이 양식을 쓰지 말고 `SECURITY.md`의 비공개 경로로 알린다.
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 증상
+      description: 무엇이 틀렸는지 한두 문장으로 쓴다.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 순서
+      description: 처음 보는 사람이 따라 할 수 있게 명령, 입력, 클릭 순서를 번호로 쓴다.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대한 동작
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 실제 동작
+      description: 오류 메시지, 로그, 화면 설명을 붙인다. 비밀값은 `<REDACTED>`로 바꾼다.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 판과 환경
+      description: 커밋 SHA나 태그, OS, 런타임 판을 쓴다.
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 확인
+      options:
+        - label: 비밀값을 지웠고, 취약점이 아니다.
+          required: true
