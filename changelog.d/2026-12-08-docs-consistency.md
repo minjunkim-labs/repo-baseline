@@ -1,0 +1,1 @@
+- `upgrade`가 `AGENTS.md` 관리 블록의 리뷰 앱 문구(남은 첫 앱)와 `REVIEW.md` 관리 블록(심각도 없는 「남은 지적」 항목이 병합 준비를 막는다는 설명, Dependabot 예외의 POLICY §3 참조), ops 프로필의 `docs/agents/ops.md` 문구(환경 변수 이름과 비밀값 구분)를 새 판으로 쓴다. 손으로 옮길 일은 없다.

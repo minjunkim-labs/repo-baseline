@@ -1805,7 +1805,7 @@ class UpgradeTests(unittest.TestCase):
     # Cloudflare and PostHog left out, written by hand so a wrong ops_text fails these tests.
     OPS_CUT = ("- 제품 분석은 PostHog다.\n",
                "- 도메인은 Cloudflare에 소유자가 연결한다. DNS와 Cloudflare 설정 변경도 소유자가 한다.\n",
-               "- PostHog 비밀값 이름은 `POSTHOG_KEY`, `POSTHOG_HOST`다. `.env.example`에 빈 칸으로 둔다.\n")
+               "- PostHog 환경 변수 이름은 `POSTHOG_KEY`, `POSTHOG_HOST`다. `.env.example`에 빈 칸으로 둔다. 둘 다 비밀값이 아니다.\n")
     OPS_TAIL = "- 뺀 도구: PostHog — 분석하지 않는다\n- 뺀 도구: Cloudflare — 웹 도메인이 없는 데스크톱 게임\n"
 
     def ops_file(self, new=False):
