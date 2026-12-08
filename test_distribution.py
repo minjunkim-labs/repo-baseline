@@ -67,7 +67,8 @@ class DistributionTests(unittest.TestCase):
             # shortcut: an untagged VERSION or a clone without tags skips silently; once the root is upgraded to a tag, CI compares.
             self.skipTest(f"태그 {tag}가 없어 사본을 그 판과 비교하지 못한다(태그를 내지 않은 판이거나 태그를 받지 않은 클론)")
         self.assertEqual(copy, released, ".baseline/baseline.py")
-        settings = re.sub(rb',\n\s*"--repo",\n\s*"[^"]+"', b"", settings)  # fix-settings adds --repo; core has none
+        import baseline  # fix-settings adds this repository as --repo; core has none, and any other value must fail
+        settings = re.sub(rb',\n\s*"--repo",\n\s*"' + re.escape(baseline.BASELINE_REPO.encode()) + rb'"', b"", settings)
         self.assertEqual(settings, pin.sub(b"\\g<1>" + hashlib.sha256(copy).hexdigest().encode() + b'"',
                                            at_tag("core/.claude/settings.json")), ".claude/settings.json")
         for rel in (".github/pull_request_template.md", ".claude/hooks/allow_enqueue.py"):
