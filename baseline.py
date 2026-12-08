@@ -2562,7 +2562,7 @@ def cross_earlier(head, shas, comments, reviews, now=None):
         for app, c in cross_marks_on(sha, comments):
             asked = parse_time(c.get("created_at"))
             later = asked is not None and any(a == app and at is not None and at >= asked for a, at in failures)
-            found.append((app, sha, c.get("id"), ("실패" if app in said else "무응답") if app in gone
+            found.append((app, sha, c.get("id"), ("실패" if app in said or later else "무응답") if app in gone
                           else "완료" if app in heard else "실패" if later else "대기"))
     return found
 
