@@ -1,1 +1,0 @@
-- AGENTS.md 관리 블록에서 `review-preflight`·`enqueue`가 이미 강제하는 두 줄(등급 결정, 어려움 PR 병합 금지)을 지웠다. 소비 레포는 `upgrade`로 받는다. 손으로 옮길 일은 없다.
