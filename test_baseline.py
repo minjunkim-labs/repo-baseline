@@ -1325,7 +1325,7 @@ class PreflightTests(unittest.TestCase):
         from io import StringIO
         from unittest import mock
         cases = {"문서": ({"README.md": b"# r2\n"}, "없음", None),
-                 "쉬움": ({"src/a.py": b"x\n"}, "보통·보통", {"model": "보통", "effort": "보통"}),
+                 "쉬움": ({"art/a.png": b"x\n"}, "보통·보통", {"model": "보통", "effort": "보통"}),
                  "어려움": ({".mcp.json": b"{}\n"}, "무거움·높음", {"model": "무거움", "effort": "높음"})}
         for grade, (changes, line, tier) in cases.items():
             gh = FakeGitHub(core_tree(), dict(core_tree(), **changes))
@@ -1337,7 +1337,7 @@ class PreflightTests(unittest.TestCase):
             lines = out.getvalue().splitlines()
             self.assertEqual(lines[lines.index(f"등급: {grade}") + 1], f"리뷰 층: {line}")
 
-    def test_instructions_prompts_and_skills_are_not_docs(self):
+    def test_instructions_prompts_and_skills_are_not_docs_and_so_hard(self):
         tree = core_tree()
         cases = {
             "AGENTS.md": tree["AGENTS.md"] + b"\nmore\n",
@@ -1346,8 +1346,8 @@ class PreflightTests(unittest.TestCase):
             "skills/tdd/SKILL.md": b"x\n",
             "notes/SKILL.md": b"x\n",
         }
-        for path, data in cases.items():
-            self.assertEqual(self.grade({path: data})[0], "쉬움", path)
+        for path, data in cases.items():  # not a doc: an agent reads it, so it is hard (POLICY §3 allow list)
+            self.assertEqual(self.grade({path: data})[0], "어려움", path)
 
     def test_managed_files_and_sensitive_paths_are_hard(self):
         tree = core_tree()
@@ -1423,7 +1423,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.grade({"AGENTS.md": agents.replace(line, "- 상시 지시: 모든 PR은".encode())})[0],
                          "어려움")
         removed = b"".join(l for l in agents.splitlines(True) if not l.startswith(line))
-        self.assertEqual(self.grade({"AGENTS.md": removed})[0], "쉬움")
+        self.assertEqual(self.grade({"AGENTS.md": removed})[1], ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: AGENTS.md"])
 
     def test_uses_rest_only(self):
         tree = core_tree()

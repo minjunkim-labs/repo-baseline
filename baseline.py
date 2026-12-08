@@ -64,7 +64,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "a28a4882f1a8f7d9c0769c9dcb6d0665fde6b2dafb7d3986cfc454594b5505f6"},
+    "AGENTS.md": {"block_sha256": "8b1bb6fd3148453f84335dcb14f4438f3af6dca7e9d40a760d772b667e034e1e"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "d267f8db800e4dda5c4d743ea5a54ed5007a60add70702dbd8d3326176a1fa9f"},
     ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
@@ -345,11 +345,6 @@ MANIFESTS = {
 }
 # enqueue
 GRADES = ("문서", "쉬움", "어려움")
-# POLICY §3: a PR is 쉬움 only when every changed file needs no reading: docs, binary assets, Godot `.import` (generated).
-# Anything else (code, config, data a program reads, a scene) can change behaviour, so it is 어려움. svg is XML a viewer
-# can run, so it is not here.
-ASSET_SUFFIXES = frozenset(
-    "png jpg jpeg gif webp bmp ico icns tga ttf otf woff woff2 mp3 ogg wav flac mp4 webm mov pdf import".split())
 # POLICY §3: the reviewer's model tier and effort per grade. Never model names (ADR 0002).
 REVIEW_TIERS = {"문서": None, "쉬움": {"model": "보통", "effort": "보통"}, "어려움": {"model": "무거움", "effort": "높음"}}
 STANDING = "- 상시 지시:"
@@ -376,8 +371,8 @@ REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 �
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
 SCOPE_RE = re.compile(r"(\d+)/(\d+)(?: \(건너뜀: (.+)\))?")
-# 「검토 범위」 may skip a whole extension at once (`*.png 25개`), but only a binary or generated one (an allow list, so an
-# extension that can hold logic is read file by file). svg is XML a viewer can run, so it is not here.
+# Binary or generated files: an easy PR may be made of them (POLICY §3), and 「검토 범위」 may skip a whole extension at once
+# (`*.png 25개`). An allow list, so an extension that can hold logic is read file by file. svg is XML a viewer can run: not here.
 ASSET_SUFFIXES = frozenset(
     "png jpg jpeg gif webp bmp ico icns tga ttf otf woff woff2 mp3 ogg wav flac mp4 webm mov pdf import".split())
 SKIP_GROUP_RE = re.compile(r"\*\.([A-Za-z0-9]+) (\d+)개")
