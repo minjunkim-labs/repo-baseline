@@ -8,7 +8,7 @@
 
 ## 먼저 읽는 것
 
-- career 저장소의 `origin/main` 판 `AGENTS.md`와 `guides/원칙.md`, `evidence/brag/`의 가장 최근 파일(형식 확인). 그 저장소의 규칙이 이 파일보다 먼저다.
+- career 저장소의 `origin/main` 판 `AGENTS.md`와 `guides/원칙.md`, `evidence/brag/`의 가장 최근 파일(형식 확인), 열린 PR과 그 변경분(중복 확인). 그 저장소의 규칙이 이 파일보다 먼저다.
 - 읽을 수 없는 저장소는 건너뛰고 PR 본문에 적는다.
 
 ## 대상
