@@ -61,7 +61,7 @@ GitHub은 `GITHUB_TOKEN`이 만든 이벤트로 workflow를 시작하지 않는�
 
 ## plan과 apply
 
-소유자가 자기 기기에서 한다. 에이전트는 `apply`를 돌리지 않는다(AGENTS.md 「하지 않는 것」).
+소유자가 자기 기기에서 한다. 에이전트는 `apply`를 돌리지 않는다(코어 `.claude/settings.json`의 deny `Bash(*baseline.py*github*apply*)`가 막는다).
 
 ```sh
 python3 -I .baseline/baseline.py github plan

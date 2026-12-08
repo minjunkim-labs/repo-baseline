@@ -64,9 +64,9 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "a91c7726efd0127ad574b51e463c94d60625fd09a5683a42cefbbd20f28ac5c5"},
+    "AGENTS.md": {"block_sha256": "a28a4882f1a8f7d9c0769c9dcb6d0665fde6b2dafb7d3986cfc454594b5505f6"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "ee60ed42440aeec6e3c49487d1f905c7c86d409237841f9e7f081355934d25d8"},
+    "REVIEW.md": {"block_sha256": "8beeab6e20087f7d4a3bfbbf5b4d408ca12bbc773c209b48b55b6301ff3cf4ae"},
     ".github/pull_request_template.md": {"sha256": "cda79d2aadda12bdce3faae14f937145bf99c2827058335286c820ffa04bbdda"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "b228ae63cc232c6bea2098d6a25951f5d6a9f23d633d9d282988c5337088d820"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
@@ -4832,8 +4832,8 @@ OPS_MD = """# ops
 - 도메인은 Cloudflare에 소유자가 연결한다. DNS와 Cloudflare 설정 변경도 소유자가 한다.
 - 서버를 직접 운영하게 되면 Grafana Cloud를 켠다. 켜기 전에 소유자에게 알린다.
 - 비밀값이 세 곳을 넘으면 Infisical을 켠다. 켜기 전에 소유자에게 알린다.
-- Sentry 비밀값 이름은 `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`이다. `.env.example`에 빈 칸으로 둔다. `SENTRY_AUTH_TOKEN`은 GitHub secrets에만 둔다.
-- PostHog 비밀값 이름은 `POSTHOG_KEY`, `POSTHOG_HOST`다. `.env.example`에 빈 칸으로 둔다.
+- Sentry 환경 변수 이름은 `SENTRY_DSN`, `SENTRY_AUTH_TOKEN`이다. `.env.example`에 빈 칸으로 둔다. 비밀값은 `SENTRY_AUTH_TOKEN`뿐이고 GitHub secrets에만 둔다.
+- PostHog 환경 변수 이름은 `POSTHOG_KEY`, `POSTHOG_HOST`다. `.env.example`에 빈 칸으로 둔다. 둘 다 비밀값이 아니다.
 - 개인 정보는 분석 이벤트에 넣지 않는다. 세션 녹화를 켜면 입력 필드와 개인 정보를 보여 주는 화면 요소를 가린다.
 - SDK를 처음 붙이거나 보내는 데이터를 넓히는 PR은 되돌리기 어려움이다(POLICY §4 다른 사람 데이터의 노출).
 - 감시 대상 변경은 소유자가 한다.

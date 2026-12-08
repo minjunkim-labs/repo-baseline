@@ -1,6 +1,6 @@
 # 시작
 
-새 저장소는 `init`, 이미 있는 저장소는 `migrate`로 코어를 적용한다. 판 올리기는 `upgrade`다. `init`·`migrate`·`check`는 Python 3.9 이상의 `python3`만 있으면 된다. `upgrade`·`review-*`·`cross-review`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로(v2.8.4부터) 읽어 대신한다. 명령 표는 [README](../README.md#명령)에 있다.
+새 저장소는 `init`, 이미 있는 저장소는 `migrate`로 코어를 적용한다. 판 올리기는 `upgrade`다. `init`·`migrate`·`check`는 Python 3.9 이상의 `python3`만 있으면 된다. `upgrade`·`review-*`·`cross-review`·`bot-review`·`unlabel`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로(v2.8.4부터) 읽어 대신한다. 명령 표는 [README](../README.md#명령)에 있다.
 
 ## 0. 원본 받기
 
@@ -92,7 +92,7 @@ python3 -I .baseline/baseline.py doctor
 - 클라우드 세션이 PR을 큐에 넣게 하려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 쓰지 않으면 클라우드의 `enqueue`는 그 파일이 없다고 멈춘다. 큐에 넣은 PR의 `merge_group` CI가 돌려면 [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다.
 - `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다.
 - 소유자가 최신 기본 브랜치에서 `python3 -I .baseline/baseline.py github plan`을 읽고 `github apply`로 적용한다. 에이전트는 `apply`를 돌리지 않는다.
-- Dependabot, `SECURITY.md`, `.coderabbit.yaml`, `.gemini/config.yaml`은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
+- Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `claude-review.yml`, `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`, `.gemini/config.yaml`은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
 
 배포하는 앱이면 [ops 프로필](../ops/README.md), 쓰기 권한자가 둘 이상이면 [team 프로필](../team/README.md)을 켠다.
 
@@ -104,7 +104,7 @@ python3 -I .baseline/baseline.py doctor
 
 ## 판 올리기
 
-새 태그가 나오면 소비 레포에서 실행한다. `gh`가 로그인되어 있어야 한다(태그를 GitHub REST로 읽는다).
+새 태그가 나오면 소비 레포에서 실행한다. 태그는 로그인된 `gh`로 GitHub REST에서 읽는다. 읽지 못하면(세션의 API 범위 밖이면) 익명 `git`으로 대신 읽는다(v2.8.4부터).
 
 ```bash
 python3 -I .baseline/baseline.py upgrade v<X.Y.Z>

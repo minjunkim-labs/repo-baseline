@@ -9,7 +9,7 @@
 ## 지킬 것
 
 - 원본은 공개 저장소 `https://github.com/minjunkim-labs/repo-baseline`의 태그 `v2.10.0`(또는 소유자가 정한 더 새 태그)이다. 저장소 밖의 새 임시 폴더에 받는다: `B="$(mktemp -d)/repo-baseline" && git clone --depth 1 --branch v2.10.0 https://github.com/minjunkim-labs/repo-baseline "$B"`. 소유자가 더 새 태그를 정했으면 `--branch`의 값을 그 태그로 바꾼다. 아래 `B`는 이 클론이다. 이미 있는 폴더(예: `/tmp/repo-baseline`)를 원본으로 쓰지 않는다.
-- 읽을 것은 원본의 `docs/start.md`, `POLICY.md`, (GitHub이면) `github/README.md`, (배포하는 앱이면) `ops/README.md`, (쓰기 권한자가 둘 이상이면) `team/README.md`뿐이다. 판 올리기면 지금 판과 새 판 사이의 `docs/releases/v*.md`도 읽는다. `github/README.md`가 가리키는 파일(Dependabot, `SECURITY.md`, `.coderabbit.yaml`, `.gemini/config.yaml`)은 읽고 복사한다. 이름이 낯설면 `GLOSSARY.md`를 읽는다.
+- 읽을 것은 원본의 `docs/start.md`, `POLICY.md`, (GitHub이면) `github/README.md`, (배포하는 앱이면) `ops/README.md`, (쓰기 권한자가 둘 이상이면) `team/README.md`뿐이다. 판 올리기면 지금 판과 새 판 사이의 `docs/releases/v*.md`도 읽는다. `github/README.md`가 가리키는 파일(Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `claude-review.yml`, `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`, `.gemini/config.yaml`)은 읽고 복사한다. 이름이 낯설면 `GLOSSARY.md`를 읽는다.
 - 관리 블록(`<!-- baseline:start -->`~`<!-- baseline:end -->`)과 관리 파일은 고치지 않는다. 고치면 `check`가 실패한다. `docs/agents/`의 Matt 스킬 설정 세 파일(`issue-tracker.md`·`domain.md`·`triage-labels.md`)은 시작 파일이라 고쳐도 된다. 같은 폴더의 `LICENSE`는 관리 파일이고, ops 프로필의 `ops.md`는 `check`가 본다. `.gitattributes`는 맨 앞 줄 아래에만 더한다.
 - `migrate` 막힘은 원본 `docs/start.md` 2절의 표대로 푼다. 프로젝트 내용을 옮기기 전에는 어떤 파일도 지우지 않고, 관리 블록이 있는 파일(`AGENTS.md`, `REVIEW.md`)과 `CLAUDE.md`는 지우지 않는다. 옮길 곳이 분명하지 않으면 소유자에게 묻는다.
 - 비밀값 파일(`.env*`, 키)을 읽거나 만들거나 커밋하지 않는다.
@@ -45,7 +45,7 @@
 
 ## 3. 프로필
 
-- GitHub(`git remote -v`가 GitHub을 가리킬 때): 원본 `github/README.md`대로 `github/ci.yml`을 `.github/workflows/ci.yml`로 복사하고(기존 CI가 있으면 `check`를 돌리는 단계를 합친다), 클라우드 세션이 큐에 넣게 하려면 `github/enqueue.yml`도 `.github/workflows/enqueue.yml`로 복사하고(소유자가 병합한다), 큐에 넣은 PR의 `merge_group` CI가 돌도록 그 README 「큐 토큰」의 App 변수·Secret 넣기를 소유자가 할 일로 보고에 적고, `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다. Dependabot, `SECURITY.md`, `.coderabbit.yaml`, `.gemini/config.yaml`은 그 README의 표를 따른다. `github plan`·`github apply`는 소유자가 할 일로 보고에 적는다.
+- GitHub(`git remote -v`가 GitHub을 가리킬 때): 원본 `github/README.md`대로 `github/ci.yml`을 `.github/workflows/ci.yml`로 복사하고(기존 CI가 있으면 `check`를 돌리는 단계를 합친다), 클라우드 세션이 큐에 넣게 하려면 `github/enqueue.yml`도 `.github/workflows/enqueue.yml`로 복사하고(소유자가 병합한다), 큐에 넣은 PR의 `merge_group` CI가 돌도록 그 README 「큐 토큰」의 App 변수·Secret 넣기를 소유자가 할 일로 보고에 적고, `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다. Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `claude-review.yml`, `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`, `.gemini/config.yaml`은 그 README의 표를 따른다. `github plan`·`github apply`는 소유자가 할 일로 보고에 적는다.
 - ops(배포해서 사람이 쓰는 앱일 때): 원본 `ops/README.md` 「켜기」를 따른다. SDK는 설치하지 않는다. 판단이 애매하면 소유자에게 묻는다.
 - team(쓰기 권한자가 둘 이상일 때): 원본 `team/README.md`를 따른다.
 
@@ -73,6 +73,7 @@
 
 - Summary: 한 일(새 저장소·옮기기·판 올리기, 켠 프로필). 완료 기준: `check`·`budget`이 통과한다(`check`는 `.gitignore`의 비밀값 줄도 본다), 명령 4칸이 돈다, 비밀값이 스테이징되지 않았다. 전에 통과하던 프로젝트 명령은 그대로 통과한다.
 - Evidence: 5절 출력. 확인하지 않은 범위. 「실행 확인」은 기준 파일만 바꿨으면 `없음: 프로젝트 동작을 바꾸지 않았다`. 「막힌 곳」은 셋업하다 막힌 곳이고, 없으면 `없음`.
+- 「커리어 근거」: 이력서·포트폴리오에 쓸 일이 아니면 `왜 이 문제인가: 해당 없음`만 쓴다. 쓸 일이면 네 줄을 모두 채우고 `career-evidence` 라벨을 붙인다. 칸을 비워 두면 `review-status`가 막는다.
 - 등급: 1·2절은 `.baseline/`과 `.claude/`를 더하므로 어려움이다. 4절에서 관리 바이트만 바꿨으면 `review-preflight`가 쉬움으로 볼 수 있다.
 - Review: 비워 둔다. 리뷰는 이 세션이 띄운 다른 컨텍스트(하위 에이전트나 새 세션)가 원본의 `prompts/review.md`로 한다. 띄울 수 없으면 소유자에게 알린다. 어려움이고 저장소에 리뷰 봇이 연결되어 있으면 PR을 연 이 세션이 리뷰를 맡기기 전에 봇에 한 번 요청한다(POLICY §3).
 
