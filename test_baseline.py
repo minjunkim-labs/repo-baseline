@@ -4460,8 +4460,27 @@ class AllowEnqueueHookTests(unittest.TestCase):
         for rest in ("check", "budget", "review-preflight 7", "review-report 7 --thread 5='수용·고쳤다 「x」 — 끝…'", "review-preflight 12 --json",
                      "review-status 7 --remote origin", "bot-review 7",
                      f"review-report 7 --exception {HEAD}='문서만 고쳤다' --thread 5='수용: 고쳤다'",
-                     "cross-review 7 --app codex --why \"Claude가 구현해 OpenAI로 본다\" --dry-run"):
+                     "cross-review 7 --app codex --why \"Claude가 구현해 OpenAI로 본다\" --dry-run",
+                     "review-report 7 --owner-decision", "review-report 7 --thread 5=x --owner-decision",
+                     "unlabel 7 ready-for-agent", "unlabel 12 'wayfinder:map'"):
             self.assertEqual(self.hook(base + rest), "allow", rest)
+
+    def test_unlabel_takes_one_known_label_and_owner_decision_only_on_review_report(self):
+        base = "python3 -I .baseline/baseline.py "
+        for rest in ("unlabel 7", "unlabel 7 ready-for-agent x", "unlabel 7 bug", "unlabel 7 do-not-merge", "unlabel 7 =ls",
+                     "unlabel 7 -x", "unlabel 7 READY-FOR-AGENT", "unlabel 7 ready-for-human", "unlabel 7 wontfix", "unlabel 7 'ready-for-agent '", "unlabel 7 .", "unlabel 7 ..",
+                     f"unlabel {PR_URL} ready-for-agent", "unlabel https://github.com/x/y/issues/1 ready-for-agent",
+                     "unlabel 07 ready-for-agent", "unlabel ready-for-agent 7", "unlabel 7 ready-for-agent --remote origin",
+                     "unlabel 7 ready-for-agent --json", "unlabel 7 ready-for-agent; true", "unlabel 7 ready-for-agent%2F..",
+                     "review-status 7 --owner-decision", "review-preflight 7 --owner-decision", "bot-review 7 --owner-decision",
+                     "cross-review 7 --owner-decision", "check --owner-decision", "review-report 7 --owner-decision=1",
+                     "review-report 7 --owner", "review-report --owner-decision 7"):
+            self.assertIsNone(self.hook(base + rest), rest)
+
+    def test_hook_unlabels_only_the_labels_github_apply_makes(self):
+        import baseline as b
+        hook = re.search(r"^LABELS = (\{.*?\})$", self.HOOK.read_text(encoding="utf-8"), re.M | re.S)
+        self.assertEqual(ast.literal_eval(hook.group(1)), {label["name"] for label in b.LABELS} - {"ready-for-human", "wontfix"})
 
     def test_says_nothing_for_other_subcommands_options_or_shell_syntax(self):
         base = "python3 -I .baseline/baseline.py "
@@ -4497,7 +4516,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_a_command_with_a_pr_needs_origin_to_be_the_pinned_repository(self):
         commands = (self.COMMAND, "python3 -I .baseline/baseline.py review-report 7 --remote origin --thread 5=x",
-                    "python3 -I .baseline/baseline.py cross-review 7", "python3 -I .baseline/baseline.py bot-review 7")
+                    "python3 -I .baseline/baseline.py cross-review 7", "python3 -I .baseline/baseline.py bot-review 7",
+                    "python3 -I .baseline/baseline.py unlabel 7 ready-for-agent")
         for url in (f"git@github.com:{self.REPO}.git", "https://github.com/ACME/App", f"ssh://git@github.com/{self.REPO}"):
             self.git("remote", "set-url", "origin", url)
             for command in commands:
