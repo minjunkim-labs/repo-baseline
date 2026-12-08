@@ -1,1 +1,0 @@
-- `WORKFLOW.md` 도구 표에 Codex·Antigravity의 앱·CLI 범위와 Codex 지침 파일 32 KiB 한도를 적었다. 소비 레포가 손으로 옮길 일은 없다.
