@@ -64,7 +64,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "8b1bb6fd3148453f84335dcb14f4438f3af6dca7e9d40a760d772b667e034e1e"},
+    "AGENTS.md": {"block_sha256": "35d8ff2027b56d258801420ace1948e7a551d8646afcf735474ee0b7e96787f6"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "d267f8db800e4dda5c4d743ea5a54ed5007a60add70702dbd8d3326176a1fa9f"},
     ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
@@ -1305,15 +1305,18 @@ def is_sensitive(path, patterns):
                    for p in patterns))
 
 
-def is_doc(path):
-    """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md)."""
+def is_doc(path, anywhere=False):
+    """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md).
+
+    anywhere: any plain markup file counts, listed or not (GLOSSARY.md, NOTICES.md). Instructions, skills, prompts, docs/agents
+    and managed files never do."""
     low = path.casefold()
     *folders, name = parts = low.split("/")
     # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
     plain = (path.isascii() and path.isprintable() and "\\" not in path
              and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in parts))
     # docs/agents/ holds skill settings, so even a README there is not a doc.
-    listed = folders[:2] != ["docs", "agents"] and (name.startswith(("readme", "changelog", "contributing"))
+    listed = folders[:2] != ["docs", "agents"] and (anywhere or name.startswith(("readme", "changelog", "contributing"))
                                                     or folders == ["changelog.d"] or folders[:1] == ["docs"])
     instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
     instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
@@ -1322,11 +1325,11 @@ def is_doc(path):
 
 
 def needs_no_review(path):
-    """POLICY §3: docs and binary assets, which an easy PR may be made of. Callers rule out sensitive paths first."""
+    """POLICY §3: markup docs (listed or not) and binary assets, which an easy PR may be made of. Callers rule out sensitive paths first."""
     parts = path.casefold().split("/")
     plain = (path.isascii() and path.isprintable() and "\\" not in path
              and not any(p.startswith(".") or "~" in p or p.endswith((".", " ")) for p in parts))
-    return is_doc(path) or (plain and parts[-1].rpartition(".")[2] in ASSET_SUFFIXES)
+    return is_doc(path, anywhere=True) or (plain and parts[-1].rpartition(".")[2] in ASSET_SUFFIXES)
 
 
 def outside(data):
