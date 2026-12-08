@@ -9,7 +9,7 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Use this template for writing the PR body when the repository has none. If it has a PR template (for example `.github/pull_request_template.md`), keep every heading of that template and fill the sections below into it:
+Use this template for writing the PR body:
 
 ```markdown
 ## Summary
