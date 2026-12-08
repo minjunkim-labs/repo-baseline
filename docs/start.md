@@ -30,7 +30,7 @@ python3 -I .baseline/baseline.py check
 - `AGENTS.md`: 제목과 한 줄 설명, 길잡이 표. 코드에서 알 수 없는 것만 쓴다. `budget`은 200줄 이상이면 실패한다.
 - 명령 4칸(setup/check/test/build): `.baseline/commands.json`에 argv 배열로 쓴다. 셸 문법이 필요하면 `["sh", "-c", "..."]`로 쓰고, 없는 칸은 `"N/A: <이유>"`다. `AGENTS.md` 「명령」의 줄은 `check`가 출력하는 한 줄과 글자까지 같게 고친다. 각 명령을 `python3 -I .baseline/baseline.py run <이름>`으로 한 번씩 돌려 본다.
 - `.mise.toml`: 툴체인 판(예: `node = "22.12.0"`). 판이 있으면 `run`이 `mise exec`로 돈다. mise가 다루지 못하는 도구는 `AGENTS.md` 길잡이에 판과 설치법을 쓴다.
-- `REVIEW.md`: 「민감한 파일」(인증·결제·권한·migration 경로, [POLICY.md](../POLICY.md) §4). 「코딩 기준」과 「배운 규칙」은 비워 둔다.
+- `REVIEW.md`: 「민감한 파일」(인증·결제·권한·migration·저장 형식 경로, [POLICY.md](../POLICY.md) §4). 「코딩 기준」과 「배운 규칙」은 비워 둔다.
 
 ## 2. 이미 있는 저장소
 
@@ -98,7 +98,7 @@ python3 -I .baseline/baseline.py doctor
 
 ## 5. 첫 PR
 
-본문은 `.github/pull_request_template.md` 양식이다. Summary에 완료 기준을 쓰고, Evidence에 3절 명령의 실제 출력을 붙인다. 「실행 확인」은 기준 파일만 바꿨으면 `없음: 프로젝트 동작을 바꾸지 않았다`다. 「막힌 곳」에는 작업하다 오래 걸렸거나 없어서 찾아야 한 정보·명령을 쓰고, 없으면 `없음`이다. 「커리어 근거」 네 줄(왜 이 문제인가, 버린 선택지, AI가 틀린 곳과 잡은 방법, 측정 조건)은 이력서·포트폴리오에 쓸 일이면 채우고 PR에 `career-evidence` 라벨을 붙인다. 아니면 첫 줄에 `해당 없음`만 쓴다.
+본문은 `.github/pull_request_template.md` 양식이다. Summary에 완료 기준을 쓰고, Evidence에 3절 명령의 실제 출력을 붙인다. 「실행 확인」은 기준 파일만 바꿨으면 `없음: 프로젝트 동작을 바꾸지 않았다`다. 「막힌 곳」에는 작업하다 오래 걸렸거나 없어서 찾아야 한 정보·명령을 쓰고, 없으면 `없음`이다.
 
 코어는 `.baseline/`과 에이전트 설정 폴더(`.claude/`)를 더하므로 이 PR은 어려움이다. 새 세션 하나가 Spec·Standards와 보안 관점을 본 뒤 소유자가 병합한다(POLICY §3). 리뷰는 [prompts/review.md](../prompts/review.md)로 하고, 등급은 `review-preflight`가 정한다.
 

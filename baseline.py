@@ -66,8 +66,8 @@ MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
     "AGENTS.md": {"block_sha256": "a28a4882f1a8f7d9c0769c9dcb6d0665fde6b2dafb7d3986cfc454594b5505f6"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "03335756681d60031bbda3cdd54e5629b675a1a2540ee19d362a146bc53edbdc"},
-    ".github/pull_request_template.md": {"sha256": "cda79d2aadda12bdce3faae14f937145bf99c2827058335286c820ffa04bbdda"},
+    "REVIEW.md": {"block_sha256": "ce598e97545d52befe3005a92f5136c207b461460dcc2ebc35771b541910986b"},
+    ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     ".claude/agents/comment-sicko.md": {"sha256": "0fb37221ab2a9159714d38f1528898e82b9758b5750f244bbe2e575bb593a1de"},
@@ -371,6 +371,11 @@ REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 �
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
 SCOPE_RE = re.compile(r"(\d+)/(\d+)(?: \(건너뜀: (.+)\))?")
+# 「검토 범위」 may skip a whole extension at once (`*.png 25개`, `*.png.import 25개`), but only a binary or generated one (an allow list, so an
+# extension that can hold logic is read file by file). svg is XML a viewer can run, so it is not here.
+ASSET_SUFFIXES = frozenset(
+    "png jpg jpeg gif webp bmp ico icns tga ttf otf woff woff2 mp3 ogg wav flac mp4 webm mov pdf".split())
+SKIP_GROUP_RE = re.compile(r"\*\.([A-Za-z0-9]+(?:\.import)?) (\d+)개")
 # `path:line` or `path:start-end` in a finding. A path that is not a changed file is left alone: a finding may cite a caller.
 CITE_RE = re.compile(r"(?<![\w/.-])([\w.-]+(?:/[\w.-]+)*):(\d+)(?:-(\d+))?(?!\d)")
 RESOLVE = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
@@ -2746,14 +2751,6 @@ def body_problems(body, report):
         return False
     problems = [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
                 if not filled(section((body or "").encode("utf-8"), where), name)]
-    career = section((body or "").encode("utf-8"), "커리어 근거")
-    names = ("왜 이 문제인가", "버린 선택지", "AI가 틀린 곳과 잡은 방법", "측정 조건(결과 수치 포함)")
-    # The section is new in v2.11: a body without it (opened before the upgrade) passes. A blank one, or one with any line blank unless
-    # the first says `해당 없음`, does not.
-    blank = [name for name in names if not filled(career, name)]
-    if career and blank and not any(line.startswith(f"{names[0]}: 해당 없음") for line in career):
-        problems.append(f"PR 본문 커리어 근거의 {'·'.join(f'「{n}」' for n in blank)} 칸이 비어 있다. "
-                        f"이력서·포트폴리오에 쓸 일이 아니면 「{names[0]}:」에 `해당 없음`만 쓴다")
     return problems
 
 
@@ -2943,6 +2940,17 @@ def finding_items(lines):
     return items
 
 
+def asset_key(path):
+    """`png` for a.png, `png.import` for a.png.import (Godot's generated settings), else None.
+
+    A `.import` counts only behind an asset extension: the settings of a scene (`.glb.import`) can name a script to run."""
+    stem, dot, ext = path.casefold().rsplit("/", 1)[-1].rpartition(".")
+    if dot and ext == "import":
+        stem, dot, ext = stem.rpartition(".")
+        return f"{ext}.import" if dot and ext in ASSET_SUFFIXES else None
+    return ext if dot and ext in ASSET_SUFFIXES else None
+
+
 def scope_problems(text, paths):
     """Why 「검토 범위」 does not account for every changed file of the PR (paths).
 
@@ -2954,21 +2962,37 @@ def scope_problems(text, paths):
     found = SCOPE_RE.fullmatch(at[0][len("검토 범위:"):].strip().strip("`"))
     if not found:
         return ["「검토 범위」는 `<검토한 수>/<전체 수>`이고, 건너뛰었으면 ` (건너뜀: <경로> — <이유>; …)`가 붙는다. "
-                "예: `검토 범위: 6/6`. 관점·설명은 이 줄에 쓰지 않는다"]
+                "바이너리·생성 파일은 `*.png 25개 — <이유>`처럼 확장자로 묶을 수 있다(바이너리·생성 파일 확장자만). 예: `검토 범위: 6/6`. 관점·설명은 이 줄에 쓰지 않는다"]
     done, total = int(found[1]), int(found[2])
     problems = [] if total == len(paths) else [f"「검토 범위」의 전체 수 {total}가 PR의 변경 파일 수 {len(paths)}와 다르다"]
     skipped = [item.strip() for item in (found[3] or "").split(";") if item.strip()]
-    named = set()
+    named, grouped, seen = set(), 0, set()
+    items = []
     for item in skipped:
         path, arrow, reason = item.partition(" — ")
         if not arrow or not reason.strip():
             problems.append(f"「검토 범위」의 건너뜀 항목에 까닭이 없다: {item}")
+        elif group := SKIP_GROUP_RE.fullmatch(path):
+            suffix = group[1].casefold()
+            if suffix.partition(".")[0] not in ASSET_SUFFIXES:
+                problems.append(f"「검토 범위」는 `*.{group[1]}`를 묶어 건너뛸 수 없다. 바이너리·생성 파일 확장자({', '.join(sorted(ASSET_SUFFIXES))})만 묶을 수 있고, 나머지는 파일마다 경로로 적고 읽는다")
+            elif suffix in seen:
+                problems.append(f"「검토 범위」에 같은 확장자 묶음이 두 번 있다: *.{group[1]}")
+            else:
+                seen.add(suffix)
+                items.append((group, suffix))
         elif path not in paths:
             problems.append(f"「검토 범위」의 건너뜀 경로가 PR의 변경 파일이 아니다: {path}")
         else:
             named.add(path)
-    if done + len(named) != total or len(named) != len(skipped):
-        problems.append("「검토 범위」의 검토한 수와 건너뜀 경로 수를 더해도 전체 수가 되지 않는다(경로는 한 번씩)")
+    for group, suffix in items:  # a path named one by one is counted there, not again in a group
+        count = sum(1 for p in paths if p not in named and asset_key(p) == suffix)
+        if count != int(group[2]):
+            problems.append(f"「검토 범위」의 `*.{group[1]} {group[2]}개`가 PR의 변경 파일과 다르다(실제 {count}개)")
+        grouped += count
+    singles = [item for item in skipped if not SKIP_GROUP_RE.fullmatch(item.partition(" — ")[0])]
+    if done + len(named) + grouped != total or len(named) != len(singles):
+        problems.append("「검토 범위」의 검토한 수와 건너뜀 파일 수를 더해도 전체 수가 되지 않는다(경로는 한 번씩)")
     return problems
 
 
@@ -3543,6 +3567,29 @@ def local_shas(root, names, agents=()):
     return found
 
 
+def tree_digest(shas):
+    """One sha256 for a skill's files: {relative path: git blob id}, as the upstream tree lists them."""
+    return sha256("".join(f"{rel}\0{sha}\n" for rel, sha in sorted(shas.items())).encode("utf-8"))
+
+
+def skills_lock_problems(root):
+    """Offline: the skill copies that differ from the upstream files skills.lock.json recorded (a hand edit, a stale lock).
+
+    skills-bump writes each skill's `tree` from the upstream tree it copied; the weekly skills-bump --check compares the
+    copies with upstream itself, so the lock hash is upstream's, not a hash of whatever is in skills/."""
+    lock = json.loads(read_file(root, "skills/skills.lock.json"))
+    local = local_shas(root, sorted(lock["skills"]))
+    problems = []
+    for name, skill in sorted(lock["skills"].items()):
+        mine = {rel[len(name) + 1:]: sha for rel, sha in local.items() if rel.startswith(name + "/")}
+        if not isinstance(skill.get("tree"), str):
+            problems.append(f"{name}: lock에 upstream 해시(tree)가 없다. skills-bump가 쓴다")
+        elif tree_digest(mine) != skill["tree"]:
+            problems.append(f"{name}: skills/{name}/가 lock의 upstream 해시와 다르다. 외부 스킬 사본은 손으로 고치지 않는다. "
+                            f"되돌리거나 skills-bump로 받는다")
+    return problems
+
+
 def write_managed(path, managed):
     """Replace the MANAGED literal of a baseline.py, one entry per line."""
     text = path.read_bytes().decode("utf-8")
@@ -3634,6 +3681,10 @@ def skills_bump(root, check, now):
         print(f"skills-bump: 실행 실패: {error}", file=sys.stderr)
         return 2
     changed = [n for update in updates for n in update[3]]
+    for _, _, _, names, files in updates:  # the upstream files of each skill, not the bytes now on disk
+        for name in names:
+            lock["skills"][name]["tree"] = tree_digest({rel[len(name) + 1:]: e["sha"] for rel, (_, e) in files.items()
+                                                        if rel.startswith(name + "/")})
     for name in changed:
         shutil.rmtree(root / "skills" / name, ignore_errors=True)
     for rel, data in writes.items():
@@ -4218,7 +4269,7 @@ LABELS = (
     {"name": "ready-for-agent", "color": "0e8a16", "description": "범위와 완료 기준이 정해져 에이전트가 시작할 수 있다"},
     {"name": "ready-for-human", "color": "fbca04", "description": "사람이 해야 한다"},
     {"name": "wontfix", "color": "ffffff", "description": "하지 않는다"},
-    {"name": "career-evidence", "color": "1d76db", "description": "이력서·포트폴리오 근거가 될 PR (본문 「커리어 근거」)"},
+    {"name": "career-evidence", "color": "1d76db", "description": "이력서·포트폴리오 근거가 될 PR"},
     # The wayfinder skill files maps and tickets with these; `gh issue create --label` fails on a missing one.
     {"name": "wayfinder:map", "color": "5319e7", "description": "wayfinder 지도(결정과 남은 안개)"},
     {"name": "wayfinder:research", "color": "c5def5", "description": "wayfinder 티켓: 조사"},

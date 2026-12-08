@@ -1,0 +1,1 @@
+- `prompts/career-evidence.md`를 더했다. 매달 정기 실행이 지난달 병합된 PR을 읽고 사실만으로 근거 초안을 career 저장소의 `evidence/brag/`에 PR로 올리는 절차다. 소비 레포가 옮길 일은 없다(PR 본문의 「커리어 근거」 칸은 쓰지 않는다).

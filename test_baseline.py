@@ -2250,10 +2250,7 @@ class EnqueueTests(unittest.TestCase):
         self.assertRefused(gh, "Summary의 「완료 기준:」 칸이 비어 있다")
         code, out = self.enqueue(gh)
         self.assertIn("Evidence의 「실행 확인:」 칸이 비어 있다", out)
-        self.assertIn("커리어 근거의 「왜 이 문제인가」·「버린 선택지」·「AI가 틀린 곳과 잡은 방법」·「측정 조건(결과 수치 포함)」 칸이 비어 있다", out)
         gh.body = template.replace("완료 기준:", "완료 기준: x", 1).replace("실행 확인:", "실행 확인: 없음: 문서뿐", 1)
-        self.assertRefused(gh, "커리어 근거의")  # the other two fields are filled; the career section is still blank
-        gh.body = gh.body.replace("왜 이 문제인가:", "왜 이 문제인가: 해당 없음", 1)
         self.assertQueued(gh)
         gh = self.gh(grade=None)  # an easy PR still needs every field filled
         gh.body = template
@@ -2271,18 +2268,6 @@ class EnqueueTests(unittest.TestCase):
         for name in ("upgrade", "Dependabot"):
             self.assertEqual(b.body_problems(gh.body, {"reasons": [f"{name} 예외"]}), [])
         self.assertEqual(len(b.body_problems(gh.body, {"reasons": ["민감한 경로"]})), 2)
-
-    def test_career_section_needs_all_four_lines_or_해당_없음_first_and_a_body_without_it_passes(self):
-        import baseline as b
-        names = ("왜 이 문제인가", "버린 선택지", "AI가 틀린 곳과 잡은 방법", "측정 조건(결과 수치 포함)")
-        def problems(career):
-            body = "## Summary\n완료 기준: x\n## Evidence\n실행 확인: x\n" + career
-            return b.body_problems(body, {"reasons": ["민감한 경로"]})
-        self.assertEqual(problems(""), [])  # opened before the section existed
-        self.assertEqual(problems("## 커리어 근거\n" + "".join(f"{n}: x\n" for n in names)), [])
-        self.assertEqual(problems("## 커리어 근거\n왜 이 문제인가: 해당 없음\n버린 선택지:\n"), [])
-        self.assertEqual(len(problems("## 커리어 근거\n왜 이 문제인가:\n버린 선택지: 해당 없음\n")), 1)  # only the first line may say it
-        self.assertIn("「버린 선택지」", problems("## 커리어 근거\n왜 이 문제인가: x\n버린 선택지:\n" + "".join(f"{n}: x\n" for n in names[2:]))[0])
 
     def test_two_grade_lines_are_refused_not_read_as_blank(self):
         gh = self.gh({"docs/a.md": b"a\n"})
@@ -4144,6 +4129,27 @@ class ReviewReportTests(unittest.TestCase):
                 self.assertIn(reason, out)
                 self.assertEqual(gh.writes, [])
 
+    def test_the_review_scope_may_skip_a_whole_binary_extension_and_nothing_else(self):
+        import baseline as b
+        paths = ["a/1.png", "a/2.png", "a/1.png.import", "a/2.png.import", "src/x.py", "docs/n.md"]
+        def problems(scope):
+            return b.scope_problems("검토 범위: " + scope + "\n", paths)
+        ok = "2/6 (건너뜀: *.png 2개 — 생성 바이너리; *.png.import 2개 — Godot 생성 파일)"
+        self.assertEqual(problems(ok), [])
+        self.assertEqual(problems("3/6 (건너뜀: a/1.png — 이유; *.png.import 2개 — 이유)"), [])  # a path named one by one is not counted twice
+        self.assertIn("실제 1개", problems("3/6 (건너뜀: a/1.png — 이유; *.png 2개 — 이유)")[0])
+        for ext in ("py", "PY", "pyi", "mts", "yml", "yaml", "json", "tscn", "md", "svg", "sh", "toml", "tres"):  # not on the allow list
+            self.assertIn("묶어 건너뛸 수 없다", problems(f"5/6 (건너뜀: *.{ext} 1개 — 이유)")[0], ext)
+        self.assertIn("묶어 건너뛸 수 없다", problems("4/6 (건너뜀: *.import 2개 — 이유)")[0])  # a bare `.import` could be a scene's
+        self.assertIn("묶어 건너뛸 수 없다", problems("5/6 (건너뜀: *.glb.import 1개 — 이유)")[0])
+        self.assertIn("실제 0개", b.scope_problems("검토 범위: 5/6 (건너뜀: *.png.import 1개 — 이유)\n", ["a.png", "b.glb.import", "c.png", "d.png", "e.png", "f.png"])[0])
+        self.assertTrue(problems("0/6 (건너뜀: **/* 6개 — 이유)"))  # not an extension
+        self.assertTrue(problems("0/6 (건너뜀: src/* 1개 — 이유)"))
+        self.assertIn("두 번", problems("2/6 (건너뜀: *.png 2개 — 이유; *.png 2개 — 이유)")[0])
+        self.assertIn("까닭이 없다", problems("4/6 (건너뜀: *.png 2개)")[0])
+        self.assertTrue(problems("3/6 (건너뜀: *.png 2개 — 이유)"))  # 3 read + 2 skipped is not 6
+        self.assertTrue(problems("4/6 (건너뜀: *.png 3개 — 이유)"))  # the count must match the PR's files
+
     def test_a_finding_that_cites_a_line_past_the_end_of_a_changed_file_is_not_written(self):
         gh = self.gh()  # src/app.py has one line
         text = self.SECTION.format(head=HEAD, left="\n- [Spec] P1 src/app.py:1 ok\n- [Standards] P2 src/app.py:9 x")
@@ -5173,6 +5179,34 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1.1.0\n")
         self.assertEqual(self.read("skills/grill/LICENSE"), b"MIT m\n")
         self.assertIsNone(self.read("skills/other/SKILL.md"))  # not in the lock
+
+    def test_the_lock_records_the_upstream_hash_and_a_hand_edit_of_a_copy_is_found_offline(self):
+        self.assertEqual(self.b.skills_lock_problems(self.root), [])
+        lock = json.loads(self.read("skills/skills.lock.json"))
+        self.assertTrue(all(len(s["tree"]) == 64 for s in lock["skills"].values()))
+        (self.root / "skills/grill/SKILL.md").write_bytes(b"grill, edited by hand\n")
+        problems = self.b.skills_lock_problems(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("grill: skills/grill/가 lock의 upstream 해시와 다르다", problems[0])
+        self.git("checkout", "--", "skills/grill/SKILL.md")  # a new file beside the upstream ones is a difference too
+        (self.root / "skills/grill/extra.md").write_bytes(b"x\n")
+        self.assertEqual(len(self.b.skills_lock_problems(self.root)), 1)
+        (self.root / "skills/grill/extra.md").unlink()
+        del lock["skills"]["grilling"]["tree"]  # a lock without the hash cannot vouch for the copy
+        self.write_lock_of(lock)
+        self.assertIn("grilling: lock에 upstream 해시(tree)가 없다", "\n".join(self.b.skills_lock_problems(self.root)))
+
+    def test_a_bump_moves_the_recorded_upstream_hash_with_the_copy(self):
+        before = json.loads(self.read("skills/skills.lock.json"))["skills"]
+        self.m_release("2" * 40, 10, "1.1.0")
+        code, out = self.bump()
+        self.assertEqual(code, 0, out)
+        after = json.loads(self.read("skills/skills.lock.json"))["skills"]
+        self.assertNotEqual(before["grill"]["tree"], after["grill"]["tree"])
+        self.assertEqual(self.b.skills_lock_problems(self.root), [])
+
+    def write_lock_of(self, lock):
+        (self.root / "skills/skills.lock.json").write_bytes(self.b.dump_json(lock))
 
     def test_a_tag_newer_than_7_days_is_not_taken_even_on_an_old_commit(self):
         self.m_release("2" * 40, 30, "1.1.0", tag_age=2)
