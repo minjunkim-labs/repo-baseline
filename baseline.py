@@ -78,7 +78,7 @@ MANAGED = {
     ".claude/skills/architect/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
     ".claude/skills/architect/SKILL.md": {"sha256": "aea83d7aa109eb73402182701b14c289844663ad9c8f959fedbef2df66787ce0"},
     ".claude/skills/arena/LICENSE": {"sha256": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e"},
-    ".claude/skills/arena/SKILL.md": {"sha256": "24366948a9546dcb7dfc15a5cf7a4571edd917a8c1efef060b458a0fad608053"},
+    ".claude/skills/arena/SKILL.md": {"sha256": "aa961aac3e7f220391e17faf88513d938d26c1c16e3302845af90a7e0fb68905"},
     ".claude/skills/ask-matt/LICENSE": {"sha256": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5"},
     ".claude/skills/ask-matt/PHASE-BOUNDARIES.md": {"sha256": "a8aa20158609ef39e2b308b6ba0660c91066838d07a867202e63a7744a88a3ed"},
     ".claude/skills/ask-matt/SKILL.md": {"sha256": "1371f5ce005de0992a44b137748bfb960a56948aa9871b405fe9d90b24332e3c"},

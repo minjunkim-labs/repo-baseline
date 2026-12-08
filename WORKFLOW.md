@@ -94,7 +94,7 @@ GitHub Issue가 원본이다(POLICY §8). 목표·완료 조건·결정 기록·
 - 갱신 기준은 출처마다 lock에 있다. 태그가 있는 출처(Matt)는 나온 지 `days`(7)일이 지난 가장 새 태그를 받는다. 태그 날짜는 태그 객체의 날짜이고, 자기 날짜가 없는 가벼운 태그(lightweight)는 받지 않는다. 고정한 커밋보다 앞서지 않는 태그는 건너뛴다. 태그가 없는 출처(pstack의 `cursor/plugins`)는 `branch`에서 `days`일보다 오래된 마지막 커밋을 받고, `plugin.json`의 `version`과 커밋 SHA를 함께 적는다. 판은 앞으로만 간다. 우리 스킬의 바이트가 그대로면 받지 않는다.
 - 원본에 새 스킬이 생겨도 저절로 복사하지 않는다. `skills-bump`는 lock 스킬 폴더 옆에 있는데 lock에도 출처의 `skip`에도 없는 스킬을 알리고, `--check`는 그것만 있어도 1로 끝난다. 받으려면 `skills`에 더하고 `skip`에 있었으면 뺀다. 두지 않으려면 `skip`에 이유와 함께 적는다(이유는 이 절에). 같은 출처의 `skills`와 `skip`에 한 이름을 함께 두면 실패한다. lock 이름 규칙(소문자·숫자·`-`)에 맞지 않는 원본 폴더는 lock에 담을 수 없으므로 알리지 않는다.
 - 한 출처의 스킬은 한 판으로 함께 바뀐다. 그래서 `requires`는 같은 출처의 스킬만 적을 수 있다.
-- `requires`는 그 스킬이 실행하라고 부르는 스킬이다(예: `blast-radius` → `arena`·`unslop`, `interrogate` → `arena`·`in-your-own-words`). "per the X skill"처럼 참고로만 가리키는 스킬(`arena`가 가리키는 `poteto-mode`, principle 스킬)은 복사하지 않는다. lock에 스킬을 더하면 새 판이 없어도 `skills-bump`가 고정한 판에서 받는다.
+- `requires`는 그 스킬이 실행하라고 부르는 스킬이다(예: `blast-radius` → `arena`·`unslop`, `interrogate` → `arena`·`in-your-own-words`). "per the X skill"처럼 참고로만 가리키는 스킬(`figure-it-out`이 가리키는 `poteto-mode`, principle 스킬)은 복사하지 않는다. lock에 스킬을 더하면 새 판이 없어도 `skills-bump`가 고정한 판에서 받는다.
 
 ### 갱신하는 법
 
