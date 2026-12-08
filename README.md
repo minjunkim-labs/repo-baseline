@@ -13,7 +13,7 @@
 
 ## 명령
 
-소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`review-*`·`cross-review`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로(v2.8.4부터) 읽어 대신한다.
+소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`review-*`·`cross-review`·`bot-review`·`unlabel`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로(v2.8.4부터) 읽어 대신한다.
 
 | 명령 | 하는 일 |
 | --- | --- |
@@ -37,7 +37,7 @@
 
 ## 코어와 프로필
 
-코어는 `AGENTS.md`·`REVIEW.md`(관리 블록), `CLAUDE.md`(`@AGENTS.md` 한 줄), PR 템플릿, `.gitattributes`(맨 앞 줄만 관리), `.mise.toml`, Stop 훅과 `baseline.py` 명령 허용 훅(`enqueue`와 읽기·PR 댓글 명령, POLICY §5), Matt 스킬 설정 `docs/agents/`(`issue-tracker.md`·`domain.md`·`triage-labels.md`는 시작 파일, `LICENSE`는 관리 파일), 판을 고정한 스킬 사본 `.claude/skills/`와 그 symlink `.agents/skills`, 스킬이 띄우는 에이전트 사본 `.claude/agents/`, `.baseline/`이다. 파일마다 저장소가 고칠 수 있는 범위는 [GLOSSARY.md](GLOSSARY.md)(관리 파일, 관리 블록, 시작 파일, 앞줄 관리 파일)에 있다. 단계별로 쓰는 스킬은 [WORKFLOW.md](WORKFLOW.md)에 있다.
+코어는 `AGENTS.md`·`REVIEW.md`(관리 블록), `CLAUDE.md`(`@AGENTS.md` 한 줄), PR 템플릿, `.gitattributes`(맨 앞 줄만 관리), `.mise.toml`, Stop 훅과 `baseline.py` 명령 허용 훅(`enqueue`, 읽기·PR 댓글 명령, `unlabel`, POLICY §5), Matt 스킬 설정 `docs/agents/`(`issue-tracker.md`·`domain.md`·`triage-labels.md`는 시작 파일, `LICENSE`는 관리 파일), 판을 고정한 스킬 사본 `.claude/skills/`와 그 symlink `.agents/skills`, 스킬이 띄우는 에이전트 사본 `.claude/agents/`, `.baseline/`이다. 파일마다 저장소가 고칠 수 있는 범위는 [GLOSSARY.md](GLOSSARY.md)(관리 파일, 관리 블록, 시작 파일, 앞줄 관리 파일)에 있다. 단계별로 쓰는 스킬은 [WORKFLOW.md](WORKFLOW.md)에 있다.
 
 | 층 | 프로필 | 언제 켜는가 |
 | --- | --- | --- |
