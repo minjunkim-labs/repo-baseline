@@ -11,6 +11,7 @@
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
 | 큐에서 빠진 이유 댓글 | [merge-queue-dequeued.yml](merge-queue-dequeued.yml)을 `.github/workflows/merge-queue-dequeued.yml`로 복사한다. 아래 「큐에서 빠진 이유」 |
 | Claude 리뷰 | [claude-review.yml](claude-review.yml)을 `.github/workflows/claude-review.yml`로 복사한다. 아래 「Claude 리뷰 설정」 |
+| 버그 Issue 양식 | [ISSUE_TEMPLATE/bug.yml](ISSUE_TEMPLATE/bug.yml)을 `.github/ISSUE_TEMPLATE/bug.yml`로 복사한다. 재현 판정 절차는 [WORKFLOW.md](../WORKFLOW.md)의 「버그 Issue 재현 판정」 |
 | `.coderabbit.yaml` | 아래 「CodeRabbit 설정」 |
 | `.gemini/config.yaml` | 아래 「Gemini Code Assist 설정」 |
 

@@ -1,0 +1,1 @@
+- 버그 Issue 양식 `github/ISSUE_TEMPLATE/bug.yml`과 재현 판정 절차(WORKFLOW.md 「버그 Issue 재현 판정」)를 더했다. 양식은 관리 파일이 아니니 쓰려면 `.github/ISSUE_TEMPLATE/bug.yml`로 손으로 복사한다.
