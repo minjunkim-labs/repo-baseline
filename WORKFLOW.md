@@ -88,7 +88,7 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 
 - 계정: 공개 저장소, Issue 필드, 계획 보드, `internal`은 모두 조직에 둔다.
 - 연결 방향: `internal` Issue는 공개 Issue를 가리켜도 된다. 공개 Issue·PR은 `internal` Issue를 가리키지 않는다. 공개 PR은 공개 Issue만 `Closes`한다.
-- 필드 설정: 소유자가 Priority·Start date·Target date를 Restricted로 두고(기본 Effort도 Restricted로 두고 쓰지 않는다), 쓰는 모든 Issue type과 "Issues without a type"에 고정한다. 고정하지 않으면 Issue 사이드바에 보이지 않는다.
+- 필드 설정: 소유자가 Priority·Start date·Target date를 Restricted로 두고(기본 Effort도 Restricted로 두고 쓰지 않는다), 쓰는 모든 Issue type과 "Issues without a type"에 고정한다. 고정하지 않으면 Issue 사이드바에 보이지 않는다. 필드를 Public으로 바꾸지 않는다. 바꾸면 지난 값까지 모두 공개된다.
 - Milestone: 이름은 버전만 쓴다. 마감일을 두지 않고, Issue 순서를 손으로 정렬하지 않고, 설명에 날짜·우선순위·내부 판단을 쓰지 않는다.
 - 계획 보드: Iteration 필드와 보드·표 View를 쓴다. 무료 자동 추가는 저장소 1개만 되므로 다른 저장소의 Issue는 손으로 넣는다.
 - 쓰지 않는 것: 우선순위 라벨, 공개 GitHub Project, 자유 텍스트 "내부 메모" 필드.
@@ -98,10 +98,10 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 - 일은 `ready-for-agent` 라벨과 열린 차단 관계로 고른다. 계획 보드는 읽지 않는다.
 - Restricted 필드에 쓰지 않는다. 우선순위는 사람이 정한다.
 - Issue를 읽는 도구(REST, `gh`, MCP 등)가 Issue 필드 값을 돌려주면 출력하거나 인용하지 않고, 공개 Issue·PR·커밋에 옮기지 않는다. `gh api`로 Issue를 읽으면 `--jq`로 필요한 칸만 고른다.
-- Restricted 값은 조직 멤버와 읽기 권한 이상의 저장소 협업자에게만 보이고 그 밖의 사람에게는 숨지만(로그인하지 않은 경우는 2026-12-09에 확인), Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 리뷰 봇·리뷰 앱에게 Issue 필드 값을 묻지 않는다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
+- Restricted 값은 조직 멤버와 읽기 권한 이상의 저장소 협업자에게만 보이고 그 밖의 사람에게는 숨지만(로그인하지 않은 경우는 2026-12-09에 확인), Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 리뷰 봇·리뷰 앱에게 Issue 필드 값을 묻지 않는다. 묻지 않아도 봇이나 앱이 연결된 Issue 요약 등에 스스로 값을 드러낼 수 있다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
 - 공개 Issue에 글을 쓰는 스킬(triage의 agent brief, wayfinder 지도의 Decisions-so-far)에는 공개해도 되는 결정만 쓴다. 내부 판단은 `internal` Issue에 둔다.
 
-근거(2026-12-09 확인): [Managing issue fields](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/managing-issue-fields), [Issue field values REST API](https://docs.github.com/en/rest/issues/issue-field-values), [Issue fields GA](https://github.blog/changelog/2026-07-02-issue-fields-are-now-generally-available/).
+근거(2026-12-09 확인): [Managing issue fields](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/managing-issue-fields), [Adding items automatically](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/adding-items-automatically), [Issue field values REST API](https://docs.github.com/en/rest/issues/issue-field-values), [Issue fields GA](https://github.blog/changelog/2026-07-02-issue-fields-are-now-generally-available/).
 
 ### 외부 리뷰 입력(선택): open-code-review
 

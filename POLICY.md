@@ -134,8 +134,8 @@ PR 본문 Merge Danger에 영향 범위, 되돌리는 법, 걸린 민감한 파�
 ## 8. 작업 추적
 
 - 시작 전에 열린 PR과 Issue에서 같은 일을 찾는다. 있으면 그 PR을 잇거나 소유자에게 묻는다.
-- 작업의 원본은 GitHub Issue 한 곳이다. Issue를 대신하거나 Issue와 동기화하는 작업 추적 도구(예: Linear, Jira)는 쓰지 않는다. 우선순위·일정은 Restricted Issue 필드에 둔다(WORKFLOW 「계획 관리」).
-- 우선순위·일정·내부 판단과 취약점 설명은 공개 Issue·PR·커밋에 적지 않는다. 공개 Issue에는 Restricted Issue 필드 값이 들지 않는다(GLOSSARY 「공개 Issue」).
+- 작업의 원본은 GitHub Issue 한 곳이다. Issue를 대신하거나 Issue와 동기화하는 GitHub 밖 작업 추적 도구(예: Linear, Jira)는 쓰지 않는다. 우선순위·일정은 Restricted Issue 필드에 둔다(WORKFLOW 「계획 관리」).
+- 우선순위·일정·내부 판단과 취약점 설명은 공개 Issue·PR·커밋에 적지 않는다. 공개 Issue에는 Restricted Issue 필드 값이 들지 않는다([GLOSSARY 「공개 Issue」](https://github.com/minjunkim-labs/repo-baseline/blob/main/GLOSSARY.md)).
 - PR 본문에 원본 Issue를 닫는 키워드와 함께 적는다. 예: `Closes #12`.
 - 작업 중 그 PR의 완료 기준 밖에서 결함을 찾으면 그 PR에서 고치지 않고 재현 방법을 적은 Issue를 하나 남긴다. 취약점은 공개 Issue에 쓰지 않고 §7의 비공개 경로로만 알린다.
 
