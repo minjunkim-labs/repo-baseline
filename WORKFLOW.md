@@ -88,7 +88,7 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 
 - 계정: 공개 저장소, Issue 필드, 계획 보드, `internal`은 모두 조직에 둔다.
 - 연결 방향: `internal` Issue는 공개 Issue를 가리켜도 된다. 공개 Issue·PR은 `internal` Issue를 가리키지 않는다. 공개 PR은 공개 Issue만 `Closes`한다.
-- 필드 설정: 소유자가 Priority·Start date·Target date를 Restricted로 두고, 쓰는 모든 Issue type과 "Issues without a type"에 고정한다. 고정하지 않으면 Issue 사이드바에 보이지 않는다.
+- 필드 설정: 소유자가 Priority·Start date·Target date를 Restricted로 두고(기본 Effort도 Restricted로 두고 쓰지 않는다), 쓰는 모든 Issue type과 "Issues without a type"에 고정한다. 고정하지 않으면 Issue 사이드바에 보이지 않는다.
 - Milestone: 이름은 버전만 쓴다. 마감일을 두지 않고, Issue 순서를 손으로 정렬하지 않고, 설명에 날짜·우선순위·내부 판단을 쓰지 않는다.
 - 계획 보드: Iteration 필드와 보드·표 View를 쓴다. 무료 자동 추가는 저장소 1개만 되므로 다른 저장소의 Issue는 손으로 넣는다.
 - 쓰지 않는 것: 우선순위 라벨, 공개 GitHub Project, 자유 텍스트 "내부 메모" 필드.

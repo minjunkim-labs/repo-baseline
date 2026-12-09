@@ -1,1 +1,1 @@
-- Linear 동기화를 쓰고 있었다면 끈다. 조직에 Priority·Start date·Target date Issue 필드를 Restricted로 두고 쓰는 Issue type과 "Issues without a type"에 고정한다.
+- Linear 동기화를 쓰고 있었다면 끈다. 조직에 Priority·Start date·Target date Issue 필드를 Restricted로 두고(기본 Effort도 Restricted로 두고 쓰지 않는다) 쓰는 Issue type과 "Issues without a type"에 고정한다.
