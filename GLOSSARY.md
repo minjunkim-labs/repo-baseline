@@ -104,6 +104,15 @@ _피할 말_: 확인됨, 검증 결과
 앱의 기능이 어디에 있고 무엇을 누르면 어떤 결과가 나오는지 적은 소비 레포의 문서다(`docs/feature-map.md`). 에이전트가 앱을 실제로 실행해 볼 때 읽는다. repo-baseline은 틀만 준다(`prompts/app-drive.md`).
 _피할 말_: 화면 목록, 사용 설명서
 
+### 작업 추적
+
+**공개 Issue**:
+공개 저장소 Issue에서 누구나 보는 영역(제목·본문·댓글·라벨·Milestone)이다. Restricted Issue 필드 값은 들지 않는다. POLICY §9와 관리 블록의 「공개 Issue」도 이 뜻이다.
+
+**계획 보드**:
+조직의 비공개 GitHub Project다. 사이클·보드·여러 저장소를 묶은 계획을 둔다(WORKFLOW.md 「계획 관리」).
+_피할 말_: 프로젝트, Projects 스레드(Claude Code 기능이다)
+
 ## 관계
 
 - 하나의 파일은 넷 가운데 하나다.
