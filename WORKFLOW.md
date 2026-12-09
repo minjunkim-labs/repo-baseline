@@ -98,7 +98,7 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 - 일은 `ready-for-agent` 라벨과 열린 차단 관계로 고른다. 계획 보드는 읽지 않는다.
 - Restricted 필드에 쓰지 않는다. 우선순위는 사람이 정한다.
 - Issue를 읽는 도구(REST, `gh`, MCP 등)가 Issue 필드 값을 돌려주면 출력하거나 인용하지 않고, 공개 Issue·PR·커밋에 옮기지 않는다. `gh api`로 Issue를 읽으면 `--jq`로 필요한 칸만 고른다.
-- Restricted 값은 조직 멤버가 아닌 사람에게는 숨지만(로그인하지 않은 경우는 2026-12-09에 확인), Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 리뷰 봇·리뷰 앱에게 Issue 필드 값을 묻지 않는다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
+- Restricted 값은 조직 멤버와 읽기 권한 이상의 저장소 협업자에게만 보이고 그 밖의 사람에게는 숨지만(로그인하지 않은 경우는 2026-12-09에 확인), Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 리뷰 봇·리뷰 앱에게 Issue 필드 값을 묻지 않는다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
 - 공개 Issue에 글을 쓰는 스킬(triage의 agent brief, wayfinder 지도의 Decisions-so-far)에는 공개해도 되는 결정만 쓴다. 내부 판단은 `internal` Issue에 둔다.
 
 근거(2026-12-09 확인): [Managing issue fields](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/managing-issue-fields), [Issue field values REST API](https://docs.github.com/en/rest/issues/issue-field-values), [Issue fields GA](https://github.blog/changelog/2026-07-02-issue-fields-are-now-generally-available/).
