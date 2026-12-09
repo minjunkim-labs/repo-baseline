@@ -1,0 +1,1 @@
+- `test_distribution`이 루트 `.claude/settings.json`의 훅 인자 `--repo <owner>/<name>`(`fix-settings`가 더한다)을 빼고 태그의 core와 비교한다. 이 저장소 루트를 v2.10.0 이상으로 올릴 때 `check`와 `test_distribution`이 서로 어긋나던 것을 고친다. 소비 레포가 옮길 일은 없다.
