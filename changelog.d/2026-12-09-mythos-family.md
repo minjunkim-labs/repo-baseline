@@ -1,1 +1,0 @@
-- `cross-review`가 `Co-Authored-By: Claude Mythos …` 커밋 trailer를 anthropic 패밀리로 읽는다. 전에는 구현자 패밀리를 알 수 없다며 멈췄다. 소비 레포가 옮길 일은 없다.
