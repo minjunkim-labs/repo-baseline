@@ -1,0 +1,1 @@
+- 이 저장소 자체 설정 `.github/dependabot.yml`의 `github-actions` 블록에도 템플릿과 같은 `minor-and-patch` 묶음을 `codeql-action` 뒤에 더한다. 소비 레포가 옮길 일은 없다.
