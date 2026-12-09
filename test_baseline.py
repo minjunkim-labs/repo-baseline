@@ -3465,6 +3465,13 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual(families("x\n\nCodex-Session: https://chatgpt.com/codex/tasks/t"), {"openai"})
         self.assertEqual(families("x\n\nClaude-Session: https://claude.ai/code/s"), {"anthropic"})
 
+    def test_a_claude_mythos_trailer_is_anthropic(self):
+        import baseline as b
+        commit = {"author": {"login": "owner"},
+                  "commit": {"message": "x\n\nCo-Authored-By: Claude Mythos 5.2 <noreply@anthropic.com>",
+                             "author": {"name": "Min", "email": "min@example.com"}}}
+        self.assertEqual(b.commit_families(commit), {"anthropic"})
+
     def test_effort_only_below_the_top_for_an_app_that_takes_one(self):
         for app, effort, code in (("codex", "low", 1), ("cursor", "high", 1), ("cursor", "low", 0)):
             gh = self.gh(messages=(self.CLAUDE, self.CODEX, self.GEMINI))  # Bugbot is last in priority
