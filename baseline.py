@@ -2566,9 +2566,10 @@ def cross_failed_on(head, comments, reviews, now=None, pr_marks=None):
     """The apps that failed on head and gave no review of it: a state comment says so (e.g. a usage limit), Gemini's
     daily quota warning came within CROSS_WAIT after its ask (gemini_quota_on), or the app
     was asked CROSS_WAIT or more ago and did not answer within CROSS_WAIT of the ask (missing, blocked or stuck
-    running; an answer with no readable time is not in time). Such a silent app, and a Gemini that got the quota
-    warning, stays failed even if it answers late, once a later app in priority has a marker on the PR (pr_marks: [(app, comment)] of every head of the PR;
-    head's own markers when not given). An answer in time is never overridden by a later marker.
+    running; an answer with no readable time is not in time). Once a later app in priority has a marker on the PR
+    (pr_marks: [(app, comment)] of every head of the PR; head's own markers when not given), such a silent app stays
+    failed even if it answers late, and a Gemini that got the quota warning stays failed whenever it answers. Any
+    other answer in time is never overridden by a later marker.
     POLICY §3: the next app in priority may be asked and a failed one is not counted."""
     now = now or datetime.now(timezone.utc)
     marks, answered = cross_marks_on(head, comments), cross_answer_times(head, comments, reviews)
@@ -2577,8 +2578,9 @@ def cross_failed_on(head, comments, reviews, now=None, pr_marks=None):
         return asked is not None and now - asked >= CROSS_WAIT and (answered.get(app) is None or answered[app] > asked + CROSS_WAIT)
     silent = {app for app, c in marks if silent(app, parse_time(c.get("created_at")))}
     order = list(CROSS_APPS)
-    passed = {app for app in silent | gemini_quota_on(head, comments) if any(order.index(o) > order.index(app) for o, _ in (pr_marks or marks))}
-    said = cross_said_failed(head, comments)
+    quota = gemini_quota_on(head, comments)
+    passed = {app for app in silent | quota if any(order.index(o) > order.index(app) for o, _ in (pr_marks or marks))}
+    said = set(state_comment_apps(head, comments, "failed")) | quota
     return ((said | silent) - cross_heard_on(head, comments, reviews)) | passed
 
 

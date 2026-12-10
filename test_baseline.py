@@ -3555,8 +3555,9 @@ class CrossReviewTests(unittest.TestCase):
         warning = {"id": 4, "user": {"login": bot}, "created_at": self.ago(19), "body": "> [!WARNING]\n> You have reached your daily quota limit."}
         mark = lambda cid, app, head, minutes: {"id": cid, "created_at": self.ago(minutes), "user": {"login": "owner"},  # noqa: E731
                                                  "author_association": "OWNER", "body": f"x\n\n<!-- baseline:cross-review head={head} app={app} effort=- why=\"x\" -->"}
-        review = lambda head: {"id": 8, "commit_id": head, "user": {"login": bot, "type": "Bot"}, "state": "COMMENTED"}  # noqa: E731
-        gemini, cursor = mark(3, "gemini", HEAD, 20), mark(5, "cursor", HEAD, 5)  # answered 1 minute after the warning: inside CROSS_WAIT
+        review = lambda head: {"id": 8, "commit_id": head, "user": {"login": bot, "type": "Bot"}, "state": "COMMENTED",  # noqa: E731
+                               "submitted_at": self.ago(18)}
+        gemini, cursor = mark(3, "gemini", HEAD, 20), mark(5, "cursor", HEAD, 5)  # answered 2 minutes after the ask: inside CROSS_WAIT
         self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning], [review(HEAD)]), set())  # no later app: the review wins
         self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning, cursor], [review(HEAD)]), {"gemini"})
         self.assertEqual(b.cross_counted(HEAD, {HEAD}, [gemini, warning, cursor], [review(HEAD)])[0], {"cursor": "표시 댓글 5"})
