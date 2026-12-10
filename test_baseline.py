@@ -887,7 +887,6 @@ class RunBudgetTests(unittest.TestCase):
         self.assertEqual(cli("budget", script=self.copy).returncode, 0)
 
     def test_budget_counts_review_skill_include(self):
-        size = (self.repo / "REVIEW.md").stat().st_size
         with open(self.repo / "REVIEW.md", "a", encoding="utf-8") as f:
             f.write("@.claude/skills/api/SKILL.md\n")
         (self.repo / ".claude/skills/api").mkdir(parents=True)
@@ -1191,7 +1190,7 @@ class FakeGitHub:
         return out
 
     def answer(self, path):
-        from urllib.parse import unquote, urlsplit
+        from urllib.parse import urlsplit
         url = urlsplit(path)
         query = dict(part.split("=", 1) for part in url.query.split("&") if part)
         route = url.path
@@ -3189,7 +3188,7 @@ class ReviewStatusTests(unittest.TestCase):
         gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
-        self.assertIn(f"알림: 리뷰한 head 뒤에 커밋이 있고", out)
+        self.assertIn("알림: 리뷰한 head 뒤에 커밋이 있고", out)
         self.assertIn(f"git diff {reviewed}..{HEAD}", out)
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "diverged"}
         code, out = self.status(gh)
