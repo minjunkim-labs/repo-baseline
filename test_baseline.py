@@ -3508,6 +3508,17 @@ class CrossReviewTests(unittest.TestCase):
             code, out = self.cross(self.gh(messages=(self.CODEX,)), app, "--dry-run")
             self.assertEqual(code, want, out)
 
+    def test_cross_review_uses_the_implementation_commits_to_pick_an_app(self):
+        gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CLAUDE, self.CODEX, self.CLAUDE))
+        code, out = self.cross(gh, "codex", "--dry-run")
+        self.assertEqual(code, 1, out)
+        self.assertIn("구현자 패밀리(anthropic, openai)", out)
+
+        gh.body = gh.body.replace("고친 것: 없음", f"고친 것: 리뷰 수정\n리뷰어 수정 커밋: {'e' * 39}1")
+        code, out = self.cross(gh, "codex", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=anthropic ", out)
+
     def test_an_unknown_implementer_family_posts_nothing(self):
         for kwargs in ({"messages": ("x",), "bot_author": True},
                        {"messages": ("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>",)}):
@@ -3807,10 +3818,6 @@ class CrossReviewTests(unittest.TestCase):
             self.assertEqual(code, 1, (verdict, out))
             self.assertIn(self.SAME, out.split("병합 준비: 아니요")[1])
             self.assertIn("`cross-review`로 부르거나", out)
-        gh = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX))  # the reviewer's fix commit names its own model
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("구현자 패밀리와 같은데", out)
         gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CLAUDE, self.CLAUDE))  # only the reviewer's family: same family
         self.assertEqual(self.run_cmd(gh, "review-status")[0], 1)
         gh = self.reviewed_by("Claude Opus 5.5")  # a counted app lifts it
@@ -3827,6 +3834,22 @@ class CrossReviewTests(unittest.TestCase):
             code, out = self.run_cmd(self.reviewed_by(model), "review-status")
             self.assertEqual(code, 0, (model, out))
             self.assertNotIn("모델 패밀리를 알 수 없다", out)
+
+    def test_review_status_distinguishes_a_review_fix_from_mixed_implementation(self):
+        gh = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX))
+        for marked in ("", HEAD[:7], "f" * 40, HEAD):
+            with self.subTest(marked=marked):
+                gh.body = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX)).body
+                if marked:
+                    gh.body = gh.body.replace("고친 것: 없음", f"고친 것: 리뷰 수정\n리뷰어 수정 커밋: {marked}")
+                code, out = self.run_cmd(gh, "review-status")
+                self.assertEqual(code, 0 if marked == HEAD else 1, out)
+                self.assertEqual("구현자 패밀리와 같은데" in out, marked != HEAD, out)
+
+        gh.body = gh.body.replace("남은 지적:", f"리뷰어 수정 커밋: {'e' * 39}0\n남은 지적:")
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 1, out)
+        self.assertIn("구현자 패밀리와 같은데", out)
 
     def test_review_status_reads_the_reason_only_in_one_external_review_verdict_field(self):
         reason = "다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다"

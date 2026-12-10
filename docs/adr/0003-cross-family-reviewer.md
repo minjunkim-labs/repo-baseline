@@ -19,6 +19,6 @@
 
 ## 대가
 
-- 리뷰어가 고쳐 올린 커밋은 trailer에 리뷰어의 모델이 적힌다. `review-status`는 커밋의 패밀리가 리뷰어 하나뿐일 때만 같은 패밀리로 본다. 두 패밀리가 함께 구현하고 그중 하나가 리뷰한 PR은 막지 못한다.
+- 리뷰어가 고쳐 올린 커밋의 trailer에도 모델이 적힌다. 리뷰어는 수정 커밋의 SHA를 Review 칸에 남겨야 한다. `review-status`와 `cross-review`는 이 기록으로 구현 커밋과 리뷰어 수정 커밋을 가린다.
 - 2026-12-11에 다른 회사 CLI 리뷰어 하나가 이 PR에서 절차 전체(preflight, check·test, 수정 커밋과 push, `review-report`로 Review 칸)를 실행했다. 다른 도구는 해 보지 않았다.
 - `review-status`는 Review 칸 「리뷰한 모델」과 커밋 trailer로만 패밀리를 읽는다. 둘 중 하나를 알 수 없으면 막지 않고 알림만 낸다.

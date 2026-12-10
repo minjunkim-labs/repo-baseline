@@ -366,7 +366,9 @@ PASSED = {"success", "neutral", "skipped"}
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest("
             "number:$number){id body createdAt userContentEdits(last:100){nodes{editedAt editor{__typename}}} "
             "reviewThreads(first:100){totalCount nodes{id isResolved comments(first:100){nodes{databaseId}}}}}}}")
-REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 범위:", "등급:", "고친 것:", "남은 지적:", "외부 리뷰 판정:", "재리뷰 예외:")
+REVIEW_FIX_FIELD = "리뷰어 수정 커밋:"
+REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 범위:", "등급:", "고친 것:", REVIEW_FIX_FIELD,
+                 "남은 지적:", "외부 리뷰 판정:", "재리뷰 예외:")
 # POLICY §5: a commit after the reviewed head of a hard PR that is not re-reviewed (docs only, or a reported finding fixed
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
@@ -2365,15 +2367,13 @@ def cmd_review_status(args):
     if grade == "어려움":  # POLICY §3: a reviewer of an implementer's family needs a review app or the 「없음」 line
         lines = section((pr.get("body") or "").encode("utf-8"), "Review")
         none_line = has_no_cross_reason(lines)
-        families = [commit_families(c) for c in commits]
+        families = implementation_families(commits, lines)
         known, whole = set().union(*(f for f in families if f)), all(families)  # whole: cmd_cross_review's rule
         reviewer = reviewer_family(lines)
         if reviewer is None or not whole:
             notes.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다(Review 칸 「리뷰한 모델」이나 커밋 trailer에서 가리지 못했다). "
                          "막지 않는다(POLICY §3)")
-        # shortcut: a PR really built by two families and reviewed by one of them is not blocked (the reviewer's own fix
-        # commits look the same), upgrade when trailers can tell a reviewer's commits apart
-        elif known == {reviewer} and not crossed and not none_line:
+        elif reviewer in known and not crossed and not none_line:
             left.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다. "
                         "남은 첫 앱을 `cross-review`로 부르거나, 쓸 수 있는 앱을 다 썼으면 「외부 리뷰 판정」에 "
                         "「다른 회사 모델 리뷰 없음: <이유>」를 적는다(POLICY §3)" + HAND_WRITTEN)
@@ -2504,6 +2504,17 @@ def commit_families(commit):
     tool = MULTI_FAMILY_TOOL.search(trailers + "\n" + (who.get("name") or ""))
     bot = is_bot(commit.get("author")) or (who.get("name") or "").endswith("[bot]")
     return None if (tool or bot) and not families else families
+
+
+def implementation_families(commits, review_lines):
+    """Read implementation families after excluding the reviewer's named fix commits (POLICY §3)."""
+    fixes = [i for i, line in enumerate(review_lines) if line.startswith("고친 것:")]
+    recorded = (itertools.takewhile(lambda line: line.startswith(REVIEW_FIX_FIELD), review_lines[fixes[0] + 1:])
+                if len(fixes) == 1 else ())
+    reviewed_fixes = {line[len(REVIEW_FIX_FIELD):].strip() for line in recorded}
+    families = [(commit["sha"], commit_families(commit)) for commit in commits]
+    implementers = [models for sha, models in families if sha not in reviewed_fixes or len(models or ()) != 1]
+    return implementers or [models for _, models in families]
 
 
 NO_CROSS = re.compile(r"(?:[-*] )?다른 회사 모델 리뷰 없음:\s*(\S.*)")
@@ -2725,10 +2736,11 @@ def cmd_cross_review(args):
             raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
         head = report["head"]
         pr = gh_api(f"repos/{repo}/pulls/{number}")
-        fields = review_fields(pr.get("body") or "")
+        body = pr.get("body") or ""
+        fields = review_fields(body)
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         commits = pages(f"repos/{repo}/pulls/{number}/commits")
-        families = [commit_families(c) for c in commits]
+        families = implementation_families(commits, section(body.encode("utf-8"), "Review"))
         comments, reviews = pages(f"repos/{repo}/issues/{number}/comments"), pages(f"repos/{repo}/pulls/{number}/reviews")
         found, failed = cross_counted(head, {c["sha"] for c in commits}, comments, reviews)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
