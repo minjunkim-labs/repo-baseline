@@ -3597,6 +3597,73 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual(code, 1, out)  # Grok implemented it: xai is skipped too
         self.assertIn("구현자 패밀리(anthropic, google, openai, xai)와 같다", out)
 
+    def test_gemini_daily_quota_warning_after_the_ask_fails_gemini_and_frees_the_next_app(self):
+        import baseline as b
+        WARNING = "> [!WARNING]\n> You have reached your daily quota limit. Please wait up to 24 hours and I will start processing your requests again!"
+        mark = {"id": 3, "body": f"/gemini review\n\n<!-- baseline:cross-review head={HEAD} app=gemini effort=- why=\"x\" -->",
+                "created_at": self.ago(20), "user": {"login": "owner"}, "author_association": "OWNER"}
+
+        def warning(minutes, login="gemini-code-assist[bot]", body=WARNING):
+            return {"id": 4, "body": body, "created_at": self.ago(minutes), "user": {"login": login}}
+        failed = lambda *rest, **kw: b.cross_failed_on(HEAD, [mark, *rest], kw.get("reviews", []))  # noqa: E731
+        self.assertEqual(failed(warning(19)), {"gemini"})  # seconds after the ask
+        self.assertEqual(failed(warning(19, body=WARNING.upper())), {"gemini"})
+        self.assertEqual(failed(warning(25)), set())  # posted before the ask (e.g. when the PR opened)
+        self.assertEqual(failed(warning(19, login="owner")), set())
+        self.assertEqual(failed(warning(19, login="gemini-code-assist[bot]x")), set())
+        self.assertEqual(failed(warning(19, body="Looks good")), set())
+        self.assertEqual(failed(warning(19, body="## Summary of Changes\nReads a `daily quota limit` warning as a failure.")), set())
+        self.assertEqual(failed({**warning(19), "created_at": "garbage"}), set())
+        self.assertEqual(b.gemini_quota_on(HEAD, [{**mark, "created_at": self.ago(60)}, warning(19)]), set())  # more than CROSS_WAIT later
+        review = {"commit_id": HEAD, "user": {"login": "gemini-code-assist[bot]"}}
+        self.assertEqual(failed(warning(19), reviews=[review]), set())  # a real review of the head wins
+        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
+        gh.extra["repos/o/r/issues/7/comments"] = [mark, warning(19)]
+        code, out = self.cross(gh, "gemini")  # asked and failed on this head: no second try
+        self.assertEqual((code, self.posts(gh)), (1, []), out)
+        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
+        gh.extra["repos/o/r/issues/7/comments"] = [mark, warning(19)]
+        code, out = self.cross(gh, "cursor", "--effort", "default")
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
+        gh.extra["repos/o/r/issues/7/comments"] = [mark, warning(25)]
+        code, out = self.cross(gh, "cursor", "--effort", "default")
+        self.assertEqual(self.posts(gh), [], out)  # the ask is still open: gemini has not failed
+        self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
+
+    def test_gemini_daily_quota_warning_marks_an_earlier_head_failed(self):
+        warning = {"id": 5, "user": {"login": "gemini-code-assist[bot]"}, "created_at": self.ago(9),
+                   "body": "> [!WARNING]\n> You have reached your daily quota limit."}  # asked 10 minutes ago: only the warning fails it
+        gh = self.earlier("gemini", 10, more=(warning,))
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
+        gh = self.earlier("gemini", 10, more=(warning,))
+        code, out = self.cross(gh, "codex")  # the order is claude, codex, gemini, cursor; the CLAUDE implementer skips claude
+        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
+
+    def test_gemini_answer_after_its_quota_warning_stays_failed_once_a_later_app_is_asked(self):
+        import baseline as b
+        bot = "gemini-code-assist[bot]"
+        warning = {"id": 4, "user": {"login": bot}, "created_at": self.ago(19), "body": "> [!WARNING]\n> You have reached your daily quota limit."}
+        mark = lambda cid, app, head, minutes: {"id": cid, "created_at": self.ago(minutes), "user": {"login": "owner"},  # noqa: E731
+                                                 "author_association": "OWNER", "body": f"x\n\n<!-- baseline:cross-review head={head} app={app} effort=- why=\"x\" -->"}
+        review = lambda head: {"id": 8, "commit_id": head, "user": {"login": bot, "type": "Bot"}, "state": "COMMENTED",  # noqa: E731
+                               "submitted_at": self.ago(18)}
+        gemini, cursor = mark(3, "gemini", HEAD, 20), mark(5, "cursor", HEAD, 5)  # answered 2 minutes after the ask: inside CROSS_WAIT
+        self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning], [review(HEAD)]), set())  # no later app: the review wins
+        self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning, cursor], [review(HEAD)]), {"gemini"})
+        self.assertEqual(b.cross_counted(HEAD, {HEAD}, [gemini, warning, cursor], [review(HEAD)])[0], {"cursor": "표시 댓글 5"})
+        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
+        gh.extra["repos/o/r/issues/7/comments"], gh.extra["repos/o/r/pulls/7/reviews"] = [gemini, warning, cursor], [review(HEAD)]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertNotIn("둘 이상", out)
+        gh = self.earlier("gemini", 20, more=(warning, cursor))  # the ask sits on an earlier head, the later app on this one
+        gh.extra["repos/o/r/issues/7/comments"][-1] = mark(5, "cursor", HEAD, 5)
+        gh.extra["repos/o/r/pulls/7/reviews"] = [review(self.EARLY)]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
+        self.assertNotIn("둘 이상", out)
+
     def test_claude_state_comment_is_read_only_from_the_actions_bot(self):
         import baseline as b
 
