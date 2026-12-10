@@ -64,9 +64,9 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "13215e7b9fc742ff6e6a42e7fdd81250d5a697a20da9e0e5ff0c017f0285bfcd"},
+    "AGENTS.md": {"block_sha256": "09b5234ea1ed66f8190fad6dc1303fb3c4fc5a357e03c5b97bad11c613dbb470"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "692f37bf3c6fc246b782645b435334370141aed6faa7c1c1be156389c4284129"},
+    "REVIEW.md": {"block_sha256": "3604385a7a3891473bfd660fe048327b6da7c754e0f71bd91338df4ff031348d"},
     ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
@@ -366,7 +366,9 @@ PASSED = {"success", "neutral", "skipped"}
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest("
             "number:$number){id body createdAt userContentEdits(last:100){nodes{editedAt editor{__typename}}} "
             "reviewThreads(first:100){totalCount nodes{id isResolved comments(first:100){nodes{databaseId}}}}}}}")
-REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 범위:", "등급:", "고친 것:", "남은 지적:", "외부 리뷰 판정:", "재리뷰 예외:")
+REVIEW_FIX_FIELD = "리뷰어 수정 커밋:"
+REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 범위:", "등급:", "고친 것:", REVIEW_FIX_FIELD,
+                 "남은 지적:", "외부 리뷰 판정:", "재리뷰 예외:")
 # POLICY §5: a commit after the reviewed head of a hard PR that is not re-reviewed (docs only, or a reported finding fixed
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
@@ -2304,7 +2306,8 @@ def cmd_review_status(args):
         issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
         node = None if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else gh_graphql(  # the proxy blocks GraphQL
             PR_QUERY, owner=repo.split("/")[0], name=repo.split("/")[1], number=int(number))["repository"]["pullRequest"]
-        shas = {c["sha"] for c in pages(f"repos/{repo}/pulls/{number}/commits")}  # preflight refused 250 or more
+        commits = pages(f"repos/{repo}/pulls/{number}/commits")  # preflight refused 250 or more
+        shas = {c["sha"] for c in commits}
         crossed, failed = cross_counted(head, shas, issue_comments, reviews)  # a failed app is not counted (POLICY §3)
         earlier = cross_earlier(head, shas, issue_comments, reviews)
         fields = review_fields(pr.get("body") or "")
@@ -2361,6 +2364,25 @@ def cmd_review_status(args):
     if len(crossed) > 1:
         left.append("다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(crossed.items()))
                     + ". PR마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
+    if grade == "어려움":  # POLICY §3: a reviewer of an implementer's family needs a review app or the 「없음」 line
+        lines = section((pr.get("body") or "").encode("utf-8"), "Review")
+        none_line = has_no_cross_reason(lines)
+        families = implementation_families(commits, lines)
+        known, whole = set().union(*(f for f in families if f)), all(families)  # whole: cmd_cross_review's rule
+        reviewer = reviewer_family(lines)
+        if reviewer is None or not whole:
+            notes.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다(Review 칸 「리뷰한 모델」이나 커밋 trailer에서 가리지 못했다). "
+                         "막지 않는다(POLICY §3)")
+        elif reviewer in known and not crossed and not none_line:
+            left.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다. "
+                        "남은 첫 앱을 `cross-review`로 부르거나, 쓸 수 있는 앱을 다 썼으면 「외부 리뷰 판정」에 "
+                        "「다른 회사 모델 리뷰 없음: <이유>」를 적는다(POLICY §3)" + HAND_WRITTEN)
+        if none_line:
+            asked = {app for sha in cross_pr_heads(head, shas, issue_comments) for app, _ in cross_marks_on(sha, issue_comments)}
+            unasked = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in known and app not in asked | set(crossed) | failed]
+            if unasked:
+                notes.append("「다른 회사 모델 리뷰 없음」이 적혀 있는데 이 PR에서 아직 부르지 않은 앱이 있다: " + ", ".join(unasked)
+                             + ". 설치되지 않았거나 쓸 수 없는 앱이면 이유에 적는다. 막지 않는다(POLICY §3)")
     print(f"review-status: {repo}#{number} head {head} 등급 {grade}")
     if runs:
         # The bot edits an old comment into a notice too: the notice updated last says why there was no review.
@@ -2482,6 +2504,47 @@ def commit_families(commit):
     tool = MULTI_FAMILY_TOOL.search(trailers + "\n" + (who.get("name") or ""))
     bot = is_bot(commit.get("author")) or (who.get("name") or "").endswith("[bot]")
     return None if (tool or bot) and not families else families
+
+
+def implementation_families(commits, review_lines):
+    """Read implementation families after excluding the reviewer's named fix commits (POLICY §3)."""
+    fixes = [i for i, line in enumerate(review_lines) if line.startswith("고친 것:")]
+    recorded = (itertools.takewhile(lambda line: line.startswith(REVIEW_FIX_FIELD), review_lines[fixes[0] + 1:])
+                if len(fixes) == 1 else ())
+    reviewed_fixes = {line[len(REVIEW_FIX_FIELD):].strip() for line in recorded}
+    families = [(commit["sha"], commit_families(commit)) for commit in commits]
+    implementers = [models for sha, models in families if sha not in reviewed_fixes or len(models or ()) != 1]
+    return implementers or [models for _, models in families]
+
+
+NO_CROSS = re.compile(r"(?:[-*] )?다른 회사 모델 리뷰 없음:\s*(\S.*)")
+
+
+def has_no_cross_reason(lines):
+    """Whether the Review section's one 「외부 리뷰 판정」 field gives a reason why no app reviewed (POLICY §3)."""
+    field = "외부 리뷰 판정:"
+    starts = [i for i, line in enumerate(lines) if line.startswith(field)]
+    if len(starts) != 1:
+        return False
+    at = starts[0]
+    boundary = REPORT_FIELDS + ("---", "🤖", "<!--", "```", "~~~")
+    rest = itertools.takewhile(lambda line: not line.startswith(boundary), lines[at + 1:])
+    for line in itertools.chain((lines[at][len(field):].lstrip(),), rest):
+        match = NO_CROSS.fullmatch(line)
+        if not match:
+            continue
+        reason = match[1].strip().strip("`*_'\"‘’“”「」").strip()
+        if reason and reason != "<이유>":
+            return True
+    return False
+
+
+def reviewer_family(lines):
+    """The model family of the Review section's one 「리뷰한 모델」 line (lines: section(body, "Review")), read with the
+    commit trailers' FAMILY_SIGNS. None: no line, two lines, or not exactly one family named."""
+    found = [line for line in lines if line.startswith("리뷰한 모델:")]
+    families = {f for f, sign in FAMILY_SIGNS.items() if len(found) == 1 and sign.search(found[0])}
+    return families.pop() if len(families) == 1 else None
 
 
 # Apps that answer with a state comment (Codex when it has no findings; the claude-review workflow always, because
@@ -2673,10 +2736,11 @@ def cmd_cross_review(args):
             raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
         head = report["head"]
         pr = gh_api(f"repos/{repo}/pulls/{number}")
-        fields = review_fields(pr.get("body") or "")
+        body = pr.get("body") or ""
+        fields = review_fields(body)
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         commits = pages(f"repos/{repo}/pulls/{number}/commits")
-        families = [commit_families(c) for c in commits]
+        families = implementation_families(commits, section(body.encode("utf-8"), "Review"))
         comments, reviews = pages(f"repos/{repo}/issues/{number}/comments"), pages(f"repos/{repo}/pulls/{number}/reviews")
         found, failed = cross_counted(head, {c["sha"] for c in commits}, comments, reviews)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:

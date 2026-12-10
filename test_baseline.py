@@ -3508,6 +3508,17 @@ class CrossReviewTests(unittest.TestCase):
             code, out = self.cross(self.gh(messages=(self.CODEX,)), app, "--dry-run")
             self.assertEqual(code, want, out)
 
+    def test_cross_review_uses_the_implementation_commits_to_pick_an_app(self):
+        gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CLAUDE, self.CODEX, self.CLAUDE))
+        code, out = self.cross(gh, "codex", "--dry-run")
+        self.assertEqual(code, 1, out)
+        self.assertIn("구현자 패밀리(anthropic, openai)", out)
+
+        gh.body = gh.body.replace("고친 것: 없음", f"고친 것: 리뷰 수정\n리뷰어 수정 커밋: {'e' * 39}1")
+        code, out = self.cross(gh, "codex", "--dry-run")
+        self.assertEqual(code, 0, out)
+        self.assertIn("implementers=anthropic ", out)
+
     def test_an_unknown_implementer_family_posts_nothing(self):
         for kwargs in ({"messages": ("x",), "bot_author": True},
                        {"messages": ("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>",)}):
@@ -3792,6 +3803,115 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: codex(표시 댓글 3), cursor(리뷰 4)", out)
         self.assertIn("병합 준비: 아니요", out)
+
+    def reviewed_by(self, model, messages=(CLAUDE,), verdict="없음"):
+        gh = self.gh(messages=messages)
+        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음").replace(
+            "등급:", f"리뷰한 모델: {model}\n등급:", 1).replace("외부 리뷰 판정: 없음", f"외부 리뷰 판정: {verdict}")
+        return gh
+
+    SAME = "리뷰어의 모델 패밀리(anthropic)가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다"
+
+    def test_review_status_blocks_a_same_family_reviewer_without_an_app_or_a_reason(self):
+        for verdict in ("없음", "다른 회사 모델 리뷰 없음: <이유>", "다른 회사 모델 리뷰 없음:"):
+            code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
+            self.assertEqual(code, 1, (verdict, out))
+            self.assertIn(self.SAME, out.split("병합 준비: 아니요")[1])
+            self.assertIn("`cross-review`로 부르거나", out)
+        gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CLAUDE, self.CLAUDE))  # only the reviewer's family: same family
+        self.assertEqual(self.run_cmd(gh, "review-status")[0], 1)
+        gh = self.reviewed_by("Claude Opus 5.5")  # a counted app lifts it
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(self.SAME, out)
+        code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict="다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다"),
+                                 "review-status")
+        self.assertEqual(code, 0, out)
+        for model in ("GPT-5.5", "Gemini 3 Pro"):  # a reviewer of another family needs no app
+            code, out = self.run_cmd(self.reviewed_by(model), "review-status")
+            self.assertEqual(code, 0, (model, out))
+            self.assertNotIn("모델 패밀리를 알 수 없다", out)
+
+    def test_review_status_distinguishes_a_review_fix_from_mixed_implementation(self):
+        gh = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX))
+        for marked in ("", HEAD[:7], "f" * 40, HEAD):
+            with self.subTest(marked=marked):
+                gh.body = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX)).body
+                if marked:
+                    gh.body = gh.body.replace("고친 것: 없음", f"고친 것: 리뷰 수정\n리뷰어 수정 커밋: {marked}")
+                code, out = self.run_cmd(gh, "review-status")
+                self.assertEqual(code, 0 if marked == HEAD else 1, out)
+                self.assertEqual("구현자 패밀리와 같은데" in out, marked != HEAD, out)
+
+        gh.body = gh.body.replace("남은 지적:", f"리뷰어 수정 커밋: {'e' * 39}0\n남은 지적:")
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 1, out)
+        self.assertIn("구현자 패밀리와 같은데", out)
+
+    def test_review_status_reads_the_reason_only_in_one_external_review_verdict_field(self):
+        reason = "다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다"
+        gh = self.reviewed_by("Claude Opus 5.5")
+        gh.body = gh.body.replace("고친 것: 없음", "고친 것: 「다른 회사 모델 리뷰 없음: <이유>」 안내를 정리함")
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 1, out)
+        self.assertIn(self.SAME, out)
+
+        for verdict in (f"인용: {reason}", f"없음\n> {reason}", "다른 회사 모델 리뷰 없음: `<이유>`",
+                        f"{reason}\n외부 리뷰 판정: 없음", f"없음\n재리뷰 예외: {HEAD[:7]} {reason}"):
+            with self.subTest(verdict=verdict):
+                code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
+                self.assertEqual(code, 1, out)
+                self.assertIn(self.SAME, out)
+        for verdict in (f"CodeRabbit을 판정했다.\n{reason}", f"\n- {reason}"):
+            with self.subTest(verdict=verdict):
+                code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
+                self.assertEqual(code, 0, out)
+                self.assertNotIn(self.SAME, out)
+
+    def test_review_status_only_notes_a_reviewer_or_implementer_family_it_cannot_tell(self):
+        for model, messages in (("Opus 5.5", (self.CLAUDE,)), ("Claude Opus 5.5 / GPT-5.5", (self.CLAUDE,)),
+                                ("Claude Opus 5.5", ("x",)), ("GPT-5.5", (self.CLAUDE, "x")),
+                                ("Claude Opus 5.5", (self.CLAUDE, "x"))):  # an unsigned commit may be a person's
+            code, out = self.run_cmd(self.reviewed_by(model, messages), "review-status")
+            self.assertEqual(code, 0, (model, out))
+            self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
+        gh = self.gh()  # no 「리뷰한 모델」 line at all
+        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
+
+        gh = self.reviewed_by("Opus 5.5", verdict="다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다")
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
+
+        gh = self.reviewed_by("Opus 5.5")
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
+
+    def test_review_status_names_the_apps_not_asked_when_it_says_there_is_no_cross_family_review(self):
+        gh = self.reviewed_by("GPT-5.5", verdict="다른 회사 모델 리뷰 없음: 앱이 모두 한도다")
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+             "created_at": self.ago(40), "user": {"login": "owner"}, "author_association": "OWNER"}]  # silent: failed
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)  # it cannot know whether an app is installed
+        self.assertIn("알림: 「다른 회사 모델 리뷰 없음」이 적혀 있는데 이 PR에서 아직 부르지 않은 앱이 있다: gemini, cursor.", out)
+        gh.extra["repos/o/r/issues/7/comments"] += [  # every app asked or of the implementer's family: no note
+            {"id": i, "body": f"@{app} review\n\n<!-- baseline:cross-review head={HEAD} app={app} effort=- why=\"x\" -->",
+             "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}
+            for i, app, minutes in ((4, "gemini", 39), (5, "cursor", 38))]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("아직 부르지 않은 앱", out)
 
     EARLY = "e" * 39 + "0"  # the PR's first commit when gh() gets two messages
 
