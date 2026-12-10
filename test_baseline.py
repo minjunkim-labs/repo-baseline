@@ -4483,7 +4483,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         event = {"tool_name": "Bash", "tool_input": {"command": self.COMMAND}, "cwd": str(self.repo)}
         out = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned, "--repo", self.REPO],
                              input=json.dumps(event),
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, env=self.CLEAN).stdout
         context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
         self.assertIn(self.pinned[:12], context)
         self.assertNotIn(self.pinned[:13], context)
@@ -4589,7 +4589,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         system.write_text("[url \"https://github.com/someone/\"]\n\tinsteadOf = https://github.com/acme/\n", encoding="utf-8")
         import baseline as b
         from unittest import mock
-        with mock.patch.dict(os.environ, {"GIT_CONFIG_SYSTEM": str(system)}):
+        with mock.patch.dict(os.environ, dict(self.CLEAN, GIT_CONFIG_SYSTEM=str(system)), clear=True):
             self.assertEqual(self.git("remote", "get-url", "origin", env={"GIT_CONFIG_SYSTEM": str(system)}),
                              "https://github.com/someone/app.git")  # the fixture: plain git reads it
             self.assertEqual(b.remote_repo(cwd=self.repo)[0], self.REPO)  # baseline.py does not, like the hook
