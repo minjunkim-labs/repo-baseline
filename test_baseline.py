@@ -3520,6 +3520,7 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual(failed(warning(19, login="owner")), set())
         self.assertEqual(failed(warning(19, login="gemini-code-assist[bot]x")), set())
         self.assertEqual(failed(warning(19, body="Looks good")), set())
+        self.assertEqual(failed(warning(19, body="## Summary of Changes\nReads a `daily quota limit` warning as a failure.")), set())
         self.assertEqual(failed({**warning(19), "created_at": "garbage"}), set())
         self.assertEqual(b.gemini_quota_on(HEAD, [{**mark, "created_at": self.ago(60)}, warning(19)]), set())  # more than CROSS_WAIT later
         review = {"commit_id": HEAD, "user": {"login": "gemini-code-assist[bot]"}}
@@ -3539,12 +3540,12 @@ class CrossReviewTests(unittest.TestCase):
         self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
 
     def test_gemini_daily_quota_warning_marks_an_earlier_head_failed(self):
-        warning = {"id": 5, "user": {"login": "gemini-code-assist[bot]"}, "created_at": self.ago(58),
-                   "body": "> [!WARNING]\n> You have reached your daily quota limit."}
-        gh = self.earlier("gemini", 59, more=(warning,))
+        warning = {"id": 5, "user": {"login": "gemini-code-assist[bot]"}, "created_at": self.ago(9),
+                   "body": "> [!WARNING]\n> You have reached your daily quota limit."}  # asked 10 minutes ago: only the warning fails it
+        gh = self.earlier("gemini", 10, more=(warning,))
         code, out = self.run_cmd(gh, "review-status")
         self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
-        gh = self.earlier("gemini", 59, more=(warning,))
+        gh = self.earlier("gemini", 10, more=(warning,))
         code, out = self.cross(gh, "codex")  # the order is claude, codex, gemini, cursor; the CLAUDE implementer skips claude
         self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
 

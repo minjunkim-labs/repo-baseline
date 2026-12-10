@@ -2542,8 +2542,9 @@ def cross_marks_on(head, comments):
 
 
 # shortcut: this wording is matched as seen in PR 401 (2026-12-10); if it changes, the 30-minute silence rule still
-# fails the app, so match the new wording only when waiting that long hurts.
-GEMINI_QUOTA = re.compile(r"daily quota limit", re.I)
+# fails the app, so match the new wording only when waiting that long hurts. The full sentence, not the bare phrase:
+# the bot's own summary of a PR may quote "daily quota limit".
+GEMINI_QUOTA = re.compile(r"you have reached your daily quota limit", re.I)
 
 
 def gemini_quota_on(head, comments):
