@@ -1366,6 +1366,17 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         self.assertIn("- [policy](u1): failure\n  - `f1`\n  - `f2`\n  - `f3`\n", body)
         self.assertNotIn("f4", body)
 
+    def test_many_long_failure_annotations_still_give_three_lines(self):
+        # More output than one pipe write: a reader that stops early would SIGPIPE jq and, under pipefail, drop all lines.
+        runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
+                 "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
+        jobs = [{"name": "policy", "conclusion": "failure", "html_url": "u1", "check_run_url": "https://x/check-runs/5"}]
+        page = [{"annotation_level": "failure", "message": f"{i:03d}" + "x" * 190} for i in range(100)]
+        body = self.run_script("CI_FAILURE", runs, jobs, annotations=[page, page, page])
+        self.assertIn("  - `000", body)
+        self.assertIn("  - `002", body)
+        self.assertNotIn("  - `003", body)
+
     def test_annotation_error_still_lists_the_job(self):
         runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
                  "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
