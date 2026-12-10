@@ -41,10 +41,12 @@ class DistributionTests(unittest.TestCase):
     def test_clone_tag_in_docs_is_current_version(self):
         version = re.search(r'^VERSION = "([^"]+)"', (ROOT / "baseline.py").read_text(encoding="utf-8"), re.M).group(1)
         for rel in ("docs/start.md", "prompts/setup.md"):
-            # Every tag on the clone line, so prose like "태그 `vX.Y.Z`" beside the command cannot drift either.
-            lines = [line for line in (ROOT / rel).read_text(encoding="utf-8").splitlines() if "git clone" in line]
-            tags = {tag for line in lines for tag in re.findall(r"\bv\d+(?:\.\d+)+\b", line)}
-            self.assertEqual(tags, {f"v{version}"}, f"{rel}: the clone tag must equal VERSION (a release PR bumps both)")
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            msg = f"{rel}: the clone tag must equal VERSION (a release PR bumps both)"
+            self.assertEqual(re.findall(r"git clone --depth 1 --branch (\S+) ", text), [f"v{version}"], msg)
+            # Prose beside the command ("태그 `vX.Y.Z`") must not drift either.
+            for line in (line for line in text.splitlines() if "git clone" in line):
+                self.assertEqual(set(re.findall(r"\bv\d[\w.-]*\w", line)), {f"v{version}"}, msg)
 
     def test_skill_copies_are_the_upstream_files_the_lock_recorded(self):
         # skills/ holds external skills as upstream wrote them (skills-bump copies, nobody edits). The lock's `tree` is the
