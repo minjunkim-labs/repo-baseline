@@ -1650,11 +1650,12 @@ class GradePathPropertyTests(unittest.TestCase):
         mutations = (lambda s: "." + s, lambda s: s + ".", lambda s: s + " ", lambda s: s[:2] + "~" + s[2:],
                      lambda s: s[:2] + "é" + s[2:], lambda s: s[:2] + "한" + s[2:])
         cases = []
-        for _ in range(16):
-            parts = self.valid_doc(rng).split("/")
-            index = rng.randrange(len(parts))
-            parts[index] = rng.choice(mutations)(parts[index])
-            cases.append("/".join(parts))
+        for i in range(18):  # each mutation three times, on a folder no other rule rejects (not docs/, the name or the extension)
+            word = rng.choice(self.WORDS)
+            parts = rng.choice((["docs", word, rng.choice(self.WORDS)], [word, "README"]))
+            free = parts.index(word)
+            parts[free] = mutations[i % len(mutations)](parts[free])
+            cases.append("/".join(parts) + rng.choice(self.EXTS))
         self.assert_never_doc(cases, "a component starts with a dot, has ~, ends in a dot or space, or is not ASCII")
 
     def test_grade_ignores_path_case(self):
