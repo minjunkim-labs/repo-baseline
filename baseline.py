@@ -1318,7 +1318,7 @@ def is_doc(path, anywhere=False):
     anywhere: any plain markup file at the root counts, listed or not (GLOSSARY.md, NOTICES.md). A deeper one can be code
     (a prompt a build compiles in), so it is not. Instructions, skills, prompts, docs/agents and managed files never do."""
     low = path.casefold()
-    *folders, name = parts = low.split("/")
+    *folders, name = low.split("/")
     # docs/agents/ holds skill settings, so even a README there is not a doc.
     listed = folders[:2] != ["docs", "agents"] and (name.startswith(("readme", "changelog", "contributing")) or anywhere and not folders
                                                     or folders == ["changelog.d"] or folders[:1] == ["docs"])
