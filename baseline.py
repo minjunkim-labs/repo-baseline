@@ -2541,8 +2541,24 @@ def cross_marks_on(head, comments):
             for mark in CROSS_MARK.finditer(c.get("body") or "") if mark[1] == head and mark[2] in CROSS_APPS]
 
 
+# shortcut: this wording is matched as seen in PR 401 (2026-12-10); if it changes, the 30-minute silence rule still
+# fails the app, so match the new wording only when waiting that long hurts.
+GEMINI_QUOTA = re.compile(r"daily quota limit", re.I)
+
+
+def gemini_quota_on(head, comments):
+    """{"gemini"} when its bot posted the daily quota warning CROSS_WAIT or less after a gemini marker on head, else set().
+    The warning names no commit, so only its time ties it to the ask; one posted before the ask does not count."""
+    bot = CROSS_APPS["gemini"][2]
+    warned = [parse_time(c.get("created_at")) for c in comments
+              if (c.get("user") or {}).get("login") == bot and GEMINI_QUOTA.search(c.get("body") or "")]
+    asked = (parse_time(c.get("created_at")) for app, c in cross_marks_on(head, comments) if app == "gemini")
+    return {"gemini"} if any(a and w and a <= w <= a + CROSS_WAIT for a in asked for w in warned) else set()
+
+
 def cross_failed_on(head, comments, reviews, now=None, pr_marks=None):
-    """The apps that failed on head and gave no review of it: a state comment says so (e.g. a usage limit), or the app
+    """The apps that failed on head and gave no review of it: a state comment says so (e.g. a usage limit), Gemini's
+    daily quota warning came within CROSS_WAIT after its ask (gemini_quota_on), or the app
     was asked CROSS_WAIT or more ago and did not answer within CROSS_WAIT of the ask (missing, blocked or stuck
     running; an answer with no readable time is not in time). Such a silent app stays failed even if it answers
     late, once a later app in priority has a marker on the PR (pr_marks: [(app, comment)] of every head of the PR;
@@ -2556,7 +2572,8 @@ def cross_failed_on(head, comments, reviews, now=None, pr_marks=None):
     silent = {app for app, c in marks if silent(app, parse_time(c.get("created_at")))}
     order = list(CROSS_APPS)
     passed = {app for app in silent if any(order.index(o) > order.index(app) for o, _ in (pr_marks or marks))}
-    return ((set(state_comment_apps(head, comments, "failed")) | silent) - cross_heard_on(head, comments, reviews)) | passed
+    said = set(state_comment_apps(head, comments, "failed")) | gemini_quota_on(head, comments)
+    return ((said | silent) - cross_heard_on(head, comments, reviews)) | passed
 
 
 def cross_pr_heads(head, shas, comments):
@@ -2579,7 +2596,7 @@ def cross_earlier(head, shas, comments, reviews, now=None):
     found = []
     for sha in heads[1:]:
         gone, heard = cross_failed_on(sha, comments, reviews, now, pr_marks), cross_heard_on(sha, comments, reviews)
-        said = set(state_comment_apps(sha, comments, "failed"))
+        said = set(state_comment_apps(sha, comments, "failed")) | gemini_quota_on(sha, comments)
         for app, c in cross_marks_on(sha, comments):
             asked = parse_time(c.get("created_at"))
             later = asked is not None and any(a == app and at is not None and at >= asked for a, at in failures)

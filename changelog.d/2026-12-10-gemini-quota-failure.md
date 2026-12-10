@@ -1,0 +1,1 @@
+- `cross-review`와 `review-status`가 Gemini의 일일 한도(daily quota limit) 경고 댓글을 실패로 읽는다. 요청 댓글 뒤 30분 안에 Gemini 봇이 단 경고만 세고, 실패한 Gemini 다음 순서의 앱(Bugbot)을 바로 부를 수 있다. 옮길 일은 없다.
