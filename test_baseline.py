@@ -3807,7 +3807,11 @@ class CrossReviewTests(unittest.TestCase):
             self.assertEqual(code, 1, (verdict, out))
             self.assertIn(self.SAME, out.split("병합 준비: 아니요")[1])
             self.assertIn("`cross-review`로 부르거나", out)
-        gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CODEX, self.CLAUDE))  # mixed implementers: anthropic is one
+        gh = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX))  # the reviewer's fix commit names its own model
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("구현자 패밀리와 같은데", out)
+        gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CLAUDE, self.CLAUDE))  # only the reviewer's family: same family
         self.assertEqual(self.run_cmd(gh, "review-status")[0], 1)
         gh = self.reviewed_by("Claude Opus 5.5")  # a counted app lifts it
         gh.extra["repos/o/r/issues/7/comments"] = [

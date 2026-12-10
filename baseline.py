@@ -2371,7 +2371,9 @@ def cmd_review_status(args):
         if reviewer is None or not whole:
             notes.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다(Review 칸 「리뷰한 모델」이나 커밋 trailer에서 가리지 못했다). "
                          "막지 않는다(POLICY §3)")
-        elif reviewer in known and not crossed and not none_line:
+        # shortcut: a PR really built by two families and reviewed by one of them is not blocked (the reviewer's own fix
+        # commits look the same), upgrade when trailers can tell a reviewer's commits apart
+        elif known == {reviewer} and not crossed and not none_line:
             left.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다. "
                         "남은 첫 앱을 `cross-review`로 부르거나, 쓸 수 있는 앱을 다 썼으면 「외부 리뷰 판정」에 "
                         "「다른 회사 모델 리뷰 없음: <이유>」를 적는다(POLICY §3)" + HAND_WRITTEN)
