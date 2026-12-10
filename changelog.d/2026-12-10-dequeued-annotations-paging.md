@@ -1,0 +1,1 @@
+- `github/merge-queue-dequeued.yml`이 job의 실패 주석을 첫 50개가 아니라 끝까지 읽고, 3줄 제한을 job 전체에 건다. 이 파일을 `.github/workflows/`에 복사한 소비 레포는 새 판으로 다시 복사한다(권한은 그대로).
