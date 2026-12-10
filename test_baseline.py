@@ -4483,7 +4483,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         event = {"tool_name": "Bash", "tool_input": {"command": self.COMMAND}, "cwd": str(self.repo)}
         out = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned, "--repo", self.REPO],
                              input=json.dumps(event),
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, env=self.CLEAN).stdout
         context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
         self.assertIn(self.pinned[:12], context)
         self.assertNotIn(self.pinned[:13], context)
