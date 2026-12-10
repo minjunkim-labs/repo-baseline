@@ -2368,7 +2368,7 @@ def cmd_review_status(args):
         families = [commit_families(c) for c in commits]
         known, whole = set().union(*(f for f in families if f)), all(families)  # whole: cmd_cross_review's rule
         reviewer = reviewer_family(lines)
-        if reviewer in known and not crossed and not none_line:
+        if whole and reviewer in known and not crossed and not none_line:
             left.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다. "
                         "남은 첫 앱을 `cross-review`로 부르거나, 쓸 수 있는 앱을 다 썼으면 「외부 리뷰 판정」에 "
                         "「다른 회사 모델 리뷰 없음: <이유>」를 적는다(POLICY §3)" + HAND_WRITTEN)

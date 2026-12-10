@@ -3734,7 +3734,8 @@ class CrossReviewTests(unittest.TestCase):
 
     def test_review_status_only_notes_a_reviewer_or_implementer_family_it_cannot_tell(self):
         for model, messages in (("Opus 5.5", (self.CLAUDE,)), ("Claude Opus 5.5 / GPT-5.5", (self.CLAUDE,)),
-                                ("Claude Opus 5.5", ("x",)), ("GPT-5.5", (self.CLAUDE, "x"))):
+                                ("Claude Opus 5.5", ("x",)), ("GPT-5.5", (self.CLAUDE, "x")),
+                                ("Claude Opus 5.5", (self.CLAUDE, "x"))):  # an unsigned commit may be a person's
             code, out = self.run_cmd(self.reviewed_by(model, messages), "review-status")
             self.assertEqual(code, 0, (model, out))
             self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
