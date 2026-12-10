@@ -1260,9 +1260,13 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
             pages = jobs if jobs and isinstance(jobs[0], list) else [jobs]  # a list of pages: `--paginate` output
             (tmp / "jobs.json").write_text(json.dumps({"jobs": pages[0]}), encoding="utf-8")
             (tmp / "all-jobs.json").write_text("".join(json.dumps({"jobs": page}) for page in pages), encoding="utf-8")
-            (tmp / "annotations.json").write_text(json.dumps(annotations or []), encoding="utf-8")
+            pages = annotations if annotations and isinstance(annotations[0], list) else [annotations or []]  # `--paginate` output
+            (tmp / "annotations.json").write_text(json.dumps(pages[0]), encoding="utf-8")
+            (tmp / "all-annotations.json").write_text("".join(json.dumps(page) for page in pages), encoding="utf-8")
             list_runs = "exit 1" if fail_api else f'cat "{tmp}/runs.json"'
-            read_notes = "exit 1" if annotations is None else f'echo "$2" >> "{tmp}/notes-read"; cat "{tmp}/annotations.json"'
+            read_notes = "exit 1" if annotations is None else (
+                f'echo "$2" >> "{tmp}/notes-read"; case " $* " in *" --paginate "*) cat "{tmp}/all-annotations.json" ;;'
+                f' *) cat "{tmp}/annotations.json" ;; esac')
             read_pr = "exit 1" if fail_api else (
                 f'echo x >> "{tmp}/reads"; [ "$(wc -l < "{tmp}/reads")" -ge {merged_after or 99} ] && echo true || echo false')
             gh = tmp / "gh"
@@ -1343,7 +1347,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
                        note("PR #7 본문 Review 칸에 「리뷰한 head:」 SHA가 없습니다."),
                        note("hi @owner `x` <img src=y>\n\tline2  "), note("   "), note("c" * 250), note("fourth")]
         body = self.run_script("CI_FAILURE", runs, jobs, annotations=annotations)
-        self.assertEqual(self.notes_read, "repos/o/r/check-runs/41/annotations?per_page=50\n")  # only a safe id of a failed job
+        self.assertEqual(self.notes_read, "repos/o/r/check-runs/41/annotations?per_page=100\n")  # only a safe id of a failed job
         self.assertIn("- [policy](u1): failure\n"
                       "  - `PR #7 본문 Review 칸에 「리뷰한 head:」 SHA가 없습니다.`\n"
                       "  - `hi @owner x <img src=y> line2`\n"  # one line, no backticks, inside a code span
@@ -1351,6 +1355,30 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
                       "- [odd](u2): failure\n", body)
         for word in ("Process completed", "a warning", "fourth", "lint"):
             self.assertNotIn(word, body)
+
+    def test_failure_annotations_after_the_first_page_still_count_and_the_limit_is_per_job(self):
+        runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
+                 "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
+        jobs = [{"name": "policy", "conclusion": "failure", "html_url": "u1", "check_run_url": "https://x/check-runs/5"}]
+        def note(message, level="failure"):
+            return {"annotation_level": level, "message": message}
+        page1 = [note(f"w{i}", "warning") for i in range(100)]
+        page2 = [note("f1"), note("f2")]
+        page3 = [note("f3"), note("f4")]
+        body = self.run_script("CI_FAILURE", runs, jobs, annotations=[page1, page2, page3])
+        self.assertIn("- [policy](u1): failure\n  - `f1`\n  - `f2`\n  - `f3`\n", body)
+        self.assertNotIn("f4", body)
+
+    def test_many_long_failure_annotations_still_give_three_lines(self):
+        # More than a pipe buffer (64 KiB) of lines: a reader that stops early would SIGPIPE jq and, under pipefail, drop all.
+        runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
+                 "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
+        jobs = [{"name": "policy", "conclusion": "failure", "html_url": "u1", "check_run_url": "https://x/check-runs/5"}]
+        page = [{"annotation_level": "failure", "message": f"{i:03d}" + "x" * 190} for i in range(100)]
+        body = self.run_script("CI_FAILURE", runs, jobs, annotations=[page] * 5)
+        self.assertIn("  - `000", body)
+        self.assertIn("  - `002", body)
+        self.assertNotIn("  - `003", body)
 
     def test_annotation_error_still_lists_the_job(self):
         runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",

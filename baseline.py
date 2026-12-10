@@ -1306,31 +1306,31 @@ def is_sensitive(path, patterns):
                    for p in patterns))
 
 
+def is_plain_path(path):
+    # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
+    return (path.isascii() and path.isprintable() and "\\" not in path
+            and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in path.casefold().split("/")))
+
+
 def is_doc(path, anywhere=False):
     """POLICY §3: only listed doc paths grade 문서. Callers also rule out sensitive paths (base REVIEW.md).
 
     anywhere: any plain markup file at the root counts, listed or not (GLOSSARY.md, NOTICES.md). A deeper one can be code
     (a prompt a build compiles in), so it is not. Instructions, skills, prompts, docs/agents and managed files never do."""
     low = path.casefold()
-    *folders, name = parts = low.split("/")
-    # Dot folders hold tool settings; `~`, a trailing dot or space can name another file on Windows.
-    plain = (path.isascii() and path.isprintable() and "\\" not in path
-             and not any(part.startswith(".") or "~" in part or part.endswith((".", " ")) for part in parts))
+    *folders, name = low.split("/")
     # docs/agents/ holds skill settings, so even a README there is not a doc.
     listed = folders[:2] != ["docs", "agents"] and (name.startswith(("readme", "changelog", "contributing")) or anywhere and not folders
                                                     or folders == ["changelog.d"] or folders[:1] == ["docs"])
     instructions = {n.casefold() for n in INSTRUCTIONS} | {r.rsplit("/", 1)[-1].casefold() for r in OTHER_INSTRUCTIONS}
     instruction = name in instructions or any(fnmatch.fnmatchcase(name, p) for p in ("agent*.md", "claude*.md", "gemini*.md"))
-    return (plain and listed and name.endswith(DOC_SUFFIXES) and not instruction and name != "skill.md"
+    return (is_plain_path(path) and listed and name.endswith(DOC_SUFFIXES) and not instruction and name != "skill.md"
             and low not in {m.casefold() for m in MANAGED} and "prompts" not in folders and "skills" not in folders)
 
 
 def needs_no_review(path):
     """POLICY §3: markup docs (listed or not) and binary assets, which an easy PR may be made of. Callers rule out sensitive paths first."""
-    parts = path.casefold().split("/")
-    plain = (path.isascii() and path.isprintable() and "\\" not in path
-             and not any(p.startswith(".") or "~" in p or p.endswith((".", " ")) for p in parts))
-    return is_doc(path, anywhere=True) or (plain and asset_key(path) is not None)
+    return is_doc(path, anywhere=True) or (is_plain_path(path) and asset_key(path) is not None)
 
 
 def outside(data):

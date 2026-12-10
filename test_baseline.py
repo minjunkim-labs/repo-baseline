@@ -3,6 +3,7 @@ import ast
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 from pathlib import Path
@@ -886,7 +887,6 @@ class RunBudgetTests(unittest.TestCase):
         self.assertEqual(cli("budget", script=self.copy).returncode, 0)
 
     def test_budget_counts_review_skill_include(self):
-        size = (self.repo / "REVIEW.md").stat().st_size
         with open(self.repo / "REVIEW.md", "a", encoding="utf-8") as f:
             f.write("@.claude/skills/api/SKILL.md\n")
         (self.repo / ".claude/skills/api").mkdir(parents=True)
@@ -1190,7 +1190,7 @@ class FakeGitHub:
         return out
 
     def answer(self, path):
-        from urllib.parse import unquote, urlsplit
+        from urllib.parse import urlsplit
         url = urlsplit(path)
         query = dict(part.split("=", 1) for part in url.query.split("&") if part)
         route = url.path
@@ -1607,6 +1607,98 @@ def tagged_core(version, agents=None, profiles=None):
     consumer[".baseline/baseline.py"] = source
     consumer[".baseline/baseline.json"] = b.dump_json({"version": version, "profiles": profiles or [], "managed": managed})
     return remote, consumer, managed, source
+
+
+class GradePathPropertyTests(unittest.TestCase):
+    """POLICY §3 properties of the 문서 grade, checked over paths generated with a fixed seed (no dependencies)."""
+    SEED = 20261210
+    EXTS = (".md", ".rst", ".adoc")
+    WORDS = ("api", "guide", "intro", "notes", "design", "usage")  # plain folder and file stems, no special meaning in §3
+    NAMED = ("README", "CHANGELOG", "CONTRIBUTING")
+    preflight = PreflightTests.preflight
+    grade = PreflightTests.grade
+
+    def is_doc(self, *paths):
+        return self.grade({path: b"x\n" for path in paths})[0] == "문서"
+
+    def valid_doc(self, rng):
+        """A path in one of the places §3 lists."""
+        ext = rng.choice(self.EXTS)
+        folders = [rng.choice(self.WORDS) for _ in range(rng.randint(0, 2))]
+        place = rng.choice(("named", "changelog.d", "docs"))
+        if place == "named":
+            return "/".join(folders + [rng.choice(self.NAMED) + rng.choice(("", "-" + rng.choice(self.WORDS))) + ext])
+        if place == "changelog.d":
+            return f"changelog.d/{rng.choice(self.WORDS)}{ext}"
+        return "/".join(["docs"] + folders + [rng.choice(self.WORDS) + ext])
+
+    def assert_never_doc(self, rng_cases, why):
+        for path in rng_cases:
+            self.assertFalse(self.is_doc(path), f"{why}: {path!r} graded 문서 (seed {self.SEED})")
+
+    def test_unsafe_path_part_is_refused_by_both_grades(self):  # §3: the same plain-path rule gates 문서 and the 쉬움 asset list
+        self.assertEqual(self.grade({"docs/a.md": b"x\n"})[0], "문서")
+        self.assertEqual(self.grade({"art/a.png": b"x\n"})[0], "쉬움")
+        for unsafe in ("a~1", ".x", "x.", "x ", "é"):
+            for path in (f"docs/{unsafe}/a.md", f"art/{unsafe}/a.png"):
+                self.assertNotIn(self.grade({path: b"x\n"})[0], ("문서", "쉬움"), path)
+
+    def test_valid_paths_are_docs(self):  # keeps the other properties from holding only because nothing is ever 문서
+        rng = random.Random(self.SEED)
+        paths = {self.valid_doc(rng) for _ in range(12)}
+        self.assertGreater(len(paths), 6)
+        for path in paths:
+            self.assertTrue(self.is_doc(path), f"{path!r} is a plain listed doc but not 문서 (seed {self.SEED})")
+        self.assertTrue(self.is_doc(*paths), f"{sorted(paths)!r} together are not 문서 (seed {self.SEED})")
+
+    def test_unsafe_path_parts_are_never_docs(self):
+        rng = random.Random(self.SEED)
+        mutations = (lambda s: "." + s, lambda s: s + ".", lambda s: s + " ", lambda s: s[:2] + "~" + s[2:],
+                     lambda s: s[:2] + "é" + s[2:], lambda s: s[:2] + "한" + s[2:])
+        cases = []
+        for i in range(18):  # each mutation three times, on a folder no other rule rejects (not docs/, the name or the extension)
+            word = rng.choice(self.WORDS)
+            parts = rng.choice((["docs", word, rng.choice(self.WORDS)], [word, "README"]))
+            free = parts.index(word)
+            parts[free] = mutations[i % len(mutations)](parts[free])
+            cases.append("/".join(parts) + rng.choice(self.EXTS))
+        self.assert_never_doc(cases, "a component starts with a dot, has ~, ends in a dot or space, or is not ASCII")
+
+    def test_grade_ignores_path_case(self):
+        rng = random.Random(self.SEED)
+        traps = ("docs/agents/a.md", "docs/agents/README.md", "prompts/a.md", "a/skills/README.md", "AGENTS.md", "docs/.x/a.md",
+                 "docs/a.txt", "src/run.py")
+        paths = [self.valid_doc(rng) for _ in range(5)] + list(traps)
+        for path in paths:
+            expected = self.is_doc(path)
+            for changed in (path.upper(), "".join(rng.choice((c.upper(), c.lower())) for c in path)):
+                self.assertEqual(self.is_doc(changed), expected, f"{path!r} vs {changed!r} (seed {self.SEED})")
+
+    def test_a_non_doc_file_keeps_any_set_from_being_docs(self):
+        rng = random.Random(self.SEED)
+        for _ in range(10):
+            paths = [self.valid_doc(rng) for _ in range(rng.randint(1, 3))]
+            paths.insert(rng.randint(0, len(paths)), rng.choice(("run.py", "src/run.py", "docs/run.py")))
+            self.assertFalse(self.is_doc(*paths), f"{paths!r} graded 문서 (seed {self.SEED})")
+
+    def test_prompts_and_skills_folders_are_never_docs(self):
+        rng = random.Random(self.SEED)
+        cases = []
+        for _ in range(14):
+            parts = self.valid_doc(rng).split("/")
+            folder = rng.choice(("prompts", "skills", "Prompts", "SKILLS"))
+            parts.insert(rng.randrange(len(parts)), folder)
+            cases.append("/".join(parts))
+        self.assert_never_doc(cases, "a prompts/ or skills/ folder at some depth")
+
+    def test_other_extensions_are_never_docs(self):
+        rng = random.Random(self.SEED)
+        cases = []
+        for _ in range(14):
+            path = self.valid_doc(rng)
+            stem = path[:path.rindex(".")]
+            cases.append(stem + rng.choice((".txt", ".mdx", ".markdown", ".py", ".md.bak", ".json", ".rst.txt", "")))
+        self.assert_never_doc(cases, "an extension other than .md, .rst, .adoc")
 
 
 class UpgradeTests(unittest.TestCase):
@@ -3103,7 +3195,7 @@ class ReviewStatusTests(unittest.TestCase):
         gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
-        self.assertIn(f"알림: 리뷰한 head 뒤에 커밋이 있고", out)
+        self.assertIn("알림: 리뷰한 head 뒤에 커밋이 있고", out)
         self.assertIn(f"git diff {reviewed}..{HEAD}", out)
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "diverged"}
         code, out = self.status(gh)
@@ -4643,7 +4735,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         event = {"tool_name": "Bash", "tool_input": {"command": self.COMMAND}, "cwd": str(self.repo)}
         out = subprocess.run([sys.executable, "-I", str(self.HOOK), "--sha256", self.pinned, "--repo", self.REPO],
                              input=json.dumps(event),
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, env=self.CLEAN).stdout
         context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
         self.assertIn(self.pinned[:12], context)
         self.assertNotIn(self.pinned[:13], context)
@@ -4749,7 +4841,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         system.write_text("[url \"https://github.com/someone/\"]\n\tinsteadOf = https://github.com/acme/\n", encoding="utf-8")
         import baseline as b
         from unittest import mock
-        with mock.patch.dict(os.environ, {"GIT_CONFIG_SYSTEM": str(system)}):
+        with mock.patch.dict(os.environ, dict(self.CLEAN, GIT_CONFIG_SYSTEM=str(system)), clear=True):
             self.assertEqual(self.git("remote", "get-url", "origin", env={"GIT_CONFIG_SYSTEM": str(system)}),
                              "https://github.com/someone/app.git")  # the fixture: plain git reads it
             self.assertEqual(b.remote_repo(cwd=self.repo)[0], self.REPO)  # baseline.py does not, like the hook
