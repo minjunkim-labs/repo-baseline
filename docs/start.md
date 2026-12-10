@@ -100,7 +100,7 @@ python3 -I .baseline/baseline.py doctor
 
 본문은 `.github/pull_request_template.md` 양식이다. Summary에 완료 기준을 쓰고, Evidence에 3절 명령의 실제 출력을 붙인다. 「실행 확인」은 기준 파일만 바꿨으면 `없음: 프로젝트 동작을 바꾸지 않았다`다. 「막힌 곳」에는 작업하다 오래 걸렸거나 없어서 찾아야 한 정보·명령을 쓰고, 없으면 `없음`이다.
 
-코어는 `.baseline/`과 에이전트 설정 폴더(`.claude/`)를 더하므로 이 PR은 어려움이다. 구현자와 다른 모델 패밀리의 도구로 띄운 새 세션 하나가 Spec·Standards와 보안 관점을 본 뒤 소유자가 병합한다(POLICY §3). 리뷰는 [prompts/review.md](../prompts/review.md)로 하고, 등급은 `review-preflight`가 정한다.
+코어는 `.baseline/`과 에이전트 설정 폴더(`.claude/`)를 더하므로 이 PR은 어려움이다. 새 세션 하나가 Spec·Standards와 보안 관점을 본 뒤 소유자가 병합한다. 어려움 리뷰어는 POLICY §3에 따라 층 표의 도구 우선순위에서 구현자와 다른 패밀리이면서 층 바닥을 지킬 수 있는 첫 도구로 띄운다. 다른 패밀리 도구가 모두 안 되거나, 층 표 또는 도구 우선순위가 없거나, 세션에서 다른 회사 도구를 실행할 수 없으면 같은 패밀리 리뷰어를 띄운다. 리뷰는 [prompts/review.md](../prompts/review.md)로 하고, 등급은 `review-preflight`가 정한다.
 
 ## 판 올리기
 

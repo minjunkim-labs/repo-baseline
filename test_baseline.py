@@ -3732,6 +3732,26 @@ class CrossReviewTests(unittest.TestCase):
             self.assertEqual(code, 0, (model, out))
             self.assertNotIn("모델 패밀리를 알 수 없다", out)
 
+    def test_review_status_reads_the_reason_only_in_one_external_review_verdict_field(self):
+        reason = "다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다"
+        gh = self.reviewed_by("Claude Opus 5.5")
+        gh.body = gh.body.replace("고친 것: 없음", "고친 것: 「다른 회사 모델 리뷰 없음: <이유>」 안내를 정리함")
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 1, out)
+        self.assertIn(self.SAME, out)
+
+        for verdict in (f"인용: {reason}", f"없음\n> {reason}", "다른 회사 모델 리뷰 없음: `<이유>`",
+                        f"{reason}\n외부 리뷰 판정: 없음", f"없음\n재리뷰 예외: {HEAD[:7]} {reason}"):
+            with self.subTest(verdict=verdict):
+                code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
+                self.assertEqual(code, 1, out)
+                self.assertIn(self.SAME, out)
+        for verdict in (f"CodeRabbit을 판정했다.\n{reason}", f"\n- {reason}"):
+            with self.subTest(verdict=verdict):
+                code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
+                self.assertEqual(code, 0, out)
+                self.assertNotIn(self.SAME, out)
+
     def test_review_status_only_notes_a_reviewer_or_implementer_family_it_cannot_tell(self):
         for model, messages in (("Opus 5.5", (self.CLAUDE,)), ("Claude Opus 5.5 / GPT-5.5", (self.CLAUDE,)),
                                 ("Claude Opus 5.5", ("x",)), ("GPT-5.5", (self.CLAUDE, "x")),
@@ -3745,8 +3765,21 @@ class CrossReviewTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
 
+        gh = self.reviewed_by("Opus 5.5", verdict="다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다")
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
+
+        gh = self.reviewed_by("Opus 5.5")
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
+             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"}]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertEqual(code, 0, out)
+        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
+
     def test_review_status_names_the_apps_not_asked_when_it_says_there_is_no_cross_family_review(self):
-        gh = self.reviewed_by("Claude Opus 5.5", verdict="다른 회사 모델 리뷰 없음: 앱이 모두 한도다")
+        gh = self.reviewed_by("GPT-5.5", verdict="다른 회사 모델 리뷰 없음: 앱이 모두 한도다")
         gh.extra["repos/o/r/issues/7/comments"] = [
             {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
              "created_at": self.ago(40), "user": {"login": "owner"}, "author_association": "OWNER"}]  # silent: failed

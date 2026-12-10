@@ -64,7 +64,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "d0ec02c9b2804441e8980638cb65fd18a8fa3e96df7bdce93c258c187f79815e"},
+    "AGENTS.md": {"block_sha256": "09b5234ea1ed66f8190fad6dc1303fb3c4fc5a357e03c5b97bad11c613dbb470"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "3604385a7a3891473bfd660fe048327b6da7c754e0f71bd91338df4ff031348d"},
     ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
@@ -2364,23 +2364,23 @@ def cmd_review_status(args):
                     + ". PR마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
     if grade == "어려움":  # POLICY §3: a reviewer of an implementer's family needs a review app or the 「없음」 line
         lines = section((pr.get("body") or "").encode("utf-8"), "Review")
-        none_line = any(m and m[1].strip() != "<이유>" for m in map(NO_CROSS.search, lines))
+        none_line = has_no_cross_reason(lines)
         families = [commit_families(c) for c in commits]
         known, whole = set().union(*(f for f in families if f)), all(families)  # whole: cmd_cross_review's rule
         reviewer = reviewer_family(lines)
-        if whole and reviewer in known and not crossed and not none_line:
+        if reviewer is None or not whole:
+            notes.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다(Review 칸 「리뷰한 모델」이나 커밋 trailer에서 가리지 못했다). "
+                         "막지 않는다(POLICY §3)")
+        elif reviewer in known and not crossed and not none_line:
             left.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다. "
                         "남은 첫 앱을 `cross-review`로 부르거나, 쓸 수 있는 앱을 다 썼으면 「외부 리뷰 판정」에 "
                         "「다른 회사 모델 리뷰 없음: <이유>」를 적는다(POLICY §3)" + HAND_WRITTEN)
-        elif (reviewer is None or not whole) and not crossed and not none_line:
-            notes.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다(Review 칸 「리뷰한 모델」이나 커밋 trailer에 모델 이름이 없다). "
-                         "리뷰어가 구현자와 같은 패밀리면 리뷰 앱을 `cross-review`로 부르거나 「다른 회사 모델 리뷰 없음: <이유>」를 "
-                         "적는다. 막지 않는다(POLICY §3)")
-        asked = {app for sha in cross_pr_heads(head, shas, issue_comments) for app, _ in cross_marks_on(sha, issue_comments)}
-        unasked = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in known and app not in asked | set(crossed) | failed]
-        if none_line and unasked and not (reviewer is not None and whole and reviewer not in known):
-            notes.append("「다른 회사 모델 리뷰 없음」이 적혀 있는데 이 PR에서 아직 부르지 않은 앱이 있다: " + ", ".join(unasked)
-                         + ". 설치되지 않았거나 쓸 수 없는 앱이면 이유에 적는다. 막지 않는다(POLICY §3)")
+        if none_line:
+            asked = {app for sha in cross_pr_heads(head, shas, issue_comments) for app, _ in cross_marks_on(sha, issue_comments)}
+            unasked = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in known and app not in asked | set(crossed) | failed]
+            if unasked:
+                notes.append("「다른 회사 모델 리뷰 없음」이 적혀 있는데 이 PR에서 아직 부르지 않은 앱이 있다: " + ", ".join(unasked)
+                             + ". 설치되지 않았거나 쓸 수 없는 앱이면 이유에 적는다. 막지 않는다(POLICY §3)")
     print(f"review-status: {repo}#{number} head {head} 등급 {grade}")
     if runs:
         # The bot edits an old comment into a notice too: the notice updated last says why there was no review.
@@ -2504,7 +2504,26 @@ def commit_families(commit):
     return None if (tool or bot) and not families else families
 
 
-NO_CROSS = re.compile(r"다른 회사 모델 리뷰 없음:\s*(\S.*)")  # POLICY §3: the line that says why no app reviewed
+NO_CROSS = re.compile(r"(?:[-*] )?다른 회사 모델 리뷰 없음:\s*(\S.*)")
+
+
+def has_no_cross_reason(lines):
+    """Whether the Review section's one 「외부 리뷰 판정」 field gives a reason why no app reviewed (POLICY §3)."""
+    field = "외부 리뷰 판정:"
+    starts = [i for i, line in enumerate(lines) if line.startswith(field)]
+    if len(starts) != 1:
+        return False
+    at = starts[0]
+    boundary = REPORT_FIELDS + ("---", "🤖", "<!--", "```", "~~~")
+    rest = itertools.takewhile(lambda line: not line.startswith(boundary), lines[at + 1:])
+    for line in itertools.chain((lines[at][len(field):].lstrip(),), rest):
+        match = NO_CROSS.fullmatch(line)
+        if not match:
+            continue
+        reason = match[1].strip().strip("`*_'\"‘’“”「」").strip()
+        if reason and reason != "<이유>":
+            return True
+    return False
 
 
 def reviewer_family(lines):
