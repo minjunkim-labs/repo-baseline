@@ -64,9 +64,9 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "13215e7b9fc742ff6e6a42e7fdd81250d5a697a20da9e0e5ff0c017f0285bfcd"},
+    "AGENTS.md": {"block_sha256": "d0ec02c9b2804441e8980638cb65fd18a8fa3e96df7bdce93c258c187f79815e"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "692f37bf3c6fc246b782645b435334370141aed6faa7c1c1be156389c4284129"},
+    "REVIEW.md": {"block_sha256": "3604385a7a3891473bfd660fe048327b6da7c754e0f71bd91338df4ff031348d"},
     ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
@@ -2304,7 +2304,8 @@ def cmd_review_status(args):
         issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
         node = None if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else gh_graphql(  # the proxy blocks GraphQL
             PR_QUERY, owner=repo.split("/")[0], name=repo.split("/")[1], number=int(number))["repository"]["pullRequest"]
-        shas = {c["sha"] for c in pages(f"repos/{repo}/pulls/{number}/commits")}  # preflight refused 250 or more
+        commits = pages(f"repos/{repo}/pulls/{number}/commits")  # preflight refused 250 or more
+        shas = {c["sha"] for c in commits}
         crossed, failed = cross_counted(head, shas, issue_comments, reviews)  # a failed app is not counted (POLICY §3)
         earlier = cross_earlier(head, shas, issue_comments, reviews)
         fields = review_fields(pr.get("body") or "")
@@ -2361,6 +2362,25 @@ def cmd_review_status(args):
     if len(crossed) > 1:
         left.append("다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(crossed.items()))
                     + ". PR마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
+    if grade == "어려움":  # POLICY §3: a reviewer of an implementer's family needs a review app or the 「없음」 line
+        lines = section((pr.get("body") or "").encode("utf-8"), "Review")
+        none_line = any(m and m[1].strip() != "<이유>" for m in map(NO_CROSS.search, lines))
+        families = [commit_families(c) for c in commits]
+        known, whole = set().union(*(f for f in families if f)), all(families)  # whole: cmd_cross_review's rule
+        reviewer = reviewer_family(lines)
+        if reviewer in known and not crossed and not none_line:
+            left.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다. "
+                        "남은 첫 앱을 `cross-review`로 부르거나, 쓸 수 있는 앱을 다 썼으면 「외부 리뷰 판정」에 "
+                        "「다른 회사 모델 리뷰 없음: <이유>」를 적는다(POLICY §3)" + HAND_WRITTEN)
+        elif (reviewer is None or not whole) and not crossed and not none_line:
+            notes.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다(Review 칸 「리뷰한 모델」이나 커밋 trailer에 모델 이름이 없다). "
+                         "리뷰어가 구현자와 같은 패밀리면 리뷰 앱을 `cross-review`로 부르거나 「다른 회사 모델 리뷰 없음: <이유>」를 "
+                         "적는다. 막지 않는다(POLICY §3)")
+        asked = {app for sha in cross_pr_heads(head, shas, issue_comments) for app, _ in cross_marks_on(sha, issue_comments)}
+        unasked = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in known and app not in asked | set(crossed) | failed]
+        if none_line and unasked and not (reviewer is not None and whole and reviewer not in known):
+            notes.append("「다른 회사 모델 리뷰 없음」이 적혀 있는데 이 PR에서 아직 부르지 않은 앱이 있다: " + ", ".join(unasked)
+                         + ". 설치되지 않았거나 쓸 수 없는 앱이면 이유에 적는다. 막지 않는다(POLICY §3)")
     print(f"review-status: {repo}#{number} head {head} 등급 {grade}")
     if runs:
         # The bot edits an old comment into a notice too: the notice updated last says why there was no review.
@@ -2482,6 +2502,17 @@ def commit_families(commit):
     tool = MULTI_FAMILY_TOOL.search(trailers + "\n" + (who.get("name") or ""))
     bot = is_bot(commit.get("author")) or (who.get("name") or "").endswith("[bot]")
     return None if (tool or bot) and not families else families
+
+
+NO_CROSS = re.compile(r"다른 회사 모델 리뷰 없음:\s*(\S.*)")  # POLICY §3: the line that says why no app reviewed
+
+
+def reviewer_family(lines):
+    """The model family of the Review section's one 「리뷰한 모델」 line (lines: section(body, "Review")), read with the
+    commit trailers' FAMILY_SIGNS. None: no line, two lines, or not exactly one family named."""
+    found = [line for line in lines if line.startswith("리뷰한 모델:")]
+    families = {f for f, sign in FAMILY_SIGNS.items() if len(found) == 1 and sign.search(found[0])}
+    return families.pop() if len(families) == 1 else None
 
 
 # Apps that answer with a state comment (Codex when it has no findings; the claude-review workflow always, because
