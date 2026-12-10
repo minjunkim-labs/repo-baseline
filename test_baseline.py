@@ -1637,6 +1637,13 @@ class GradePathPropertyTests(unittest.TestCase):
         for path in rng_cases:
             self.assertFalse(self.is_doc(path), f"{why}: {path!r} graded 문서 (seed {self.SEED})")
 
+    def test_unsafe_path_part_is_refused_by_both_grades(self):  # §3: the same plain-path rule gates 문서 and the 쉬움 asset list
+        self.assertEqual(self.grade({"docs/a.md": b"x\n"})[0], "문서")
+        self.assertEqual(self.grade({"art/a.png": b"x\n"})[0], "쉬움")
+        for unsafe in ("a~1", ".x", "x.", "x ", "é"):
+            for path in (f"docs/{unsafe}/a.md", f"art/{unsafe}/a.png"):
+                self.assertNotIn(self.grade({path: b"x\n"})[0], ("문서", "쉬움"), path)
+
     def test_valid_paths_are_docs(self):  # keeps the other properties from holding only because nothing is ever 문서
         rng = random.Random(self.SEED)
         paths = {self.valid_doc(rng) for _ in range(12)}
