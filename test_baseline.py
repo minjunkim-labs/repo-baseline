@@ -3549,6 +3549,28 @@ class CrossReviewTests(unittest.TestCase):
         code, out = self.cross(gh, "codex")  # the order is claude, codex, gemini, cursor; the CLAUDE implementer skips claude
         self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
 
+    def test_gemini_answer_after_its_quota_warning_stays_failed_once_a_later_app_is_asked(self):
+        import baseline as b
+        bot = "gemini-code-assist[bot]"
+        warning = {"id": 4, "user": {"login": bot}, "created_at": self.ago(19), "body": "> [!WARNING]\n> You have reached your daily quota limit."}
+        mark = lambda cid, app, head, minutes: {"id": cid, "created_at": self.ago(minutes), "user": {"login": "owner"},  # noqa: E731
+                                                 "author_association": "OWNER", "body": f"x\n\n<!-- baseline:cross-review head={head} app={app} effort=- why=\"x\" -->"}
+        review = lambda head: {"id": 8, "commit_id": head, "user": {"login": bot, "type": "Bot"}, "state": "COMMENTED"}  # noqa: E731
+        gemini, cursor = mark(3, "gemini", HEAD, 20), mark(5, "cursor", HEAD, 5)  # answered 1 minute after the warning: inside CROSS_WAIT
+        self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning], [review(HEAD)]), set())  # no later app: the review wins
+        self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning, cursor], [review(HEAD)]), {"gemini"})
+        self.assertEqual(b.cross_counted(HEAD, {HEAD}, [gemini, warning, cursor], [review(HEAD)])[0], {"cursor": "표시 댓글 5"})
+        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
+        gh.extra["repos/o/r/issues/7/comments"], gh.extra["repos/o/r/pulls/7/reviews"] = [gemini, warning, cursor], [review(HEAD)]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertNotIn("둘 이상", out)
+        gh = self.earlier("gemini", 20, more=(warning, cursor))  # the ask sits on an earlier head, the later app on this one
+        gh.extra["repos/o/r/issues/7/comments"][-1] = mark(5, "cursor", HEAD, 5)
+        gh.extra["repos/o/r/pulls/7/reviews"] = [review(self.EARLY)]
+        code, out = self.run_cmd(gh, "review-status")
+        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
+        self.assertNotIn("둘 이상", out)
+
     def test_claude_state_comment_is_read_only_from_the_actions_bot(self):
         import baseline as b
 
