@@ -3,6 +3,7 @@ import ast
 import hashlib
 import json
 import os
+import random
 import re
 import shutil
 from pathlib import Path
@@ -1607,6 +1608,91 @@ def tagged_core(version, agents=None, profiles=None):
     consumer[".baseline/baseline.py"] = source
     consumer[".baseline/baseline.json"] = b.dump_json({"version": version, "profiles": profiles or [], "managed": managed})
     return remote, consumer, managed, source
+
+
+class GradePathPropertyTests(unittest.TestCase):
+    """POLICY §3 properties of the 문서 grade, checked over paths generated with a fixed seed (no dependencies)."""
+    SEED = 20261210
+    EXTS = (".md", ".rst", ".adoc")
+    WORDS = ("api", "guide", "intro", "notes", "design", "usage")  # plain folder and file stems, no special meaning in §3
+    NAMED = ("README", "CHANGELOG", "CONTRIBUTING")
+    preflight = PreflightTests.preflight
+    grade = PreflightTests.grade
+
+    def is_doc(self, *paths):
+        return self.grade({path: b"x\n" for path in paths})[0] == "문서"
+
+    def valid_doc(self, rng):
+        """A path in one of the places §3 lists."""
+        ext = rng.choice(self.EXTS)
+        folders = [rng.choice(self.WORDS) for _ in range(rng.randint(0, 2))]
+        place = rng.choice(("named", "changelog.d", "docs"))
+        if place == "named":
+            return "/".join(folders + [rng.choice(self.NAMED) + rng.choice(("", "-" + rng.choice(self.WORDS))) + ext])
+        if place == "changelog.d":
+            return f"changelog.d/{rng.choice(self.WORDS)}{ext}"
+        return "/".join(["docs"] + folders + [rng.choice(self.WORDS) + ext])
+
+    def assert_never_doc(self, rng_cases, why):
+        for path in rng_cases:
+            self.assertFalse(self.is_doc(path), f"{why}: {path!r} graded 문서 (seed {self.SEED})")
+
+    def test_valid_paths_are_docs(self):  # keeps the other properties from holding only because nothing is ever 문서
+        rng = random.Random(self.SEED)
+        paths = {self.valid_doc(rng) for _ in range(12)}
+        self.assertGreater(len(paths), 6)
+        for path in paths:
+            self.assertTrue(self.is_doc(path), f"{path!r} is a plain listed doc but not 문서 (seed {self.SEED})")
+        self.assertTrue(self.is_doc(*paths), f"{sorted(paths)!r} together are not 문서 (seed {self.SEED})")
+
+    def test_unsafe_path_parts_are_never_docs(self):
+        rng = random.Random(self.SEED)
+        mutations = (lambda s: "." + s, lambda s: s + ".", lambda s: s + " ", lambda s: s[:2] + "~" + s[2:],
+                     lambda s: s[:2] + "é" + s[2:], lambda s: s[:2] + "한" + s[2:])
+        cases = []
+        for i in range(18):  # each mutation three times, on a folder no other rule rejects (not docs/, the name or the extension)
+            word = rng.choice(self.WORDS)
+            parts = rng.choice((["docs", word, rng.choice(self.WORDS)], [word, "README"]))
+            free = parts.index(word)
+            parts[free] = mutations[i % len(mutations)](parts[free])
+            cases.append("/".join(parts) + rng.choice(self.EXTS))
+        self.assert_never_doc(cases, "a component starts with a dot, has ~, ends in a dot or space, or is not ASCII")
+
+    def test_grade_ignores_path_case(self):
+        rng = random.Random(self.SEED)
+        traps = ("docs/agents/a.md", "docs/agents/README.md", "prompts/a.md", "a/skills/README.md", "AGENTS.md", "docs/.x/a.md",
+                 "docs/a.txt", "src/run.py")
+        paths = [self.valid_doc(rng) for _ in range(5)] + list(traps)
+        for path in paths:
+            expected = self.is_doc(path)
+            for changed in (path.upper(), "".join(rng.choice((c.upper(), c.lower())) for c in path)):
+                self.assertEqual(self.is_doc(changed), expected, f"{path!r} vs {changed!r} (seed {self.SEED})")
+
+    def test_a_non_doc_file_keeps_any_set_from_being_docs(self):
+        rng = random.Random(self.SEED)
+        for _ in range(10):
+            paths = [self.valid_doc(rng) for _ in range(rng.randint(1, 3))]
+            paths.insert(rng.randint(0, len(paths)), rng.choice(("run.py", "src/run.py", "docs/run.py")))
+            self.assertFalse(self.is_doc(*paths), f"{paths!r} graded 문서 (seed {self.SEED})")
+
+    def test_prompts_and_skills_folders_are_never_docs(self):
+        rng = random.Random(self.SEED)
+        cases = []
+        for _ in range(14):
+            parts = self.valid_doc(rng).split("/")
+            folder = rng.choice(("prompts", "skills", "Prompts", "SKILLS"))
+            parts.insert(rng.randrange(len(parts)), folder)
+            cases.append("/".join(parts))
+        self.assert_never_doc(cases, "a prompts/ or skills/ folder at some depth")
+
+    def test_other_extensions_are_never_docs(self):
+        rng = random.Random(self.SEED)
+        cases = []
+        for _ in range(14):
+            path = self.valid_doc(rng)
+            stem = path[:path.rindex(".")]
+            cases.append(stem + rng.choice((".txt", ".mdx", ".markdown", ".py", ".md.bak", ".json", ".rst.txt", "")))
+        self.assert_never_doc(cases, "an extension other than .md, .rst, .adoc")
 
 
 class UpgradeTests(unittest.TestCase):
