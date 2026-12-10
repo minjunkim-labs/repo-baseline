@@ -4589,7 +4589,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         system.write_text("[url \"https://github.com/someone/\"]\n\tinsteadOf = https://github.com/acme/\n", encoding="utf-8")
         import baseline as b
         from unittest import mock
-        with mock.patch.dict(os.environ, {"GIT_CONFIG_SYSTEM": str(system)}):
+        with mock.patch.dict(os.environ, dict(self.CLEAN, GIT_CONFIG_SYSTEM=str(system)), clear=True):
             self.assertEqual(self.git("remote", "get-url", "origin", env={"GIT_CONFIG_SYSTEM": str(system)}),
                              "https://github.com/someone/app.git")  # the fixture: plain git reads it
             self.assertEqual(b.remote_repo(cwd=self.repo)[0], self.REPO)  # baseline.py does not, like the hook
