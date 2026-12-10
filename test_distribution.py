@@ -38,6 +38,12 @@ def fragment_problem(path):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_clone_tag_in_docs_is_current_version(self):
+        version = re.search(r'^VERSION = "([^"]+)"', (ROOT / "baseline.py").read_text(encoding="utf-8"), re.M).group(1)
+        for rel in ("docs/start.md", "prompts/setup.md"):
+            tags = re.findall(r"git clone --depth 1 --branch (v\S+) ", (ROOT / rel).read_text(encoding="utf-8"))
+            self.assertEqual(tags, [f"v{version}"], f"{rel}: the clone tag must equal VERSION (a release PR bumps both)")
+
     def test_skill_copies_are_the_upstream_files_the_lock_recorded(self):
         # skills/ holds external skills as upstream wrote them (skills-bump copies, nobody edits). The lock's `tree` is the
         # upstream hash, so a hand edit fails here even when someone also rewrites the MANAGED hashes.

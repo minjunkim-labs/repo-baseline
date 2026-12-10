@@ -1,0 +1,1 @@
+- 소비 레포가 옮길 일은 없다. `test_distribution.py`가 `docs/start.md`·`prompts/setup.md`의 clone 태그가 `baseline.py`의 `VERSION`과 같은지 검사한다. 릴리스 PR은 두 문서의 태그도 함께 올린다.
