@@ -7,3 +7,5 @@ The skills speak in terms of five canonical triage roles. This repo uses each ro
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the label above.
 
 If this repo uses a different label for a role, add a line `role -> label` below. A listed line wins over the name above.
+
+If a label is missing, create it with the role's name. Do not create a duplicate label under another name.
