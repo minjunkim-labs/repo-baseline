@@ -61,5 +61,5 @@ PR을 열면 [prompts/review.md](prompts/review.md)로 리뷰한다. 등급은 `
 
 ## 그 밖에
 
-- 비밀값은 이 저장소에 두지 않는다. 보안 문제 보고는 [SECURITY.md](SECURITY.md).
+- 비밀값은 이 저장소에 두지 않는다. 보안 문제 보고는 [SECURITY.md](SECURITY.md), 에이전트 사고가 났을 때 소유자가 따를 순서는 [docs/incident.md](docs/incident.md).
 - 변경 기록: 태그마다 [docs/releases/](docs/releases/), 지난 태그 뒤 PR마다 `changelog.d/`(태그를 내면 비운다), 2026-11-17 전은 [CHANGELOG.md](CHANGELOG.md). 재설계 전 기록은 [CHANGELOG-2026.md](https://github.com/minjunkim-labs/repo-baseline/blob/c3f6d569871f51b83c1405dee34db6850a0b30e3/docs/archive/CHANGELOG-2026.md)(지운 보관 문서의 마지막 판).
