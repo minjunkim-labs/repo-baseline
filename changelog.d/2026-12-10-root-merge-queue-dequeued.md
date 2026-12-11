@@ -1,1 +1,0 @@
-- 소비 레포에는 옮길 일이 없다. 이 저장소의 `.github/workflows/merge-queue-dequeued.yml`만 v2.11.1의 `github/merge-queue-dequeued.yml`로 맞췄다(v2.10.0 노트의 손 작업).
