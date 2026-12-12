@@ -1478,8 +1478,13 @@ class PreflightTests(unittest.TestCase):
 
     # upgrade exception
 
-    def upgrade(self, version=None, tag_core=None, extra=None, tag_version=None, status="ahead", modes=None):
-        """Base is this core; head is the core of a tag whose AGENTS.md block says `tag_core`."""
+    OLD_AGENT = ".claude/agents/old-agent.md"
+
+    def upgrade(self, version=None, tag_core=None, extra=None, tag_version=None, status="ahead", modes=None,
+                old_agent=None, tag_lists_agent=False, recorded=None):
+        """Base is this core; head is the core of a tag whose AGENTS.md block says `tag_core`.
+        With old_agent (its bytes), the base has OLD_AGENT recorded (as the sha256 of `recorded`,
+        default the same bytes) and the head has deleted it."""
         import baseline as b
         if version is None:  # the next patch, so the test keeps passing after each release bumps VERSION
             major, minor, patch = re.match(r"(\d+)\.(\d+)\.(\d+)", b.VERSION).groups()  # a -dev suffix is ignored
@@ -1493,6 +1498,16 @@ class PreflightTests(unittest.TestCase):
         head = dict(base, **{"AGENTS.md": agents, ".baseline/baseline.py": source.encode(),
                              ".baseline/baseline.json": b.dump_json({"version": version, "profiles": [],
                                                                      "managed": managed})})
+        if old_agent is not None:
+            spec = {"sha256": b.sha256(recorded or old_agent)}
+            old_json = json.loads(base[".baseline/baseline.json"])
+            old_json["managed"][self.OLD_AGENT] = spec
+            base = dict(base, **{self.OLD_AGENT: old_agent, ".baseline/baseline.json": b.dump_json(old_json)})
+            if tag_lists_agent:
+                source = source.replace("\nMANAGED = {\n", f'\nMANAGED = {{\n    "{self.OLD_AGENT}": {json.dumps(spec)},\n', 1)
+                head[".baseline/baseline.py"] = source.encode()
+                head[".baseline/baseline.json"] = b.dump_json(dict(json.loads(head[".baseline/baseline.json"]),
+                                                                  managed=dict(managed, **{self.OLD_AGENT: spec})))
         gh = FakeGitHub(base, dict(head, **(extra or {})))
         tag = "t" * 40
         gh.raw[(b.BASELINE_REPO, "baseline.py", tag)] = source.encode()
@@ -1518,6 +1533,15 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.upgrade(extra={"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})[0], "어려움")
         self.assertEqual(self.upgrade(extra={"assets/app.png.import": b"x\n"})[0], "어려움")
         self.assertEqual(self.upgrade(extra={".baseline/commands.json": b"{}\n"})[0], "어려움")
+
+    def test_upgrade_deleting_an_agent_copy_that_left_the_tag_is_easy(self):
+        old = b"old agent\n"
+        self.assertEqual(self.upgrade(old_agent=old)[0], "쉬움")
+        self.assertEqual(self.upgrade(old_agent=old, tag_lists_agent=True)[0], "어려움")  # the tag still lists it
+        self.assertEqual(self.upgrade(old_agent=old, extra={self.OLD_AGENT: b"mine\n"})[0], "어려움")  # kept, edited
+
+    def test_upgrade_deleting_an_agent_copy_edited_in_the_base_is_hard(self):
+        self.assertEqual(self.upgrade(old_agent=b"mine\n", recorded=b"old agent\n")[0], "어려움")
 
     def test_upgrade_with_a_workflow_is_hard(self):
         grade, reasons = self.upgrade(extra={".github/workflows/ci.yml": (ROOT / "github/ci.yml").read_bytes()})

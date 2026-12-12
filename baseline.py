@@ -1748,6 +1748,10 @@ def upgrade_problem(paths, old, new, repo=None):
         elif data is None and path.startswith(SKILLS):
             name = path[len(SKILLS):].split("/")[0]
             same = name in skill_names and path not in managed
+        elif data is None and path.startswith(AGENT_COPIES):  # upgrade deletes only the recorded bytes
+            old_spec = old_managed.get(path)
+            same = (path not in managed and old(path) is not None and isinstance(old_spec, dict)
+                    and old_spec.get("sha256") == sha256(old(path)))
         elif WORKFLOW_PATH.fullmatch(path):  # upgrade may swap it for the tag's, but a workflow is the owner's to merge
             return f"{path}: workflow는 upgrade 예외에 들지 않는다. 소유자가 병합한다"
         else:
