@@ -52,7 +52,7 @@
 ## 4. 판 올리기
 
 1. `.baseline/baseline.json`의 `version`을 적어 둔다.
-2. `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`(로그인된 `gh`가 필요하다. repo-baseline을 `gh`로 읽지 못하면 익명 `git`으로 대신 읽는다(v2.8.4부터)). 관리 블록을 고쳐 두었으면 도구가 diff를 출력하고 멈춘다. 그때는 diff를 보고하고, 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다. ops를 켰으면 도구가 `docs/agents/ops.md`를 새 판의 문구로 다시 쓰고 `뺀 도구:` 줄은 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. 그때는 `check`를 통과하게 고친 뒤 다시 돌린다.
+2. `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`(로그인된 `gh`가 필요하다. repo-baseline을 `gh`로 읽지 못하면 익명 `git`으로 대신 읽는다(v2.8.4부터)). 관리 블록을 고쳐 두었으면 도구가 diff를 출력하고 멈춘다. 그때는 diff를 보고하고, 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다. ops를 켰으면 도구가 `docs/agents/ops.md`를 새 판의 문구로 다시 쓰고 `뺀 도구:` 줄은 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. 그때는 `check`를 통과하게 고친 뒤 다시 돌린다. github 프로필의 workflow 사본은 지금 판의 원본과 같을 때만 새 판으로 바뀐다. 도구가 그대로 둔 사본의 이름을 출력하면 보고에 적는다. workflow가 바뀐 PR은 어려움이라 소유자가 병합한다.
 3. 1번 판과 새 판 사이 태그의 `docs/releases/v*.md`에서 소비 레포가 손으로 옮길 일을 한다.
 4. `check`가 `.claude/settings.json`을 지적하면 `python3 -I .baseline/baseline.py fix-settings`를 돌리고 diff를 보고에 붙인다.
 

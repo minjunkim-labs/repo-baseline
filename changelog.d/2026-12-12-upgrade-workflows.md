@@ -1,0 +1,1 @@
+- `upgrade`가 github 프로필의 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`claude-review.yml`)이 지금 판의 원본과 같으면 새 판으로 바꾼다. 이 판으로 올리는 upgrade는 아직 옛 사본이 돌리므로 workflow를 지금처럼 손으로 복사한다. 다음 판부터 자동이고, 그때 workflow가 바뀌면 그 upgrade PR은 어려움이라 소유자가 병합한다.
