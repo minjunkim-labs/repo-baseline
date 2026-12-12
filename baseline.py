@@ -304,7 +304,7 @@ WORKFLOWS = {
     ".github/workflows/enqueue.yml": "a18a52b1656853f6867977bbbeec62060817fc59534fb0fa9b9b04c05c05b59a",
     ".github/workflows/merge-queue-dequeued.yml": "dca6ba80029981e7180476b2b35a22b46dce3f3834f2480496ecc47afbe365b6",
 }
-SKILLS =".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
+SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.
 AGENTS_SKILLS = ".agents/skills"
 AGENTS_LINK = "../.claude/skills"
