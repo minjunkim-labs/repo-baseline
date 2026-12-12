@@ -112,7 +112,7 @@ class InitCheckTests(unittest.TestCase):
         self.assertIn(".claude/skills/tdd/SKILL.md", skills)
         self.assertEqual([rel for rel in written if rel not in skills], [
             ".baseline/baseline.json", ".baseline/baseline.py", ".baseline/commands.json",
-            ".claude/agents/comment-sicko.md", ".claude/hooks/allow_enqueue.py", ".claude/hooks/check.py", ".claude/settings.json",
+            ".claude/hooks/allow_enqueue.py", ".claude/hooks/check.py", ".claude/settings.json",
             ".gitattributes", ".github/pull_request_template.md", ".gitignore", ".mise.toml", "AGENTS.md", "CLAUDE.md",
             "REVIEW.md",
             "docs/agents/LICENSE", "docs/agents/domain.md", "docs/agents/issue-tracker.md",
@@ -176,7 +176,8 @@ class InitCheckTests(unittest.TestCase):
     def test_git_diff_check_ignores_skill_copies(self):
         # upstream skills may end in a blank line; core .gitattributes keeps `git diff --check` quiet there (#280)
         self.init()
-        self.assertTrue((self.repo / ".claude/skills/automate-me/SKILL.md").read_bytes().endswith(b"\n\n"))
+        (self.repo / ".claude/skills/mine").mkdir()
+        (self.repo / ".claude/skills/mine/SKILL.md").write_text("mine\n\n", encoding="utf-8")
         git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True)  # noqa: E731
         if not (self.repo / ".git").exists():
             git("init", "-q")
@@ -362,13 +363,11 @@ class InitCheckTests(unittest.TestCase):
         (self.repo / ".claude/skills/tdd/extra.md").write_text("x\n", encoding="utf-8")
         self.assertCheck(1, ".claude/skills/tdd/extra.md: 이 판의 스킬 사본에 없는 파일이다")
 
-    def test_an_agent_copy_is_managed_and_a_project_agent_passes(self):
+    def test_a_project_agent_passes(self):
         self.init()
+        (self.repo / ".claude/agents").mkdir(exist_ok=True)
         (self.repo / ".claude/agents/mine.md").write_text("mine\n", encoding="utf-8")
         self.assertCheck(0)
-        with (self.repo / ".claude/agents/comment-sicko.md").open("a", encoding="utf-8") as f:
-            f.write("x\n")
-        self.assertCheck(1, ".claude/agents/comment-sicko.md: 파일이 이 판과 다르다")
 
     def test_a_linked_skill_copy_fails_without_walking_the_link(self):
         self.init()
