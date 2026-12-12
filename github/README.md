@@ -15,6 +15,8 @@
 | `.coderabbit.yaml` | 아래 「CodeRabbit 설정」 |
 | `.gemini/config.yaml` | 아래 「Gemini Code Assist 설정」 |
 
+`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`claude-review.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. workflow가 바뀐 upgrade PR은 어려움이고 소유자가 병합한다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 쉬움이다.
+
 ## 클라우드에서 큐에 넣기
 
 Claude Code 클라우드의 프록시는 GitHub GraphQL을 막아서 `enqueue`가 큐에 넣을 수 없다. [enqueue.yml](enqueue.yml)을 복사해 두면 클라우드의 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`가 GitHub 쪽에서 같은 일을 하게 한다. 로컬에서는 이 workflow가 필요 없다.
