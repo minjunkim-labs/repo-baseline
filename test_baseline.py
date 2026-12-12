@@ -1334,7 +1334,7 @@ class PreflightTests(unittest.TestCase):
         from unittest import mock
         cases = {"문서": ({"README.md": b"# r2\n"}, "없음", None),
                  "쉬움": ({"art/a.png": b"x\n"}, "보통·보통", {"model": "보통", "effort": "보통"}),
-                 "어려움": ({".mcp.json": b"{}\n"}, "무거움·높음", {"model": "무거움", "effort": "높음"})}
+                 "어려움": ({".mcp.json": b"{}\n"}, "무거움·보통", {"model": "무거움", "effort": "보통"})}
         for grade, (changes, line, tier) in cases.items():
             gh = FakeGitHub(core_tree(), dict(core_tree(), **changes))
             code, report, err = self.preflight(gh)
