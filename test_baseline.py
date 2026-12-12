@@ -1481,7 +1481,7 @@ class PreflightTests(unittest.TestCase):
     OLD_AGENT = ".claude/agents/old-agent.md"
 
     def upgrade(self, version=None, tag_core=None, extra=None, tag_version=None, status="ahead", modes=None,
-                old_agent=None, tag_lists_agent=False, recorded=None):
+                old_agent=None, tag_lists_agent=False, recorded=None, old_agent_is_link=False):
         """Base is this core; head is the core of a tag whose AGENTS.md block says `tag_core`.
         With old_agent (its bytes), the base has OLD_AGENT recorded (as the sha256 of `recorded`,
         default the same bytes) and the head has deleted it."""
@@ -1514,8 +1514,12 @@ class PreflightTests(unittest.TestCase):
         gh.extra[f"repos/{b.BASELINE_REPO}/git/ref/tags/v{version}"] = {"object": {"type": "commit", "sha": tag}}
         gh.extra[f"repos/{b.BASELINE_REPO}/compare/{tag}...main"] = {"status": status}
         gh.modes.update(modes or {})
+        if old_agent_is_link:
+            gh.base_modes[self.OLD_AGENT] = "120000"
         code, report, err = self.preflight(gh)
         self.assertEqual(code, 0, err)
+        if old_agent_is_link:
+            self.assertEqual(gh.calls_to(f"repos/o/r/contents/{self.OLD_AGENT}"), 0)
         return report["grade"], report["reasons"]
 
     def test_upgrade_with_the_tag_bytes_is_easy(self):
@@ -1537,11 +1541,18 @@ class PreflightTests(unittest.TestCase):
     def test_upgrade_deleting_an_agent_copy_that_left_the_tag_is_easy(self):
         old = b"old agent\n"
         self.assertEqual(self.upgrade(old_agent=old)[0], "쉬움")
-        self.assertEqual(self.upgrade(old_agent=old, tag_lists_agent=True)[0], "어려움")  # the tag still lists it
+        grade, reasons = self.upgrade(old_agent=old, tag_lists_agent=True)
+        self.assertEqual(grade, "어려움")
+        self.assertTrue(any(reason.startswith(f"upgrade 예외 아님: {self.OLD_AGENT}:") for reason in reasons))
         self.assertEqual(self.upgrade(old_agent=old, extra={self.OLD_AGENT: b"mine\n"})[0], "어려움")  # kept, edited
 
     def test_upgrade_deleting_an_agent_copy_edited_in_the_base_is_hard(self):
         self.assertEqual(self.upgrade(old_agent=b"mine\n", recorded=b"old agent\n")[0], "어려움")
+
+    def test_upgrade_does_not_read_a_deleted_agent_symlink(self):
+        grade, reasons = self.upgrade(old_agent=b"old agent\n", old_agent_is_link=True)
+        self.assertEqual(grade, "어려움")
+        self.assertIn(f"symlink·submodule: {self.OLD_AGENT}", reasons)
 
     def test_upgrade_with_a_workflow_is_hard(self):
         grade, reasons = self.upgrade(extra={".github/workflows/ci.yml": (ROOT / "github/ci.yml").read_bytes()})

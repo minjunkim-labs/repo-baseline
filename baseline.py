@@ -1750,8 +1750,9 @@ def upgrade_problem(paths, old, new, repo=None):
             same = name in skill_names and path not in managed
         elif data is None and path.startswith(AGENT_COPIES):  # upgrade deletes only the recorded bytes
             old_spec = old_managed.get(path)
-            same = (path not in managed and old(path) is not None and isinstance(old_spec, dict)
-                    and old_spec.get("sha256") == sha256(old(path)))
+            old_hash = old_spec.get("sha256") if isinstance(old_spec, dict) else None
+            old_data = old(path) if path not in managed and isinstance(old_hash, str) else None
+            same = old_data is not None and sha256(old_data) == old_hash
         elif WORKFLOW_PATH.fullmatch(path):  # upgrade may swap it for the tag's, but a workflow is the owner's to merge
             return f"{path}: workflow는 upgrade 예외에 들지 않는다. 소유자가 병합한다"
         else:
@@ -1917,7 +1918,7 @@ def preflight(repo, number, remote):
         if "REVIEW.md" in paths and set(patterns) - set(sensitive_patterns(new("REVIEW.md"))):
             reasons.append("「민감한 파일」 경로를 지웠다: REVIEW.md")
         exceptions = []
-        if reasons and ".baseline/baseline.json" in paths:
+        if reasons and not links and ".baseline/baseline.json" in paths:
             exceptions.append(("upgrade", upgrade_problem(paths, old, new, repo)))
         if reasons and pr["user"]["login"] == BOT:
             exceptions.append(("Dependabot", dependabot_problem(repo, pr, fork, files)))
