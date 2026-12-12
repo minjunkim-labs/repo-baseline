@@ -1651,22 +1651,23 @@ def upgrade(root, tag_name):
                 path.unlink()
             elif path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
+    if link == "missing":
+        make_agents_link(root)
+        print(f"upgrade: {AGENTS_SKILLS} -> {AGENTS_LINK}")
     for rel in stale_agents:  # an agent copy that left the managed list: delete it only while it is the recorded bytes
         if not (root / rel).exists():
             continue
         want = recorded["managed"][rel].get("sha256") if isinstance(recorded["managed"][rel], dict) else None
         try:
             same = want is not None and sha256(read_file(root, rel)) == want
-        except OSError:
-            same = False
+        except OSError as error:
+            print(f"upgrade: {rel}: 그대로 둔다: {error}", file=sys.stderr)
+            continue
         if same:
             (root / rel).unlink()
             print(f"upgrade: {rel} 삭제")
         else:
             print(f"upgrade: {rel}: 관리 목록에서 빠졌지만 고쳐져 있어 그대로 둔다. 손으로 지운다", file=sys.stderr)
-    if link == "missing":
-        make_agents_link(root)
-        print(f"upgrade: {AGENTS_SKILLS} -> {AGENTS_LINK}")
     # After every other write, so a failure does not record a version the tree does not match.
     path = root / ".baseline/baseline.json"
     path.parent.mkdir(parents=True, exist_ok=True)

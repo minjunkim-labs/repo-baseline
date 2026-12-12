@@ -1861,6 +1861,8 @@ class UpgradeTests(unittest.TestCase):
 
     def test_upgrade_stops_before_any_write_over_a_linked_agent_copy(self):
         self.record_agent(self.AGENT_BYTES)
+        manifest = self.repo / ".baseline/baseline.json"
+        before = manifest.read_bytes()
         (self.repo / self.AGENT).unlink()
         (self.repo / "elsewhere.md").write_bytes(self.AGENT_BYTES)
         (self.repo / self.AGENT).symlink_to("../../elsewhere.md")
@@ -1868,6 +1870,28 @@ class UpgradeTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("symlink는 따라가지 않는다", out)
         self.assertEqual((self.repo / "AGENTS.md").read_bytes(), self.base["AGENTS.md"])
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.base[".baseline/baseline.py"])
+        self.assertEqual(manifest.read_bytes(), before)
+
+    def test_upgrade_keeps_a_stale_agent_copy_if_creating_the_skills_link_fails(self):
+        self.record_agent(self.AGENT_BYTES)
+        manifest = self.repo / ".baseline/baseline.json"
+        before = manifest.read_bytes()
+        (self.repo / ".agents").write_text("not a directory")
+        code, out = self.run_upgrade()
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual((self.repo / self.AGENT).read_bytes(), self.AGENT_BYTES)
+        self.assertEqual(manifest.read_bytes(), before)
+
+    def test_upgrade_reports_a_read_failure_for_a_stale_agent_copy(self):
+        self.record_agent(self.AGENT_BYTES)
+        path = self.repo / self.AGENT
+        path.unlink()
+        path.mkdir()
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(path.is_dir())
+        self.assertIn(f"upgrade: {self.AGENT}: 그대로 둔다: 없거나 일반 파일이 아니다", out)
 
     def test_upgrade_adds_the_agents_skills_link(self):
         code, out = self.run_upgrade()
