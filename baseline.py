@@ -346,7 +346,7 @@ MANIFESTS = {
 # enqueue
 GRADES = ("문서", "쉬움", "어려움")
 # POLICY §3: the reviewer's model tier and effort per grade. Never model names (ADR 0002).
-REVIEW_TIERS = {"문서": None, "쉬움": {"model": "보통", "effort": "보통"}, "어려움": {"model": "무거움", "effort": "높음"}}
+REVIEW_TIERS = {"문서": None, "쉬움": {"model": "보통", "effort": "보통"}, "어려움": {"model": "무거움", "effort": "보통"}}
 STANDING = "- 상시 지시:"
 STANDING_COMMAND = "`python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
