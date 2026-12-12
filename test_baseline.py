@@ -1478,8 +1478,13 @@ class PreflightTests(unittest.TestCase):
 
     # upgrade exception
 
-    def upgrade(self, version=None, tag_core=None, extra=None, tag_version=None, status="ahead", modes=None):
-        """Base is this core; head is the core of a tag whose AGENTS.md block says `tag_core`."""
+    OLD_AGENT = ".claude/agents/old-agent.md"
+
+    def upgrade(self, version=None, tag_core=None, extra=None, tag_version=None, status="ahead", modes=None,
+                old_agent=None, tag_lists_agent=False, recorded=None, old_agent_is_link=False):
+        """Base is this core; head is the core of a tag whose AGENTS.md block says `tag_core`.
+        With old_agent (its bytes), the base has OLD_AGENT recorded (as the sha256 of `recorded`,
+        default the same bytes) and the head has deleted it."""
         import baseline as b
         if version is None:  # the next patch, so the test keeps passing after each release bumps VERSION
             major, minor, patch = re.match(r"(\d+)\.(\d+)\.(\d+)", b.VERSION).groups()  # a -dev suffix is ignored
@@ -1493,14 +1498,28 @@ class PreflightTests(unittest.TestCase):
         head = dict(base, **{"AGENTS.md": agents, ".baseline/baseline.py": source.encode(),
                              ".baseline/baseline.json": b.dump_json({"version": version, "profiles": [],
                                                                      "managed": managed})})
+        if old_agent is not None:
+            spec = {"sha256": b.sha256(recorded or old_agent)}
+            old_json = json.loads(base[".baseline/baseline.json"])
+            old_json["managed"][self.OLD_AGENT] = spec
+            base = dict(base, **{self.OLD_AGENT: old_agent, ".baseline/baseline.json": b.dump_json(old_json)})
+            if tag_lists_agent:
+                source = source.replace("\nMANAGED = {\n", f'\nMANAGED = {{\n    "{self.OLD_AGENT}": {json.dumps(spec)},\n', 1)
+                head[".baseline/baseline.py"] = source.encode()
+                head[".baseline/baseline.json"] = b.dump_json(dict(json.loads(head[".baseline/baseline.json"]),
+                                                                  managed=dict(managed, **{self.OLD_AGENT: spec})))
         gh = FakeGitHub(base, dict(head, **(extra or {})))
         tag = "t" * 40
         gh.raw[(b.BASELINE_REPO, "baseline.py", tag)] = source.encode()
         gh.extra[f"repos/{b.BASELINE_REPO}/git/ref/tags/v{version}"] = {"object": {"type": "commit", "sha": tag}}
         gh.extra[f"repos/{b.BASELINE_REPO}/compare/{tag}...main"] = {"status": status}
         gh.modes.update(modes or {})
+        if old_agent_is_link:
+            gh.base_modes[self.OLD_AGENT] = "120000"
         code, report, err = self.preflight(gh)
         self.assertEqual(code, 0, err)
+        if old_agent_is_link:
+            self.assertEqual(gh.calls_to(f"repos/o/r/contents/{self.OLD_AGENT}"), 0)
         return report["grade"], report["reasons"]
 
     def test_upgrade_with_the_tag_bytes_is_easy(self):
@@ -1518,6 +1537,22 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.upgrade(extra={"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})[0], "어려움")
         self.assertEqual(self.upgrade(extra={"assets/app.png.import": b"x\n"})[0], "어려움")
         self.assertEqual(self.upgrade(extra={".baseline/commands.json": b"{}\n"})[0], "어려움")
+
+    def test_upgrade_deleting_an_agent_copy_that_left_the_tag_is_easy(self):
+        old = b"old agent\n"
+        self.assertEqual(self.upgrade(old_agent=old)[0], "쉬움")
+        grade, reasons = self.upgrade(old_agent=old, tag_lists_agent=True)
+        self.assertEqual(grade, "어려움")
+        self.assertTrue(any(reason.startswith(f"upgrade 예외 아님: {self.OLD_AGENT}:") for reason in reasons))
+        self.assertEqual(self.upgrade(old_agent=old, extra={self.OLD_AGENT: b"mine\n"})[0], "어려움")  # kept, edited
+
+    def test_upgrade_deleting_an_agent_copy_edited_in_the_base_is_hard(self):
+        self.assertEqual(self.upgrade(old_agent=b"mine\n", recorded=b"old agent\n")[0], "어려움")
+
+    def test_upgrade_does_not_read_a_deleted_agent_symlink(self):
+        grade, reasons = self.upgrade(old_agent=b"old agent\n", old_agent_is_link=True)
+        self.assertEqual(grade, "어려움")
+        self.assertIn(f"symlink·submodule: {self.OLD_AGENT}", reasons)
 
     def test_upgrade_with_a_workflow_is_hard(self):
         grade, reasons = self.upgrade(extra={".github/workflows/ci.yml": (ROOT / "github/ci.yml").read_bytes()})
@@ -1817,6 +1852,81 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertFalse((self.repo / ".github/workflows").exists())
         self.assertNotIn(self.FLOW, out)
+
+    AGENT = ".claude/agents/old-agent.md"
+    AGENT_BYTES = b"old agent\n"
+
+    def record_agent(self, local, in_tag=False):
+        """Record AGENT in the consumer's baseline.json and write `local`; with in_tag, the v2.0.1 tag still lists it."""
+        b = self.b
+        spec = {"sha256": b.sha256(self.AGENT_BYTES)}
+        path = self.repo / ".baseline/baseline.json"
+        recorded = json.loads(path.read_bytes())
+        recorded["managed"][self.AGENT] = spec
+        path.write_bytes(b.dump_json(recorded))
+        (self.repo / self.AGENT).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / self.AGENT).write_bytes(local)
+        if in_tag:
+            self.after_source = self.after_source.replace(
+                b"\nMANAGED = {\n", f'\nMANAGED = {{\n    "{self.AGENT}": {{"sha256": "{spec["sha256"]}"}},\n'.encode(), 1)
+            self.gh.raw[(b.BASELINE_REPO, "baseline.py", self.sha)] = self.after_source
+            self.gh.raw[(b.BASELINE_REPO, b.repo_rel(self.AGENT), self.sha)] = self.AGENT_BYTES
+
+    def test_upgrade_deletes_an_unedited_agent_copy_that_left_the_tag(self):
+        self.record_agent(self.AGENT_BYTES)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.repo / self.AGENT).exists())
+        self.assertIn(f"upgrade: {self.AGENT} 삭제\n", out)
+        self.assertNotIn(self.AGENT, json.loads((self.repo / ".baseline/baseline.json").read_bytes())["managed"])
+
+    def test_upgrade_leaves_an_edited_agent_copy_that_left_the_tag_and_names_it(self):
+        self.record_agent(self.AGENT_BYTES + b"mine\n")
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.AGENT).read_bytes(), self.AGENT_BYTES + b"mine\n")
+        self.assertIn(f"upgrade: {self.AGENT}: 관리 목록에서 빠졌지만 고쳐져 있어 그대로 둔다. 손으로 지운다", out)
+
+    def test_upgrade_keeps_an_agent_copy_the_tag_still_lists(self):
+        self.record_agent(self.AGENT_BYTES, in_tag=True)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.AGENT).read_bytes(), self.AGENT_BYTES)
+        self.assertNotIn("삭제", out)
+
+    def test_upgrade_stops_before_any_write_over_a_linked_agent_copy(self):
+        self.record_agent(self.AGENT_BYTES)
+        manifest = self.repo / ".baseline/baseline.json"
+        before = manifest.read_bytes()
+        (self.repo / self.AGENT).unlink()
+        (self.repo / "elsewhere.md").write_bytes(self.AGENT_BYTES)
+        (self.repo / self.AGENT).symlink_to("../../elsewhere.md")
+        code, out = self.run_upgrade()
+        self.assertNotEqual(code, 0)
+        self.assertIn("symlink는 따라가지 않는다", out)
+        self.assertEqual((self.repo / "AGENTS.md").read_bytes(), self.base["AGENTS.md"])
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.base[".baseline/baseline.py"])
+        self.assertEqual(manifest.read_bytes(), before)
+
+    def test_upgrade_keeps_a_stale_agent_copy_if_creating_the_skills_link_fails(self):
+        self.record_agent(self.AGENT_BYTES)
+        manifest = self.repo / ".baseline/baseline.json"
+        before = manifest.read_bytes()
+        (self.repo / ".agents").write_text("not a directory")
+        code, out = self.run_upgrade()
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual((self.repo / self.AGENT).read_bytes(), self.AGENT_BYTES)
+        self.assertEqual(manifest.read_bytes(), before)
+
+    def test_upgrade_reports_a_read_failure_for_a_stale_agent_copy(self):
+        self.record_agent(self.AGENT_BYTES)
+        path = self.repo / self.AGENT
+        path.unlink()
+        path.mkdir()
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertTrue(path.is_dir())
+        self.assertIn(f"upgrade: {self.AGENT}: 그대로 둔다: 없거나 일반 파일이 아니다", out)
 
     def test_upgrade_adds_the_agents_skills_link(self):
         code, out = self.run_upgrade()

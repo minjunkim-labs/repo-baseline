@@ -1496,6 +1496,7 @@ def cmd_fix_settings(args):
 
 def upgrade(root, tag_name):
     """Replace managed blocks, managed files and skill copies with the tag's bytes; refresh baseline.json.
+    Skill files and unedited agent copies that left the managed list are deleted.
     With the ops profile, docs/agents/ops.md takes the tag's wording and keeps its `뺀 도구:` lines."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag_name or "")
     if not match:
@@ -1618,8 +1619,9 @@ def upgrade(root, tag_name):
     touch_settings = (root / settings).exists() or linked(root, settings)
     skill_names = sorted({rel[len(SKILLS):].split("/")[0]
                           for rel in list(managed) + list(recorded["managed"]) if rel.startswith(SKILLS)})
+    stale_agents = sorted(rel for rel in recorded["managed"] if rel.startswith(AGENT_COPIES) and rel not in managed)
     targets = (list(writes) + [".baseline/baseline.json"] + ([settings] if touch_settings else [])
-               + [SKILLS + name for name in skill_names])
+               + [SKILLS + name for name in skill_names] + stale_agents)
     links = [rel for rel in targets if linked(root, rel)]
     if links:
         raise OSError("symlink는 따라가지 않는다: " + ", ".join(links))
@@ -1652,6 +1654,20 @@ def upgrade(root, tag_name):
     if link == "missing":
         make_agents_link(root)
         print(f"upgrade: {AGENTS_SKILLS} -> {AGENTS_LINK}")
+    for rel in stale_agents:  # an agent copy that left the managed list: delete it only while it is the recorded bytes
+        if not (root / rel).exists():
+            continue
+        want = recorded["managed"][rel].get("sha256") if isinstance(recorded["managed"][rel], dict) else None
+        try:
+            same = want is not None and sha256(read_file(root, rel)) == want
+        except OSError as error:
+            print(f"upgrade: {rel}: 그대로 둔다: {error}", file=sys.stderr)
+            continue
+        if same:
+            (root / rel).unlink()
+            print(f"upgrade: {rel} 삭제")
+        else:
+            print(f"upgrade: {rel}: 관리 목록에서 빠졌지만 고쳐져 있어 그대로 둔다. 손으로 지운다", file=sys.stderr)
     # After every other write, so a failure does not record a version the tree does not match.
     path = root / ".baseline/baseline.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1732,6 +1748,11 @@ def upgrade_problem(paths, old, new, repo=None):
         elif data is None and path.startswith(SKILLS):
             name = path[len(SKILLS):].split("/")[0]
             same = name in skill_names and path not in managed
+        elif data is None and path.startswith(AGENT_COPIES):  # upgrade deletes only the recorded bytes
+            old_spec = old_managed.get(path)
+            old_hash = old_spec.get("sha256") if isinstance(old_spec, dict) else None
+            old_data = old(path) if path not in managed and isinstance(old_hash, str) else None
+            same = old_data is not None and sha256(old_data) == old_hash
         elif WORKFLOW_PATH.fullmatch(path):  # upgrade may swap it for the tag's, but a workflow is the owner's to merge
             return f"{path}: workflow는 upgrade 예외에 들지 않는다. 소유자가 병합한다"
         else:
@@ -1897,7 +1918,7 @@ def preflight(repo, number, remote):
         if "REVIEW.md" in paths and set(patterns) - set(sensitive_patterns(new("REVIEW.md"))):
             reasons.append("「민감한 파일」 경로를 지웠다: REVIEW.md")
         exceptions = []
-        if reasons and ".baseline/baseline.json" in paths:
+        if reasons and not links and ".baseline/baseline.json" in paths:
             exceptions.append(("upgrade", upgrade_problem(paths, old, new, repo)))
         if reasons and pr["user"]["login"] == BOT:
             exceptions.append(("Dependabot", dependabot_problem(repo, pr, fork, files)))
