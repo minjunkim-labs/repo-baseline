@@ -1818,6 +1818,57 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse((self.repo / ".github/workflows").exists())
         self.assertNotIn(self.FLOW, out)
 
+    AGENT = ".claude/agents/old-agent.md"
+    AGENT_BYTES = b"old agent\n"
+
+    def record_agent(self, local, in_tag=False):
+        """Record AGENT in the consumer's baseline.json and write `local`; with in_tag, the v2.0.1 tag still lists it."""
+        b = self.b
+        spec = {"sha256": b.sha256(self.AGENT_BYTES)}
+        path = self.repo / ".baseline/baseline.json"
+        recorded = json.loads(path.read_bytes())
+        recorded["managed"][self.AGENT] = spec
+        path.write_bytes(b.dump_json(recorded))
+        (self.repo / self.AGENT).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / self.AGENT).write_bytes(local)
+        if in_tag:
+            self.after_source = self.after_source.replace(
+                b"\nMANAGED = {\n", f'\nMANAGED = {{\n    "{self.AGENT}": {{"sha256": "{spec["sha256"]}"}},\n'.encode(), 1)
+            self.gh.raw[(b.BASELINE_REPO, "baseline.py", self.sha)] = self.after_source
+            self.gh.raw[(b.BASELINE_REPO, b.repo_rel(self.AGENT), self.sha)] = self.AGENT_BYTES
+
+    def test_upgrade_deletes_an_unedited_agent_copy_that_left_the_tag(self):
+        self.record_agent(self.AGENT_BYTES)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.repo / self.AGENT).exists())
+        self.assertIn(f"upgrade: {self.AGENT} 삭제\n", out)
+        self.assertNotIn(self.AGENT, json.loads((self.repo / ".baseline/baseline.json").read_bytes())["managed"])
+
+    def test_upgrade_leaves_an_edited_agent_copy_that_left_the_tag_and_names_it(self):
+        self.record_agent(self.AGENT_BYTES + b"mine\n")
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.AGENT).read_bytes(), self.AGENT_BYTES + b"mine\n")
+        self.assertIn(f"upgrade: {self.AGENT}: 관리 목록에서 빠졌지만 고쳐져 있어 그대로 둔다. 손으로 지운다", out)
+
+    def test_upgrade_keeps_an_agent_copy_the_tag_still_lists(self):
+        self.record_agent(self.AGENT_BYTES, in_tag=True)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.AGENT).read_bytes(), self.AGENT_BYTES)
+        self.assertNotIn("삭제", out)
+
+    def test_upgrade_stops_before_any_write_over_a_linked_agent_copy(self):
+        self.record_agent(self.AGENT_BYTES)
+        (self.repo / self.AGENT).unlink()
+        (self.repo / "elsewhere.md").write_bytes(self.AGENT_BYTES)
+        (self.repo / self.AGENT).symlink_to("../../elsewhere.md")
+        code, out = self.run_upgrade()
+        self.assertNotEqual(code, 0)
+        self.assertIn("symlink는 따라가지 않는다", out)
+        self.assertEqual((self.repo / "AGENTS.md").read_bytes(), self.base["AGENTS.md"])
+
     def test_upgrade_adds_the_agents_skills_link(self):
         code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)

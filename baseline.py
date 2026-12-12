@@ -1496,6 +1496,7 @@ def cmd_fix_settings(args):
 
 def upgrade(root, tag_name):
     """Replace managed blocks, managed files and skill copies with the tag's bytes; refresh baseline.json.
+    Skill files and unedited agent copies that left the managed list are deleted.
     With the ops profile, docs/agents/ops.md takes the tag's wording and keeps its `뺀 도구:` lines."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag_name or "")
     if not match:
@@ -1618,8 +1619,9 @@ def upgrade(root, tag_name):
     touch_settings = (root / settings).exists() or linked(root, settings)
     skill_names = sorted({rel[len(SKILLS):].split("/")[0]
                           for rel in list(managed) + list(recorded["managed"]) if rel.startswith(SKILLS)})
+    stale_agents = sorted(rel for rel in recorded["managed"] if rel.startswith(AGENT_COPIES) and rel not in managed)
     targets = (list(writes) + [".baseline/baseline.json"] + ([settings] if touch_settings else [])
-               + [SKILLS + name for name in skill_names])
+               + [SKILLS + name for name in skill_names] + stale_agents)
     links = [rel for rel in targets if linked(root, rel)]
     if links:
         raise OSError("symlink는 따라가지 않는다: " + ", ".join(links))
@@ -1649,6 +1651,19 @@ def upgrade(root, tag_name):
                 path.unlink()
             elif path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
+    for rel in stale_agents:  # an agent copy that left the managed list: delete it only while it is the recorded bytes
+        if not (root / rel).exists():
+            continue
+        want = recorded["managed"][rel].get("sha256") if isinstance(recorded["managed"][rel], dict) else None
+        try:
+            same = want is not None and sha256(read_file(root, rel)) == want
+        except OSError:
+            same = False
+        if same:
+            (root / rel).unlink()
+            print(f"upgrade: {rel} 삭제")
+        else:
+            print(f"upgrade: {rel}: 관리 목록에서 빠졌지만 고쳐져 있어 그대로 둔다. 손으로 지운다", file=sys.stderr)
     if link == "missing":
         make_agents_link(root)
         print(f"upgrade: {AGENTS_SKILLS} -> {AGENTS_LINK}")
