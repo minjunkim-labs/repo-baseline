@@ -19,7 +19,7 @@
 | --- | --- |
 | `init <경로>` | 빈 저장소에 코어를 복사하고 `.gitignore`에 비밀값 줄을 더한다. 코어 파일이 하나라도 있으면 아무것도 쓰지 않고 `migrate`를 가리킨다 |
 | `migrate <경로> [--apply]` | 기존 저장소의 충돌(막힘·확인), 쓸 계획, `commands.json` 초안을 출력한다. 막힘이 없을 때만 `--apply`가 쓴다 |
-| `upgrade <태그>` | 관리 블록·관리 파일·`.gitattributes` 맨 앞 줄·스킬 사본을 그 태그 판으로 바꾼다. `.claude/settings.json`은 `fix-settings`와 같이 고친다. ops 프로필을 켰으면 `docs/agents/ops.md`를 그 태그의 문구로 다시 쓰고 `뺀 도구:` 줄은 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. 시작 파일은 건드리지 않는다. 관리 블록을 고쳐 두었으면 diff를 출력하고 멈춘다. `gh`로 태그를 읽는다 |
+| `upgrade <태그>` | 관리 블록·관리 파일·`.gitattributes` 맨 앞 줄·스킬 사본을 그 태그 판으로 바꾼다. `.claude/settings.json`은 `fix-settings`와 같이 고친다. ops 프로필을 켰으면 `docs/agents/ops.md`를 그 태그의 문구로 다시 쓰고 `뺀 도구:` 줄은 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. github 프로필의 workflow 사본은 지금 판의 원본과 같을 때만 그 태그 판으로 바꾸고, 다르면 이름을 출력하고 그대로 둔다. 시작 파일은 건드리지 않는다. 관리 블록을 고쳐 두었으면 diff를 출력하고 멈춘다. `gh`로 태그를 읽는다 |
 | `check` | 관리 파일·블록·`.gitattributes` 맨 앞 줄이 이 판과 같은지, `AGENTS.md` 명령 칸이 `.baseline/commands.json`과 같은지, `.gitignore`가 비밀값 파일을 무시하는지, `.coderabbit.yaml`이 있으면 `reviews.auto_review.enabled`가 `false`인지, `.claude/settings.json`에 코어 deny 줄이 다 있고 v1 ask 다섯 줄이 없고 `origin`이 GitHub면 허용 훅에 `--repo`가 있는지, 스킬 사본이 이 판의 해시와 같고 사본 폴더에 없는 파일이 없는지, `.agents/skills`가 `../.claude/skills`를 가리키는 symlink인지, `.github/workflows/ci.yml`이 있으면 `check`를 도는 줄이 있는지(없으면 건너뛴다) 본다. ops 프로필을 켰으면 `docs/agents/ops.md`도 본다 |
 | `fix-settings` | `.claude/settings.json`에서 모든 `gh api` 쓰기에 걸리는 v1 ask 다섯 줄을 지우고, 빠진 코어 deny 줄을 더하고, 훅 고정값을 사본의 해시로 바꾸고, `--repo`가 없으면 `origin`의 저장소로 채운다(있으면 그대로 둔다). 다섯 줄은 프로젝트가 일부러 둔 것이어도 지운다(묻게 하려면 더 좁은 패턴을 쓴다). 다른 규칙은 그대로 둔다. 무언가 바꾸면 파일을 키 순서로 다시 쓴다 |
 | `run <setup\|check\|test\|build>` | `commands.json`의 명령을 돌린다. `.mise.toml`에 판이 있으면 `mise exec`로 돈다 |

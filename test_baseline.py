@@ -1116,6 +1116,12 @@ class SourceTests(unittest.TestCase):
                   for kind in spec}
         self.assertEqual(b.MANAGED, actual, "core/·skills/를 고쳤으면 baseline.py의 MANAGED를 이 값으로 바꾼다")
 
+    def test_workflow_hashes_match_github(self):
+        import baseline as b
+        actual = {f".github/workflows/{p.name}": b.sha256(p.read_bytes()) for p in (ROOT / "github").glob("*.yml")
+                  if b"Copy to .github/workflows/" in p.read_bytes().split(b"\n", 1)[0]}
+        self.assertEqual(b.WORKFLOWS, actual, "github/의 workflow를 고쳤으면 baseline.py의 WORKFLOWS를 이 값으로 바꾼다")
+
     def test_skill_copies_match_the_lock(self):
         import baseline as b
         lock = json.loads((ROOT / "skills/skills.lock.json").read_text(encoding="utf-8"))
@@ -1514,6 +1520,12 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.upgrade(extra={"assets/app.png.import": b"x\n"})[0], "어려움")
         self.assertEqual(self.upgrade(extra={".baseline/commands.json": b"{}\n"})[0], "어려움")
 
+    def test_upgrade_with_a_workflow_is_hard(self):
+        grade, reasons = self.upgrade(extra={".github/workflows/ci.yml": (ROOT / "github/ci.yml").read_bytes()})
+        self.assertEqual(grade, "어려움")
+        self.assertIn("upgrade 예외 아님: .github/workflows/ci.yml: workflow는 upgrade 예외에 들지 않는다. 소유자가 병합한다",
+                      reasons)
+
     def test_upgrade_needs_a_newer_tag_that_main_holds(self):
         self.assertEqual(self.upgrade(status="diverged")[0], "어려움")
         self.assertEqual(self.upgrade(version="2-x")[0], "어려움")
@@ -1769,6 +1781,43 @@ class UpgradeTests(unittest.TestCase):
         (self.repo / ".gitattributes").write_bytes(local)
         code, out = self.run_upgrade()
         return code, out, (self.repo / ".gitattributes").read_bytes()
+
+    FLOW = ".github/workflows/merge-queue-dequeued.yml"
+
+    def new_workflow(self, local):
+        """Make the v2.0.1 tag change FLOW and put `local` (None: no copy) in the consumer; the old and tag bytes."""
+        b = self.b
+        old = (ROOT / "github/merge-queue-dequeued.yml").read_bytes()
+        new = old + b"# new\n"
+        self.after_source = self.after_source.replace(b.WORKFLOWS[self.FLOW].encode(), b.sha256(new).encode())
+        self.gh.raw[(b.BASELINE_REPO, "baseline.py", self.sha)] = self.after_source
+        self.gh.raw[(b.BASELINE_REPO, "github/merge-queue-dequeued.yml", self.sha)] = new
+        if local is not None:
+            (self.repo / ".github/workflows").mkdir(parents=True, exist_ok=True)
+            (self.repo / self.FLOW).write_bytes(local)
+        return old, new
+
+    def test_upgrade_swaps_an_unedited_workflow_for_the_tag_bytes(self):
+        old, new = self.new_workflow((ROOT / "github/merge-queue-dequeued.yml").read_bytes())
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.FLOW).read_bytes(), new)
+        self.assertIn(f"upgrade: {self.FLOW}\n", out)
+
+    def test_upgrade_leaves_a_hand_edited_workflow_and_names_it(self):
+        edited = (ROOT / "github/merge-queue-dequeued.yml").read_bytes() + b"# mine\n"
+        self.new_workflow(edited)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.FLOW).read_bytes(), edited)
+        self.assertIn(f"upgrade: {self.FLOW}: 판 2.0.0의 사본과 달라 그대로 둔다", out)
+
+    def test_upgrade_writes_no_missing_workflow(self):
+        self.new_workflow(None)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertFalse((self.repo / ".github/workflows").exists())
+        self.assertNotIn(self.FLOW, out)
 
     def test_upgrade_adds_the_agents_skills_link(self):
         code, out = self.run_upgrade()

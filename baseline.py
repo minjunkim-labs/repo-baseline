@@ -296,7 +296,15 @@ MANAGED = {
     ".claude/skills/writing-for-agents/SKILL.md": {"sha256": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a"},
     ".claude/skills/writing-for-agents/agents/openai.yaml": {"sha256": "eacb24b2a618cfb81dacb0416f4fdd75ddf3a8060f8ddb99aae1b1e301907e4b"},
 }
-SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
+# The github profile's workflows of this version: consumer path -> sha256 of github/<name>. Not managed: check
+# does not need them. upgrade swaps a copy that still has these bytes for the tag's. test_baseline.py keeps them equal to github/.
+WORKFLOWS = {
+    ".github/workflows/ci.yml": "6229ea7a8b20d88e2994de08b62ee883faa25bdcae875e377fd06029541e36ae",
+    ".github/workflows/claude-review.yml": "9ed50ec028576a122712a11b7d1ec9cc8cac4784aad5687c81983c4351afb290",
+    ".github/workflows/enqueue.yml": "a18a52b1656853f6867977bbbeec62060817fc59534fb0fa9b9b04c05c05b59a",
+    ".github/workflows/merge-queue-dequeued.yml": "dca6ba80029981e7180476b2b35a22b46dce3f3834f2480496ecc47afbe365b6",
+}
+SKILLS =".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.
 AGENTS_SKILLS = ".agents/skills"
 AGENTS_LINK = "../.claude/skills"
@@ -1681,6 +1689,27 @@ def upgrade(root, tag_name):
         data = upgraded_ops(local, source)
         if data != local:  # before .baseline/baseline.py: a retry runs that copy, which knows only the tag's text
             writes = {OPS_PATH: data, **writes}
+    # The github profile's workflows: only a copy with the recorded version's bytes. Before .baseline/baseline.py,
+    # like ops.md: a retry runs that copy, and a copy already at the tag's bytes is left alone.
+    old_flows = embedded_assign(read_file(root, ".baseline/baseline.py"), "WORKFLOWS") or {}
+    new_flows = embedded_assign(source, "WORKFLOWS") or {}
+    for rel, want in sorted(new_flows.items()):
+        if not WORKFLOW_PATH.fullmatch(rel) or (not (root / rel).exists() and not linked(root, rel)):
+            continue
+        try:
+            have = sha256(read_file(root, rel))
+        except OSError as error:
+            print(f"upgrade: {rel}: 그대로 둔다: {error}", file=sys.stderr)
+            continue
+        if have == want:
+            continue
+        if have != old_flows.get(rel):
+            print(f"upgrade: {rel}: 판 {recorded.get('version')}의 사본과 달라 그대로 둔다. 손으로 맞춘다", file=sys.stderr)
+            continue
+        data = contents(BASELINE_REPO, "github/" + rel.rsplit("/", 1)[1], sha)
+        if data is None or sha256(data) != want:
+            raise OSError(f"github/{rel.rsplit('/', 1)[1]}: 태그 {tag}의 기록과 다르다")
+        writes = {rel: data, **writes}
     settings = ".claude/settings.json"
     touch_settings = (root / settings).exists() or linked(root, settings)
     skill_names = sorted({rel[len(SKILLS):].split("/")[0]
@@ -1799,6 +1828,8 @@ def upgrade_problem(paths, old, new, repo=None):
         elif data is None and path.startswith(SKILLS):
             name = path[len(SKILLS):].split("/")[0]
             same = name in skill_names and path not in managed
+        elif WORKFLOW_PATH.fullmatch(path):  # upgrade may swap it for the tag's, but a workflow is the owner's to merge
+            return f"{path}: workflow는 upgrade 예외에 들지 않는다. 소유자가 병합한다"
         else:
             same = False
         if not same:
