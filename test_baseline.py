@@ -3714,6 +3714,25 @@ class ApiCountTests(unittest.TestCase):
             self.assertEqual(via_git[key], via_rest[key], key)
         self.assertIn("symlink·submodule: docs/link.md", via_git["reasons"])
 
+    def test_dependabot_exception_needs_the_whole_rest_file_list(self):
+        """git sees every path, but the exception reads patches from REST, which lists at most 3000 files."""
+        lock = PreflightTests.LOCK
+
+        def grade(count, listed):
+            old = {f"p{i}/package-lock.json": lock.encode() for i in range(count)}
+            new = {rel: lock.replace("1.2.3", "1.2.4").encode() for rel in old}
+            base = dict(core_tree(), **old)
+            shas = self.origin(base, [new])
+            gh = FakeGitHub(base, dict(base, **new), author=BOT)
+            full = gh.files()
+            gh.files = lambda: full[:listed]
+            code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"], shas[:2], shas[2])
+            self.assertEqual(code, 0, out)
+            return json.loads(out)["grade"]
+        self.assertEqual(grade(2, 2), "쉬움")  # the whole list: the exception as before
+        self.assertEqual(grade(2, 1), "어려움")  # a path git sees is missing from the list
+        self.assertEqual(grade(3001, 3000), "어려움")  # REST cut the list at 3000
+
     def test_contents_falls_back_if_git_cannot_read_a_cached_blob(self):
         from unittest import mock
         self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})

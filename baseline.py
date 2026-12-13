@@ -2726,7 +2726,10 @@ def preflight(repo, number, remote, pr=None, seen=None):
             exceptions.append(("upgrade", upgrade_problem(paths, old, new, repo)))
         if reasons and pr["user"]["login"] == BOT:
             files = files if files is not None else pages(f"repos/{repo}/pulls/{number}/files")
-            exceptions.append(("Dependabot", dependabot_problem(repo, pr, fork, files)))
+            # The exception reads each file's patch from REST, which lists at most 3000: only a list that holds every path counts.
+            listed = {p for f in files for p in (f["filename"], f.get("previous_filename")) if p}
+            exceptions.append(("Dependabot", dependabot_problem(repo, pr, fork, files)
+                               if len(files) < 3000 and paths <= listed else "변경 파일 목록을 다 읽지 못했다(REST 한도 3000개)"))
         passed = [name for name, problem in exceptions if problem is None and not links]
         if passed:
             report["grade"], reasons = "쉬움", [f"{passed[0]} 예외"]
