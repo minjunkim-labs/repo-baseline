@@ -1,6 +1,6 @@
 # 규칙
 
-repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이름·스택을 고르지 않고 일마다 모델 층만 정한다. 예외는 리뷰 앱(다른 모델 패밀리 리뷰를 채우는 GitHub 앱과 리뷰 봇)이고, §3이 이름을 적는다([ADR 0003](docs/adr/0003-cross-family-reviewer.md)). 각 저장소의 `AGENTS.md`·`REVIEW.md`가 이 규칙을 맞게 채운다.
+repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이름·스택을 고르지 않고 일마다 모델 층만 정한다. 예외는 리뷰 앱(다른 모델 패밀리 리뷰를 채우는 GitHub 앱, [ADR 0003](docs/adr/0003-cross-family-reviewer.md))과 리뷰 봇이고, §3이 이름을 적는다. 각 저장소의 `AGENTS.md`·`REVIEW.md`가 이 규칙을 맞게 채운다.
 
 옮기는 동안: `.baseline/`이 없는 저장소(v1)는 [v1 판 규칙](https://github.com/minjunkim-labs/repo-baseline/blob/4b556dd2a893efddae2805d3533ee80d5d2862e7/POLICY.md)을 따른다. v1 문서가 가리키는 `POLICY.md`의 절도 그 판의 절이다.
 
