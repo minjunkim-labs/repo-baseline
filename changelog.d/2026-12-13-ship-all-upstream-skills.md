@@ -1,0 +1,2 @@
+- 스킬 사본에 Matt Pocock과 pstack의 스킬을 모두 바이트 그대로 둔다(Matt 38개, pstack 58개, 이름이 같은 `tdd`·`teach`는 Matt 것). `upgrade`가 `.claude/skills/`에 폴더 59개(파일 673개, 약 3.8MB, 그 가운데 `statechart`가 약 3.3MB)를, `.claude/agents/`에 `comment-sicko`·`poteto-agent`를 더한다. 같은 이름의 프로젝트 스킬·에이전트는 `upgrade` 전에 이름을 바꾼다.
+  `poteto-mode`·`statechart`에는 `*.test.ts`·`package.json`이 있다. 테스트·lint·타입 검사가 저장소 전체를 읽으면 그 설정에서 `.claude/`(symlink를 따라가는 도구는 `.agents/skills`도)를 뺀다. v2.13.0 노트의 전역 pstack 플러그인 설치 안내는 더는 맞지 않는다.
