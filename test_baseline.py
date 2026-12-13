@@ -2603,7 +2603,10 @@ class EnqueueTests(unittest.TestCase):
         return gh
 
     def test_an_easy_pr_counts_as_reviewed_when_only_docs_changed_after_the_reviewed_head(self):
-        self.assertQueued(self.after_review(("docs/a.md", None), ("README.md", None)))  # POLICY §5: queued at the head
+        gh = self.after_review(("docs/a.md", None), ("README.md", None))
+        self.assertQueued(gh)  # POLICY §5: queued at the head
+        self.assertEqual(gh.calls_to(f"repos/o/r/commits/{HEAD}"), 1)
+        self.assertEqual(gh.calls_to(f"repos/o/r/contents/REVIEW.md"), 1)
         code, out = self.enqueue(self.after_review(("docs/a.md", None)), sha="b" * 40)  # the old reviewed head is not the head
         self.assertEqual(code, 1, out)
         self.assertIn(f"head가 {'b' * 40}가 아니라 {HEAD}다", out)
@@ -3710,6 +3713,24 @@ class ApiCountTests(unittest.TestCase):
         for key in ("grade", "reasons", "env_file_hits", "review_tier"):
             self.assertEqual(via_git[key], via_rest[key], key)
         self.assertIn("symlink·submodule: docs/link.md", via_git["reasons"])
+
+    def test_contents_falls_back_if_git_cannot_read_a_cached_blob(self):
+        from unittest import mock
+        self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
+        with mock.patch.object(self.b, "bare_git", side_effect=OSError("git timed out")), \
+                mock.patch.object(self.b, "gh_api", return_value=b"from REST") as rest:
+            self.assertEqual(self.b.contents("o/r", "docs/a.md", HEAD), b"from REST")
+        rest.assert_called_once_with(f"repos/o/r/contents/docs/a.md?ref={HEAD}", raw=True)
+
+    def test_contents_rejects_an_oversize_git_blob_before_reading_it(self):
+        from unittest import mock
+        self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
+        size = subprocess.CompletedProcess([], 0, str(self.b.MAX_READ + 1).encode(), b"")
+        with mock.patch.object(self.b, "bare_git", return_value=size) as git, mock.patch.object(self.b, "gh_api") as rest:
+            with self.assertRaisesRegex(OSError, str(self.b.MAX_READ)):
+                self.b.contents("o/r", "docs/a.md", HEAD)
+        git.assert_called_once_with("bare", "cat-file", "-s", "a" * 40, repo="o/r")
+        rest.assert_not_called()
 
     def test_a_env_file_renamed_inside_the_pr_is_still_caught_over_git(self):
         base = core_tree()
