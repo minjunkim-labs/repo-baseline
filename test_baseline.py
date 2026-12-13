@@ -2793,7 +2793,7 @@ class EnqueueTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder, "event.json")
                 path.write_text(json.dumps(event), encoding="utf-8")
-                with mock.patch.dict(b.os.environ, {"GITHUB_EVENT_PATH": str(path)}, clear=False), \
+                with mock.patch.dict(b.os.environ, {"GITHUB_EVENT_PATH": str(path), "BASELINE_QUEUE_TOKEN": "app-token"}, clear=False), \
                         mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}):
                     code = b.main(["enqueue-comment"])
             gh.workflow_code = code
@@ -2878,7 +2878,8 @@ class EnqueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "event.json")
             path.write_text(json.dumps(event), encoding="utf-8")
-            environ = {"GITHUB_EVENT_PATH": str(path), "BASELINE_QUEUE_TOKEN": "", "QUEUE_TOKEN_OUTCOME": "", **(env or {})}
+            environ = {"GITHUB_EVENT_PATH": str(path), "BASELINE_QUEUE_TOKEN": "app-token", "QUEUE_TOKEN_OUTCOME": "success",
+                       **(env or {})}
             with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, environ), \
                     redirect_stdout(out), redirect_stderr(out):
                 code = b.main(["enqueue-comment"])
@@ -2893,17 +2894,15 @@ class EnqueueTests(unittest.TestCase):
         self.assertEqual(gh.writes[-1][2]["body"],
                          f"<!-- baseline-enqueue:55 result=queued -->\nenqueue: o/r#7을 {HEAD}로 머지 큐에 넣었다")
 
-    def test_the_workflow_warns_without_an_app_token_and_refuses_when_it_failed(self):
-        gh = self.gh()
-        code, out = self.event(gh, f"/enqueue {HEAD}")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(gh.queue_tokens, [None])
-        self.assertIn("큐 토큰 없이", gh.writes[-1][2]["body"])
-        gh = self.gh()
-        code, out = self.event(gh, f"/enqueue {HEAD}", env={"QUEUE_TOKEN_OUTCOME": "failure"})
-        self.assertEqual(code, 2, out)
-        self.assertEqual(gh.mutations, [])
-        self.assertTrue(gh.writes[-1][2]["body"].startswith("<!-- baseline-enqueue:55 result=error -->"))
+    def test_the_workflow_never_queues_without_an_app_token(self):
+        # A GITHUB_TOKEN entry starts no merge_group run and drops out at the check timeout, so there is no fallback.
+        for env, why in (({"BASELINE_QUEUE_TOKEN": "", "QUEUE_TOKEN_OUTCOME": ""}, "ENQUEUE_APP_CLIENT_ID"),  # no App variable
+                         ({"BASELINE_QUEUE_TOKEN": "", "QUEUE_TOKEN_OUTCOME": "failure"}, "ENQUEUE_APP_PRIVATE_KEY")):
+            gh = self.gh()
+            code, out = self.event(gh, f"/enqueue {HEAD}", env=env)
+            self.assertEqual((code, gh.mutations), (2, []), out)
+            self.assertTrue(gh.writes[-1][2]["body"].startswith("<!-- baseline-enqueue:55 result=error -->"))
+            self.assertIn(why, gh.writes[-1][2]["body"])
 
     def test_the_workflow_queues_for_a_writer_and_answers_with_the_marker(self):
         gh = self.gh()
