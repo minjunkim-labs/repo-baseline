@@ -1,0 +1,1 @@
+- `upgrade`는 태그 파일을 `git`으로 한 번에 받는다. PR 등급을 매길 때는 변경 경로와 트리를 `git`으로 읽고 실패하면 REST로 읽는다. `review-status`와 `enqueue`는 필수 CI와 리뷰 봇 상태에 같은 검사 결과를 쓴다. `enqueue`는 head 불일치·fork·본문의 어려움 등급을 등급 계산 전에 거절한다. 손으로 옮길 일은 없다. 다음 `upgrade`로 받는다.

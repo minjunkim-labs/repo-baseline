@@ -1434,13 +1434,13 @@ class PreflightTests(unittest.TestCase):
         removed = b"".join(l for l in agents.splitlines(True) if not l.startswith(line))
         self.assertEqual(self.grade({"AGENTS.md": removed})[1], ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: AGENTS.md"])
 
-    def test_uses_rest_only(self):
+    def test_uses_rest_and_git_only(self):
         tree = core_tree()
         gh = FakeGitHub(tree, dict(tree, **{"docs/a.md": b"a\n"}))
         self.assertEqual(self.preflight(gh)[0], 0)
         self.assertTrue(gh.calls)
         for argv in gh.calls:
-            self.assertEqual(argv[:2], ["gh", "api"], argv)
+            self.assertIn(argv[:2], (["gh", "api"], ["git", "-c"]), argv)
             self.assertFalse(any("graphql" in arg.lower() for arg in argv), argv)
 
     def test_env_names_in_any_commit_stop_the_review(self):
@@ -2037,6 +2037,29 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
 
+    def test_upgrade_reads_the_tag_files_over_git_when_rest_answers_the_tag(self):
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        host = self.git_origin()
+        sha = REAL_RUN(["git", "--git-dir", f"{host}/{self.b.BASELINE_REPO}.git", "rev-parse", "v2.0.1^{commit}"],
+                       capture_output=True, text=True, check=True).stdout.strip()
+        self.gh.extra[f"repos/{self.b.BASELINE_REPO}/git/ref/tags/v2.0.1"] = {"object": {"type": "commit", "sha": sha}}
+        self.gh.extra[f"repos/{self.b.BASELINE_REPO}/compare/{sha}...main"] = {"status": "ahead"}
+        self.gh.raw.clear()  # no file over REST
+
+        def run(argv, **kwargs):
+            return REAL_RUN(argv, **kwargs) if argv[:1] == ["git"] and "--git-dir" in argv else self.gh.run(argv, **kwargs)
+        out = StringIO()
+        with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host), \
+                mock.patch.dict(self.b.GIT_TREES, clear=True), mock.patch.dict(self.b.GIT_DIRS, clear=True), \
+                mock.patch.object(self.b, "repo_root", lambda: self.repo), redirect_stdout(out), redirect_stderr(out):
+            code = self.b.main(["upgrade", "v2.0.1"])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
+        self.assertFalse([argv for argv in self.gh.calls if "/contents/" in argv[-1]])
+        self.assertEqual(len([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]]), 2)  # the tag and main
+
     def test_git_fallback_refuses_a_tag_main_does_not_hold(self):
         from unittest import mock
         host = self.git_origin(on_main=False)
@@ -2580,7 +2603,10 @@ class EnqueueTests(unittest.TestCase):
         return gh
 
     def test_an_easy_pr_counts_as_reviewed_when_only_docs_changed_after_the_reviewed_head(self):
-        self.assertQueued(self.after_review(("docs/a.md", None), ("README.md", None)))  # POLICY §5: queued at the head
+        gh = self.after_review(("docs/a.md", None), ("README.md", None))
+        self.assertQueued(gh)  # POLICY §5: queued at the head
+        self.assertEqual(gh.calls_to(f"repos/o/r/commits/{HEAD}"), 1)
+        self.assertEqual(gh.calls_to(f"repos/o/r/contents/REVIEW.md"), 1)
         code, out = self.enqueue(self.after_review(("docs/a.md", None)), sha="b" * 40)  # the old reviewed head is not the head
         self.assertEqual(code, 1, out)
         self.assertIn(f"head가 {'b' * 40}가 아니라 {HEAD}다", out)
@@ -3546,6 +3572,237 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(gh)
         self.assertEqual(code, 2, out)
         self.assertIn("base가 other로 바뀌었다", out)
+
+
+class ApiCountTests(unittest.TestCase):
+    """Reading a PR costs a fixed number of REST calls: git lists its commits and files and reads the files.
+    The consumer's origin is a local bare repository; REST answers come from EnqueueGitHub with its fake SHAs."""
+
+    def setUp(self):
+        import baseline as b
+        from unittest import mock
+        self.b = b
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for name in ("GIT_TREES", "GIT_DIRS"):  # each test fetches into its own bare repos
+            patcher = mock.patch.dict(getattr(b, name), clear=True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def origin(self, base, commits):
+        """(base SHA, head SHA, host): o/r with base on main and one commit per {path: bytes or None} in commits."""
+        self.b.GIT_TREES.clear()  # a new host: the bare repos of the last one point elsewhere
+        self.b.GIT_DIRS.clear()
+        root = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        host, work = root / "host", root / "work"
+        work.mkdir()
+
+        def git(*args):
+            return REAL_RUN(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                             "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args],  # no detached gc under the clone
+                            cwd=work, check=True, capture_output=True).stdout.decode().strip()
+        git("init", "-q", "-b", "main")
+        for tree in [base] + commits:
+            for rel, data in tree.items():
+                if data is None:
+                    (work / rel).unlink()
+                    continue
+                (work / rel).parent.mkdir(parents=True, exist_ok=True)
+                if isinstance(data, str):  # a symlink to that target
+                    os.symlink(data, work / rel)
+                else:
+                    (work / rel).write_bytes(data)
+            git("add", "-A")
+            git("commit", "-q", "--allow-empty", "-m", "c")
+            if tree is base:
+                base_sha = git("rev-parse", "HEAD")
+        bare = host / "o" / "r.git"
+        REAL_RUN(["git", "clone", "-q", "--bare", str(work), str(bare)], check=True, capture_output=True)
+        for key, value in (("uploadpack.allowFilter", "true"), ("uploadpack.allowAnySHA1InWant", "true")):
+            REAL_RUN(["git", "--git-dir", str(bare), "config", key, value], check=True, capture_output=True)
+        return base_sha, git("rev-parse", "HEAD"), str(host)
+
+    def run_main(self, gh, argv, shas=None, host=None):
+        """(code, output) of main(argv). shas: (base, head) of the origin; REST paths and answers swap them for
+        the fake BASE and HEAD, so EnqueueGitHub answers as usual. Only the bare-repo git calls run for real."""
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        swap = list(zip(shas, (BASE, HEAD))) if shas else []
+        self.fetches = []  # the git fetches, each a network round trip
+
+        def run(argv, **kwargs):
+            if argv[:1] == ["git"] and "--git-dir" in argv:
+                self.fetches += [argv] if "fetch" in argv else []
+                return REAL_RUN(argv, **kwargs) if host else subprocess.CompletedProcess(argv, 1, b"", b"no git")
+            for real, fake in swap:
+                argv = [a.replace(real, fake) for a in argv]
+            done = gh.run(argv, **kwargs)
+            out = done.stdout
+            for real, fake in swap:
+                out = out.replace(fake.encode(), real.encode()) if isinstance(out, bytes) else out.replace(fake, real)
+            return subprocess.CompletedProcess(argv, done.returncode, out, done.stderr)
+        out = StringIO()
+        with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host or "none"), \
+                mock.patch.dict(self.b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), redirect_stdout(out), redirect_stderr(out):
+            code = self.b.main(argv)
+        return code, out.getvalue()
+
+    @staticmethod
+    def rest(gh):
+        return [argv[-1] for argv in gh.calls if argv[:2] == ["gh", "api"] and argv[2] != "graphql"]
+
+    def pr(self, files, commits):
+        """(gh, shas, host): an easy PR whose head adds `files` docs over `commits` commits, and its origin."""
+        base = core_tree()
+        per = [{f"docs/c{c}/f{i}.md": b"x\n" for i in range(files) if i % commits == c} for c in range(commits)]
+        shas = self.origin(base, per)
+        head = dict(base, **{rel: data for tree in per for rel, data in tree.items()})
+        return EnqueueGitHub(base, head, body=REPORT.format(head=HEAD, grade="쉬움", left="없음")), shas[:2], shas[2]
+
+    def test_preflight_rest_calls_do_not_grow_with_commits_or_files(self):
+        counts = {}
+        for files, commits in ((3, 1), (400, 40)):
+            gh, shas, host = self.pr(files, commits)
+            code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"], shas, host)
+            self.assertEqual(code, 0, out)
+            report = json.loads(out)
+            self.assertEqual(report["grade"], "문서", out)
+            calls = self.rest(gh)
+            self.assertFalse([c for c in calls if any(part in c for part in ("/contents/", "/commits", "/files", "/git/trees"))], calls)
+            counts[files] = len(calls), len(self.fetches)
+        self.assertEqual(counts[3], counts[400], counts)
+        self.assertEqual(counts[400][0], 2)  # the PR, read before and after
+
+    def test_many_files_come_in_one_blob_fetch(self):
+        files = {f"src/f{i}.txt": f"{i}\n".encode() for i in range(300)}
+        base, head, host = self.origin(core_tree(), [files])
+        gh = EnqueueGitHub(core_tree(), core_tree())
+        from unittest import mock
+
+        def run(argv, **kwargs):
+            if argv[:1] == ["git"]:
+                self.fetches += [argv] if "fetch" in argv else []
+                return REAL_RUN(argv, **kwargs)
+            return gh.run(argv, **kwargs)
+        self.fetches = []
+        with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host):
+            self.b.git_files("o/r", head, set(files))
+            for rel, data in files.items():
+                self.assertEqual(self.b.contents("o/r", rel, head), data)
+            self.assertIsNone(self.b.contents("o/r", "missing.txt", head))
+        self.assertEqual(len(self.fetches), 2, self.fetches)  # the tree, then every blob at once
+        self.assertEqual(gh.calls, [])
+
+    def test_git_and_rest_grade_alike(self):
+        changes = {"docs/a.md": b"a\n", "src/run.py": b"x\n", "AGENTS.md": core_tree()["AGENTS.md"] + b"\n- x\n"}
+        base = core_tree()
+        shas = self.origin(base, [dict(changes, **{"docs/link.md": "a.md"})])
+        gh = EnqueueGitHub(base, dict(base, **changes, **{"docs/link.md": b"a\n"}))  # REST follows the link
+        gh.modes["docs/link.md"] = "120000"
+        code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"], shas[:2], shas[2])
+        self.assertEqual(code, 0, out)
+        via_git = json.loads(out)
+        self.assertFalse([c for c in self.rest(gh) if "/contents/" in c])
+        gh = EnqueueGitHub(base, dict(base, **changes, **{"docs/link.md": b"a\n"}))
+        gh.modes["docs/link.md"] = "120000"
+        code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"])  # git fails: REST as before
+        self.assertEqual(code, 0, out)
+        via_rest = json.loads(out.splitlines()[-1])
+        self.assertTrue([c for c in self.rest(gh) if "/contents/" in c])
+        for key in ("grade", "reasons", "env_file_hits", "review_tier"):
+            self.assertEqual(via_git[key], via_rest[key], key)
+        self.assertIn("symlink·submodule: docs/link.md", via_git["reasons"])
+
+    def test_dependabot_exception_needs_the_whole_rest_file_list(self):
+        """git sees every path, but the exception reads patches from REST, which lists at most 3000 files."""
+        lock = PreflightTests.LOCK
+
+        def grade(count, listed):
+            old = {f"p{i}/package-lock.json": lock.encode() for i in range(count)}
+            new = {rel: lock.replace("1.2.3", "1.2.4").encode() for rel in old}
+            base = dict(core_tree(), **old)
+            shas = self.origin(base, [new])
+            gh = FakeGitHub(base, dict(base, **new), author=BOT)
+            full = gh.files()
+            gh.files = lambda: full[:listed]
+            code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"], shas[:2], shas[2])
+            self.assertEqual(code, 0, out)
+            return json.loads(out)["grade"]
+        self.assertEqual(grade(2, 2), "쉬움")  # the whole list: the exception as before
+        self.assertEqual(grade(2, 1), "어려움")  # a path git sees is missing from the list
+        self.assertEqual(grade(3001, 3000), "어려움")  # REST cut the list at 3000
+
+    def test_contents_falls_back_if_git_cannot_read_a_cached_blob(self):
+        from unittest import mock
+        self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
+        with mock.patch.object(self.b, "bare_git", side_effect=OSError("git timed out")), \
+                mock.patch.object(self.b, "gh_api", return_value=b"from REST") as rest:
+            self.assertEqual(self.b.contents("o/r", "docs/a.md", HEAD), b"from REST")
+        rest.assert_called_once_with(f"repos/o/r/contents/docs/a.md?ref={HEAD}", raw=True)
+
+    def test_contents_rejects_an_oversize_git_blob_before_reading_it(self):
+        from unittest import mock
+        self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
+        size = subprocess.CompletedProcess([], 0, str(self.b.MAX_READ + 1).encode(), b"")
+        with mock.patch.object(self.b, "bare_git", return_value=size) as git, mock.patch.object(self.b, "gh_api") as rest:
+            with self.assertRaisesRegex(OSError, str(self.b.MAX_READ)):
+                self.b.contents("o/r", "docs/a.md", HEAD)
+        git.assert_called_once_with("bare", "cat-file", "-s", "a" * 40, repo="o/r")
+        rest.assert_not_called()
+
+    def test_a_env_file_renamed_inside_the_pr_is_still_caught_over_git(self):
+        base = core_tree()
+        shas = self.origin(base, [{"app/.env": b"K=1\n"}, {"app/.env": None, "app/notes.txt": b"K=1\n"}])
+        gh = EnqueueGitHub(base, dict(base, **{"app/notes.txt": b"K=1\n"}))
+        code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"], shas[:2], shas[2])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(json.loads(out)["env_file_hits"], ["app/.env"])
+        self.assertFalse([c for c in self.rest(gh) if "/commits/" in c])
+
+    def test_review_status_and_enqueue_rest_calls_do_not_grow(self):
+        for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
+            counts = {}
+            for files, commits in ((3, 1), (300, 30)):
+                gh, shas, host = self.pr(files, commits)
+                code, out = self.run_main(gh, argv + [shas[1]] if argv[0] == "enqueue" else argv, shas, host)
+                self.assertEqual(code, 0, out)
+                counts[files] = len(self.rest(gh))
+            self.assertEqual(counts[3], counts[300], (argv[0], counts))
+
+    def test_no_command_repeats_a_call(self):
+        """pulls/7 alone is read again on purpose: a push during the run must not go unseen."""
+        import io
+        from collections import Counter
+        from unittest import mock
+        for host in (True, False):  # over git, and over REST when git fails
+            for argv in (["review-preflight", PR_URL, "--json"], ["review-status", PR_URL], ["enqueue", PR_URL],
+                         ["cross-review", PR_URL, "--app", "codex", "--why", "x"], ["bot-review", PR_URL],
+                         ["review-report", PR_URL, "--file", "-"], ["review-report", PR_URL, "--exception", "1234567=x"]):
+                gh, shas, origin = self.pr(5, 2)
+                gh.extra["user"] = {"login": "owner"}
+                if argv[0] == "enqueue":
+                    argv = argv + [shas[1] if host else HEAD]
+                report = ReviewReportTests.SECTION.format(head=shas[1] if host else HEAD, left="없음").replace("1/1", "5/5")
+                with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(report.encode()), encoding="utf-8")):
+                    code, out = self.run_main(gh, argv, shas if host else None, origin if host else None)
+                refused = argv[0] in ("cross-review", "bot-review") or "--exception" in argv  # easy PR: refused after it is read
+                self.assertEqual(code, 1 if refused else 0, (argv, out))
+                calls = [" ".join(argv[2:]) for argv in gh.calls if argv[:2] == ["gh", "api"]]  # GraphQL too
+                twice = [c for c, n in Counter(calls).items() if n > 1 and c != "-H Accept: application/vnd.github+json repos/o/r/pulls/7"]
+                self.assertEqual(twice, [], (argv[0], host))
+
+    def test_enqueue_refuses_a_head_mismatch_a_fork_or_a_hard_body_before_grading(self):
+        for kwargs, sha, reason in (({"grade": None}, "d" * 40, "head가"), ({"fork": True}, HEAD, "fork PR이다"),
+                                    ({"grade": "어려움"}, HEAD, "어려움 등급이다")):
+            tree = core_tree()
+            grade = kwargs.pop("grade", "쉬움")
+            body = REPORT.format(head=HEAD, grade=grade, left="없음") if grade else DOC_BODY
+            gh = EnqueueGitHub(tree, dict(tree, **{"docs/a.md": b"a\n"}), body=body, **kwargs)
+            code, out = self.run_main(gh, ["enqueue", PR_URL, sha])
+            self.assertEqual(code, 1, out)
+            self.assertIn(reason, out)
+            self.assertEqual(self.rest(gh), ["repos/o/r/pulls/7"], reason)  # no grading, no other read
 
 
 class CrossReviewTests(unittest.TestCase):
@@ -5614,7 +5871,8 @@ class SkillsBumpTests(unittest.TestCase):
         from io import StringIO
         from unittest import mock
         out, err = StringIO(), StringIO()
-        with mock.patch.object(self.b.subprocess, "run", self.gh.run), redirect_stdout(out), redirect_stderr(err):
+        with mock.patch.object(self.b.subprocess, "run", self.gh.run), redirect_stdout(out), redirect_stderr(err), \
+                mock.patch.object(self.b, "GIT_HOST", str(self.root / "no-git-host")):  # git fails here: REST answers
             code = self.b.skills_bump(self.root, "--check" in flags, datetime.fromisoformat(NOW))
         return code, out.getvalue() + err.getvalue()
 
