@@ -7,7 +7,7 @@
 
 - 새 저장소: `python3 -I <repo-baseline 클론>/baseline.py init .`
 - 이미 있는 저장소(v1 소비 레포 포함): `python3 -I <repo-baseline 클론>/baseline.py migrate .`로 충돌과 계획을 보고, 막힘을 푼 뒤 `--apply`.
-- 판 올리기: `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`
+- 판 올리기: [릴리스 노트](docs/releases/)에서 판을 올리기 전에 할 일을 먼저 한 뒤 `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`.
 
 순서와 확인 명령은 [docs/start.md](docs/start.md)에 있다. 에이전트에게 맡기려면 [prompts/setup.md](prompts/setup.md) 하나를 첨부한다.
 
