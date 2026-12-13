@@ -32,7 +32,7 @@
 - 릴리스 노트 누락으로 태그 생성에 실패하면 위 절차대로 복구 PR을 연다. 새 변경을 배포하는 릴리스 PR은 `changelog.d`에 소비 레포가 손으로 할 일이 있는 항목이나 `upgrade`가 쓰는 파일을 바꾸는 항목이 있을 때만 연다. 어느 조건에도 해당하지 않는 항목만 쌓였으면 다음 릴리스에 함께 낸다.
 - 같은 사실을 README, `docs/start.md`, `prompts/setup.md`에 적었으면 함께 고친다.
 - 리뷰는 `origin/main` 판의 `prompts/review.md`·`.baseline/baseline.py`·`REVIEW.md`로 한다.
-- 에이전트 도구의 문서를 근거로 쓰면 공식 문서 링크와 확인일을 적는다. 코어에 특정 도구·모델 이름을 넣지 않는다.
+- 에이전트 도구의 문서를 근거로 쓰면 공식 문서 링크와 확인일을 적는다. 코어에 특정 도구·모델 이름을 넣지 않는다. 단 `skills/skills.lock.json`이 판을 고정하고 바이트 그대로 두는 upstream 스킬·에이전트 사본은 예외다(손으로 고치지 않는다. WORKFLOW.md 「스킬 사본」).
 - 저장소 설정을 서버에 적용하지 않는다(`baseline.py github apply`는 소유자가 실행한다).
 
 <!-- baseline:start -->
