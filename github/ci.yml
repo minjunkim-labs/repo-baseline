@@ -53,12 +53,12 @@ jobs:
       - name: run test
         run: python3 -I .baseline/baseline.py run test
   # This job name is the required check context in repository-settings.json.
-  # It runs when a test leg fails (a skipped required check would count as passed). In a cancelled run it is
-  # cancelled, not skipped, and a cancelled check does not pass; always() would post a failed ci on an old head.
+  # always(): it runs and fails whenever a test leg did not succeed, a cancelled run included (a skipped required
+  # check would count as passed). A head that a newer push replaced may keep a failed ci; the new head gets its own run.
   ci:
     name: ci
     needs: test
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

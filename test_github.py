@@ -1225,12 +1225,13 @@ class WorkflowPermissionAndGateTests(unittest.TestCase):
         self.assertEqual(granted, {"contents": "read", "pull-requests": "read", "issues": "write", "checks": "read",
                                    "statuses": "read"})
 
-    def test_ci_gates_run_on_failure_but_not_in_a_cancelled_run(self):
-        # always() would fail ci on a head whose run a newer push cancelled; !cancelled() leaves that run's ci cancelled.
+    def test_ci_gates_fail_closed(self):
+        # A skipped required check counts as passed, so the gate runs in every case (a cancelled run too) and fails
+        # unless each needed job succeeded.
         for rel in ("github/ci.yml", ".github/workflows/check.yml"):
             gate = (ROOT / rel).read_text(encoding="utf-8").split("\n  ci:\n", 1)[1]
-            self.assertIn("    if: ${{ !cancelled() }}\n", gate, rel)
-            self.assertNotIn("always()", gate, rel)
+            self.assertIn("    if: always()\n", gate, rel)
+            self.assertNotIn("cancelled()", gate.split("steps:")[0], rel)
             self.assertRegex(gate, r'run: test "\$\w+" = success', rel)
 
 
