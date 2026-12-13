@@ -3713,10 +3713,10 @@ class ApiCountTests(unittest.TestCase):
             report = json.loads(out)
             self.assertEqual(report["grade"], "문서", out)
             calls = self.rest(gh)
-            self.assertFalse([c for c in calls if any(part in c for part in ("/contents/", "/commits", "/files", "/git/trees"))], calls)
+            self.assertFalse([c for c in calls if any(part in c for part in ("/contents/", "/commits", "/files"))], calls)
             counts[files] = len(calls), len(self.fetches)
         self.assertEqual(counts[3], counts[400], counts)
-        self.assertEqual(counts[400][0], 2)  # the PR, read before and after
+        self.assertEqual(counts[400][0], 3)  # the PR, read before and after, and the head's blob sizes
 
     def test_many_files_come_in_one_blob_fetch(self):
         files = {f"src/f{i}.txt": f"{i}\n".encode() for i in range(300)}
@@ -3799,6 +3799,28 @@ class ApiCountTests(unittest.TestCase):
             else:
                 via_git, via_rest = json.loads(out.splitlines()[-1]), json.loads(rest_out.splitlines()[-1])
                 self.assertEqual((via_git["grade"], via_git["reasons"]), (via_rest["grade"], via_rest["reasons"]))
+
+    def test_contents_refuses_a_big_blob_outside_the_fetched_paths_without_fetching_it(self):
+        """contents() of a path git_files did not fetch would fetch the blob on its own (a partial clone does)."""
+        from unittest import mock
+        big = b"x" * (self.b.MAX_READ + 1)
+        files = {"docs/a.md": b"a\n", "src/big.bin": big}
+        _, head, host = self.origin(core_tree(), [files])
+        gh = FakeGitHub(core_tree(), core_tree())
+        gh.extra[f"repos/o/r/git/trees/{head}"] = {"truncated": False, "tree": [
+            dict(blob(data), path=rel, mode="100644") for rel, data in dict(core_tree(), **files).items()]}
+
+        def run(argv, **kwargs):
+            return REAL_RUN(argv, **kwargs) if argv[:1] == ["git"] else gh.run(argv, **kwargs)
+        with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host):
+            self.b.git_files("o/r", head, {"docs/a.md"}, limit=True)
+            self.assertEqual(self.b.contents("o/r", "docs/a.md", head), b"a\n")
+            with self.assertRaisesRegex(OSError, f"src/big.bin: {self.b.MAX_READ}바이트를 넘는다"):
+                self.b.contents("o/r", "src/big.bin", head)
+        here = REAL_RUN(["git", "--git-dir", self.b.GIT_DIRS[host, "o/r"], "cat-file", "-e", blob(big)["sha"]],
+                        capture_output=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+        self.assertNotEqual(here.returncode, 0, "the big blob was fetched")
+        self.assertFalse([c for c in gh.calls if "/contents/" in c[-1]], gh.calls)
 
     def test_contents_falls_back_if_git_cannot_read_a_cached_blob(self):
         from unittest import mock

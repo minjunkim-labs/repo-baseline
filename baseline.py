@@ -2071,9 +2071,10 @@ def git_files(repo, sha, paths=None, limit=False):
     """Read commit sha of repo over git, so contents() reads its files with no REST call: one fetch of the
     commit's trees, then one fetch of the blobs of paths (every file when None) not here yet. Reading a blob
     one by one would fetch it alone, once per file. When git fails, contents() keeps reading over REST.
-    limit: fetch only blobs that REST's tree lists at MAX_READ bytes or less. git cannot tell a blob's size before
-    it has the blob, and a size filter does not apply to a blob asked for by name. A blob REST does not list
-    (a cut tree) is left to REST."""
+    limit: read the blob sizes from REST's tree first and never fetch a blob over MAX_READ, in the batch or when
+    contents() reads it (GIT_BIG). git cannot tell a blob's size before it has the blob, and a size filter does not
+    apply to a blob asked for by name.
+    shortcut: a blob REST's tree leaves out (a cut tree) still comes over git; read sizes per folder if that matters."""
     if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):  # a branch name stays on REST; also never read as an option
         return
     try:
@@ -2090,11 +2091,11 @@ def git_files(repo, sha, paths=None, limit=False):
                           sha, repo=repo).stdout.decode("ascii")
         missing = {line[1:].strip() for line in listed.splitlines() if line.startswith("?")}
         want = sorted({oid for path, (mode, oid) in tree.items() if oid in missing and (paths is None or path in paths)})
-        if want and limit:
+        if limit and missing:  # every missing blob: contents() may read one that is not in paths
             listed = gh_api(f"repos/{repo}/git/trees/{sha}?recursive=1").get("tree") or []
-            sizes = {e.get("sha"): e.get("size") for e in listed if e.get("type") == "blob" and isinstance(e.get("size"), int)}
-            GIT_BIG.update((repo, oid) for oid in want if sizes.get(oid, 0) > MAX_READ)
-            want = [oid for oid in want if oid in sizes and sizes[oid] <= MAX_READ]
+            GIT_BIG.update((repo, e.get("sha")) for e in listed
+                           if e.get("type") == "blob" and isinstance(e.get("size"), int) and e["size"] > MAX_READ)
+            want = [oid for oid in want if (repo, oid) not in GIT_BIG]
         if want:  # noop: send no commits we have, or GitHub leaves out the blobs the filter left out
             bare_git(git_dir, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin",
                      "--stdin", stdin="".join(f"{oid}\n" for oid in want).encode(), repo=repo,

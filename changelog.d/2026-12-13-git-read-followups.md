@@ -1,1 +1,1 @@
-- PR 등급을 매길 때 head의 큰 파일은 받기 전에 크기를 보고, 한도를 넘는 파일은 받지 않는다. `review-status`·`enqueue`·`cross-review`는 커밋 목록을 한 번에 읽고, 쉬움 PR의 문서 변경 예외는 커밋마다 파일 목록을 `git`으로 읽는다. 커밋 수와 상관없이 REST 호출 수가 같다. 손으로 옮길 일은 없다. 다음 `upgrade`로 받는다.
+- PR 등급을 매길 때 head 파일의 크기를 받기 전에 보고, 한도를 넘는 파일은 받지 않는다. `review-status`·`enqueue`·`cross-review`는 커밋 목록을 한 번에 읽고, `review-status`·`enqueue`는 쉬움 PR의 문서 변경 예외를 볼 때 커밋마다 파일 목록을 `git`으로 읽는다. 커밋 수와 상관없이 REST 호출 수가 같다. 손으로 옮길 일은 없다. 다음 `upgrade`로 받는다.
