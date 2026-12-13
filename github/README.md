@@ -28,7 +28,7 @@ Claude Code 클라우드의 프록시는 GitHub GraphQL을 막아서 `enqueue`�
 5. 요청 댓글과 workflow의 답은 「리뷰 보고 뒤의 판정하지 않은 외부 리뷰」로 세지 않는다. 요청 댓글은 `/enqueue <SHA>` 한 줄(과 위 서명)일 때만 그렇다. 다른 글이 붙으면 지적으로 센다.
 
 - 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. 권한은 `contents: read`(체크아웃, 파일 읽기, 협업자 권한 조회), `pull-requests: read`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다. 큐 호출은 아래 「큐 토큰」의 App 토큰으로 한다.
-- 소비 레포가 이 workflow보다 먼저 `upgrade`로 `enqueue-comment` 명령이 있는 판(이 기능이 들어간 태그 이후)을 받아야 한다.
+- 소비 레포는 이 workflow를 설치하기 전에 `upgrade`로 App 토큰을 지원하는 [v2.6.0](../docs/releases/v2.6.0.md) 이상을 받아야 한다.
 - 에이전트가 쓰기 권한자의 계정으로 `/enqueue` 댓글을 직접 달아도 같은 검사를 거친다. `main`·큐·필수 CI는 그대로 막는다.
 - 어려움 PR, fork PR은 이 길로도 넣어지지 않는다.
 - 100초 안에 답이 없으면 `enqueue`는 2로 끝난다. 요청 댓글은 이미 달렸으므로 다시 부르지 말고 PR의 답 댓글을 본다. 같은 PR에 요청이 겹치면 나란히 돈다. PR은 큐에 한 번만 들어가므로 이미 큐에 있는 PR의 뒤 요청은 오류를 받거나 첫 요청과 같은 결과를 받는다. 어느 쪽인지는 처음 쓸 때 확인한다.
