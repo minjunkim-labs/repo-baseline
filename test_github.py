@@ -1211,6 +1211,33 @@ class ClaudeReviewWorkflowTests(unittest.TestCase):
             self.assertIn(gate, workflow_step(self.text, name)["if"], name)
 
 
+class WorkflowPermissionAndGateTests(unittest.TestCase):
+    def test_enqueue_token_cannot_write_contents_or_pull_requests(self):
+        # The queue call uses the App token; GITHUB_TOKEN only reads and writes the answer comment.
+        for rel in ("github/enqueue.yml", ".github/workflows/enqueue.yml"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            block = text.split("\n    permissions:", 1)[1].split("\n    steps:", 1)[0]
+            self.assertNotIn("write-all", block, rel)
+            grants = [line.partition("#")[0].strip() for line in block.splitlines()]
+            self.assertEqual([line for line in grants if line.endswith(": write")], ["issues: write"], rel)
+
+    def test_ci_gates_fail_closed(self):
+        cases = (("github/ci.yml", "require every OS to pass", ("RESULT",)),
+                 (".github/workflows/check.yml", "require test-core and self to pass", ("CORE", "SELF")))
+        for rel, step, results in cases:
+            gate = (ROOT / rel).read_text(encoding="utf-8").split("\n  ci:\n", 1)[1]
+            self.assertIn("    if: always()\n", gate.split("\n    steps:", 1)[0], rel)
+            command = workflow_step(gate, step)["run"]
+            success = dict.fromkeys(results, "success")
+            run = subprocess.run(["bash", "-e", "-c", command], env=success)
+            self.assertEqual(run.returncode, 0, rel)
+            for result in results:
+                for status in ("failure", "cancelled", "skipped", ""):
+                    with self.subTest(workflow=rel, result=result, status=status):
+                        run = subprocess.run(["bash", "-e", "-c", command], env={**success, result: status})
+                        self.assertEqual(run.returncode, 1)
+
+
 class GithubReadTests(unittest.TestCase):
     def test_an_oversized_response_stops_the_run(self):
         huge = subprocess.CompletedProcess([], 0, stdout="[" + " " * (b.MAX_READ * 32) + "]", stderr="")

@@ -25,8 +25,11 @@ jobs:
       ${{ github.event.issue.pull_request
       && startsWith(github.event.comment.body, '@claude review')
       && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) }}
+    # One group per comment, as in enqueue.yml: a group keeps one waiting job, so a group shared by a PR's comments would
+    # cancel a waiting request, which then writes no state comment. Runs on one PR may overlap; each writes the state
+    # comment of its own marker head, and a completed one for a head counts.
     concurrency:
-      group: claude-review-${{ github.event.issue.number }}
+      group: claude-review-${{ github.event.comment.id }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -71,11 +71,12 @@ jobs:
         run: python3 -I .baseline/baseline.py budget
 
   # Branch protection requires this job name (.github/repository-settings.json).
-  # It is the gate: it runs even when a job fails (a skipped required check would count as passed).
+  # It is the gate: it runs even when a job fails or the run is cancelled (a skipped required check would count as
+  # passed), and fails unless both jobs succeeded.
   ci:
     name: ci
     needs: [test-core, self]
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
