@@ -2000,7 +2000,7 @@ def replace_block(data, inner):
 
 
 GIT_TREES = {}  # (repo, commit SHA) -> (bare repo that holds it, {path: (mode, object SHA)}); see git_files
-GIT_DIRS = {}  # repo -> the bare repo git_files fetches its commits into
+GIT_DIRS = {}  # (GIT_HOST, repo) -> the bare repo git_files fetches its commits into
 
 
 def bare_git(git_dir, *args, check=True, stdin=None, repo=BASELINE_REPO, config=()):
@@ -2031,14 +2031,14 @@ def git_tree(git_dir, sha, repo):
 
 def repo_git_dir(repo):
     """The bare repo git_files and git_changes fetch repo into, made on first use."""
-    if repo not in GIT_DIRS:
+    if (GIT_HOST, repo) not in GIT_DIRS:
         import atexit
         git_dir = tempfile.mkdtemp(prefix="baseline-read-")
         atexit.register(shutil.rmtree, git_dir, True)
         bare_git(git_dir, "init", "-q", "--bare", repo=repo)
         bare_git(git_dir, "remote", "add", "origin", f"{GIT_HOST}/{repo}.git", repo=repo)
-        GIT_DIRS[repo] = git_dir
-    return GIT_DIRS[repo]
+        GIT_DIRS[GIT_HOST, repo] = git_dir
+    return GIT_DIRS[GIT_HOST, repo]
 
 
 def git_changes(repo, base, head):
@@ -2054,10 +2054,11 @@ def git_changes(repo, base, head):
         bare_git(git_dir, "fetch", "-q", "--no-tags", "--filter=blob:none", "origin", base, head, repo=repo)
         listed = lambda *args: set(bare_git(git_dir, *args, repo=repo).stdout.decode(  # noqa: E731
             "utf-8", "surrogateescape").split("\0")) - {""}
-        paths = listed("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}")
+        # --ignore-submodules=none: a user's diff.ignoreSubmodules must not hide a submodule change
+        paths = listed("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", f"{base}...{head}")
         count = int(bare_git(git_dir, "rev-list", "--count", f"{base}..{head}", repo=repo).stdout)
-        return paths, paths | listed("log", "--name-only", "--no-renames", "--diff-merges=first-parent", "-z",
-                                     "--format=", f"{base}..{head}"), count
+        return paths, paths | listed("log", "--name-only", "--no-renames", "--ignore-submodules=none",
+                                     "--diff-merges=first-parent", "-z", "--format=", f"{base}..{head}"), count
     except OSError as error:
         print(f"{repo}: PR 변경을 git으로 읽지 못해 REST로 읽는다: {error}", file=sys.stderr)
         return None
@@ -2635,7 +2636,7 @@ def preflight(repo, number, remote, pr=None, seen=None):
     changes = git_changes(repo, base, head)  # git: a fixed number of REST calls, whatever the PR's size
     if changes:
         paths, names, count = changes
-        if len(paths) >= 3000 or count >= 250:  # the same limits as REST: later reads list the files and commits
+        if count >= 250:  # the REST limit of the commit list that review-status and enqueue read later
             raise OSError("REST가 보여 주는 한도(파일 3000개, 커밋 250개)에 닿아 다 볼 수 없다")
     else:
         files = pages(f"repos/{repo}/pulls/{number}/files")
@@ -2678,7 +2679,9 @@ def preflight(repo, number, remote, pr=None, seen=None):
         # Grade inputs come from base: the PR cannot list itself out of the sensitive paths.
         # The files grading reads, in one fetch per side, not one REST call each. An asset PR downloads no asset;
         # a file left out still comes over git, one at a time.
-        read = paths if ".baseline/baseline.json" in paths else paths & (set(MANAGED) | {"AGENTS.md"})
+        read = paths & (set(MANAGED) | {"AGENTS.md"})
+        if ".baseline/baseline.json" in paths:  # what the upgrade exception reads; an asset it stops at is read alone
+            read |= {p for p in paths if p.startswith((".baseline/", ".claude/", ".github/", "docs/agents/"))}
         for sha in (base, head) if changes else ():
             git_files(repo, sha, read | {"REVIEW.md"})
         cache = {}
@@ -3093,6 +3096,7 @@ def cmd_review_status(args):
             raise OSError(f"실행 중에 base가 {last['base']['ref']}로 바뀌었다({last['base']['sha']}). 다시 실행한다")
         if (last.get("body") or "") != (pr.get("body") or ""):
             raise OSError("실행 중에 PR 본문이 바뀌었다. 다시 실행한다")
+        pr = last  # its state and draft are the latest
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"review-status: 실행 실패: {error}", file=sys.stderr)
         return 2
@@ -3640,15 +3644,14 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
 
     notes: a list that gets what does not stop the queue but the session should know (a bot review still running)."""
     first = gh_api(f"repos/{repo}/pulls/{number}")  # the cheap refusals first: they need no grading
-    early = [] if first["head"]["sha"] == sha else [f"head가 {sha}가 아니라 {first['head']['sha']}다"]
+    written = review_fields(first.get("body") or "")
+    # Not when the reviewed head is sha on an easy body: grading decides if the docs-only hint below applies.
+    hinted = written["등급"] == "쉬움" and written["리뷰한 head"] == sha
+    early = [] if first["head"]["sha"] == sha or hinted else [f"head가 {sha}가 아니라 {first['head']['sha']}다"]
     if (first["head"].get("repo") or {}).get("full_name") != first["base"]["repo"]["full_name"]:
         early.append("fork PR이다")
-    written = review_fields(first.get("body") or "")
     if written["등급"] == "어려움":
         early.append("어려움 등급이다(소유자가 GitHub 화면에서 넣는다)")
-    elif written["등급"] == "쉬움" and first["head"]["sha"] != sha == written["리뷰한 head"] \
-            and docs_after_review(repo, sha, first["head"]["sha"], first["base"]["sha"]) is None:
-        early.append(f"리뷰한 head 뒤 커밋이 문서만 바꿨다. 지금 head {first['head']['sha']}로 다시 부른다(POLICY §5)")
     if early:
         return None, early
     seen = {}

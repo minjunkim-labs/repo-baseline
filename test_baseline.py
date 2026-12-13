@@ -3764,10 +3764,11 @@ class ApiCountTests(unittest.TestCase):
                 gh.extra["user"] = {"login": "owner"}
                 if argv[0] == "enqueue":
                     argv = argv + [shas[1] if host else HEAD]
-                report = ReviewReportTests.SECTION.format(head=shas[1] if host else HEAD, left="없음")
+                report = ReviewReportTests.SECTION.format(head=shas[1] if host else HEAD, left="없음").replace("1/1", "5/5")
                 with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(report.encode()), encoding="utf-8")):
                     code, out = self.run_main(gh, argv, shas if host else None, origin if host else None)
-                self.assertIn(code, (0, 1), out)  # cross-review and --exception refuse an easy PR, after reading it
+                refused = argv[0] in ("cross-review", "bot-review") or "--exception" in argv  # easy PR: refused after it is read
+                self.assertEqual(code, 1 if refused else 0, (argv, out))
                 calls = [" ".join(argv[2:]) for argv in gh.calls if argv[:2] == ["gh", "api"]]  # GraphQL too
                 twice = [c for c, n in Counter(calls).items() if n > 1 and c != "-H Accept: application/vnd.github+json repos/o/r/pulls/7"]
                 self.assertEqual(twice, [], (argv[0], host))
@@ -5851,7 +5852,8 @@ class SkillsBumpTests(unittest.TestCase):
         from io import StringIO
         from unittest import mock
         out, err = StringIO(), StringIO()
-        with mock.patch.object(self.b.subprocess, "run", self.gh.run), redirect_stdout(out), redirect_stderr(err):
+        with mock.patch.object(self.b.subprocess, "run", self.gh.run), redirect_stdout(out), redirect_stderr(err), \
+                mock.patch.object(self.b, "GIT_HOST", str(self.root / "no-git-host")):  # git fails here: REST answers
             code = self.b.skills_bump(self.root, "--check" in flags, datetime.fromisoformat(NOW))
         return code, out.getvalue() + err.getvalue()
 
