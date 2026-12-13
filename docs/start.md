@@ -1,6 +1,6 @@
 # 시작
 
-새 저장소는 `init`, 이미 있는 저장소는 `migrate`로 코어를 적용한다. 판 올리기는 `upgrade`다. `init`·`migrate`·`check`는 Python 3.9 이상의 `python3`만 있으면 된다. `upgrade`·`review-*`·`cross-review`·`bot-review`·`unlabel`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로(v2.8.4부터) 읽어 대신한다. 명령 표는 [README](../README.md#명령)에 있다.
+새 저장소는 `init`, 이미 있는 저장소는 `migrate`로 코어를 적용한다. 판 올리기는 `upgrade`다. `init`·`migrate`·`check`는 Python 3.9 이상의 `python3`만 있으면 된다. `upgrade`·`review-*`·`cross-review`·`bot-review`·`unlabel`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. `upgrade`가 repo-baseline 태그를 `gh`로 읽지 못하면(세션의 API 범위 밖이면) 공개 저장소를 익명 `git`으로(v2.8.4부터) 읽어 대신한다. 태그의 파일과 PR의 변경 파일·커밋 목록은 `git`으로 한 번에 받는다. `git`으로 받지 못하면 파일마다 REST로 읽는다. 명령 표는 [README](../README.md#명령)에 있다.
 
 ## 0. 원본 받기
 
@@ -104,7 +104,7 @@ python3 -I .baseline/baseline.py doctor
 
 ## 판 올리기
 
-새 태그가 나오면 소비 레포에서 실행한다. 태그는 로그인된 `gh`로 GitHub REST에서 읽는다. 읽지 못하면(세션의 API 범위 밖이면) 익명 `git`으로 대신 읽는다(v2.8.4부터).
+새 태그가 나오면 소비 레포에서 실행한다. 태그는 로그인된 `gh`로 GitHub REST에서 읽는다. 읽지 못하면(세션의 API 범위 밖이면) 익명 `git`으로 대신 읽는다(v2.8.4부터). 태그의 파일은 `git`으로 한 번에 받는다.
 
 지금 판과 새 판 사이 태그의 [릴리스 노트](releases/)를 읽는다. 노트에서 판을 올리기 전에 하라고 한 일을 먼저 한다. 그 뒤 아래 명령을 실행한다.
 

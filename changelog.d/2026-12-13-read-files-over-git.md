@@ -1,0 +1,1 @@
+- `upgrade`·`review-preflight`·`review-status`·`enqueue`·`review-report`·`cross-review`·`bot-review`가 태그와 PR의 파일·커밋 목록을 `git`으로 한 번에 받고, 같은 실행 안에서 같은 REST 호출을 되풀이하지 않는다. `enqueue`는 head 불일치·fork·본문의 어려움 등급을 등급 계산 전에 거절한다. 손으로 옮길 일은 없다. 다음 `upgrade`로 받는다.
