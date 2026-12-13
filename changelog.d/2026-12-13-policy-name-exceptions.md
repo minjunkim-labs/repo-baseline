@@ -1,1 +1,1 @@
-- 소비 레포가 할 일은 없다. POLICY.md·AGENTS.md·REVIEW.md·ADR 0002에 이름 규칙 예외(리뷰 앱·리뷰 봇, 판을 고정한 upstream 사본)를 적고 WORKFLOW.md의 `poteto-agent` 확인 결과를 고치며, 관리 파일은 바꾸지 않는다.
+- 소비 레포가 할 일은 없다. POLICY.md·AGENTS.md·REVIEW.md·ADR 0002에 이름 규칙의 예외(리뷰 앱·리뷰 봇, lock이 고정한 upstream 사본)를 적는다. 관리 파일은 바꾸지 않는다.
