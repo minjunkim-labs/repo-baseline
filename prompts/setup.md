@@ -8,7 +8,7 @@
 
 ## 지킬 것
 
-- 원본은 공개 저장소 `https://github.com/minjunkim-labs/repo-baseline`의 태그 `v2.13.0`(또는 소유자가 정한 더 새 태그)이다. 저장소 밖의 새 임시 폴더에 받는다: `B="$(mktemp -d)/repo-baseline" && git clone --depth 1 --branch v2.13.0 https://github.com/minjunkim-labs/repo-baseline "$B"`. 소유자가 더 새 태그를 정했으면 `--branch`의 값을 그 태그로 바꾼다. 아래 `B`는 이 클론이다. 이미 있는 폴더(예: `/tmp/repo-baseline`)를 원본으로 쓰지 않는다.
+- 원본은 공개 저장소 `https://github.com/minjunkim-labs/repo-baseline`의 태그 `v2.13.1`(또는 소유자가 정한 더 새 태그)이다. 저장소 밖의 새 임시 폴더에 받는다: `B="$(mktemp -d)/repo-baseline" && git clone --depth 1 --branch v2.13.1 https://github.com/minjunkim-labs/repo-baseline "$B"`. 소유자가 더 새 태그를 정했으면 `--branch`의 값을 그 태그로 바꾼다. 아래 `B`는 이 클론이다. 이미 있는 폴더(예: `/tmp/repo-baseline`)를 원본으로 쓰지 않는다.
 - 읽을 것은 원본의 `docs/start.md`, `POLICY.md`, (GitHub이면) `github/README.md`, (배포하는 앱이면) `ops/README.md`, (쓰기 권한자가 둘 이상이면) `team/README.md`뿐이다. 판 올리기면 지금 판과 새 판 사이의 `docs/releases/v*.md`도 읽는다. `github/README.md`가 가리키는 파일(Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `claude-review.yml`, `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`, `.gemini/config.yaml`)은 읽고 복사한다. 이름이 낯설면 `GLOSSARY.md`를 읽는다.
 - 관리 블록(`<!-- baseline:start -->`~`<!-- baseline:end -->`)과 관리 파일은 고치지 않는다. 고치면 `check`가 실패한다. `docs/agents/`의 Matt 스킬 설정 세 파일(`issue-tracker.md`·`domain.md`·`triage-labels.md`)은 시작 파일이라 고쳐도 된다. 같은 폴더의 `LICENSE`는 관리 파일이고, ops 프로필의 `ops.md`는 `check`가 본다. `.gitattributes`는 맨 앞 줄 아래에만 더한다.
 - `migrate` 막힘은 원본 `docs/start.md` 2절의 표대로 푼다. 프로젝트 내용을 옮기기 전에는 어떤 파일도 지우지 않고, 관리 블록이 있는 파일(`AGENTS.md`, `REVIEW.md`)과 `CLAUDE.md`는 지우지 않는다. 옮길 곳이 분명하지 않으면 소유자에게 묻는다.
@@ -51,9 +51,9 @@
 
 ## 4. 판 올리기
 
-1. `.baseline/baseline.json`의 `version`을 적어 둔다.
+1. `.baseline/baseline.json`의 `version`을 적어 둔다. 그 판과 새 판 사이 태그의 `docs/releases/v*.md`를 읽고, 노트에서 판을 올리기 전에 하라고 한 일을 먼저 한다.
 2. `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`(로그인된 `gh`가 필요하다. repo-baseline을 `gh`로 읽지 못하면 익명 `git`으로 대신 읽는다(v2.8.4부터)). 관리 블록을 고쳐 두었으면 도구가 diff를 출력하고 멈춘다. 그때는 diff를 보고하고, 그 수정을 repo-baseline에 반영할지 소유자에게 묻는다. ops를 켰으면 도구가 `docs/agents/ops.md`를 새 판의 문구로 다시 쓰고 `뺀 도구:` 줄은 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. 그때는 `check`를 통과하게 고친 뒤 다시 돌린다. github 프로필의 workflow 사본은 지금 판의 원본과 같을 때만 새 판으로 바뀐다. 도구가 그대로 둔 사본의 이름을 출력하면 보고에 적는다. workflow가 바뀐 PR은 어려움이라 소유자가 병합한다.
-3. 1번 판과 새 판 사이 태그의 `docs/releases/v*.md`에서 소비 레포가 손으로 옮길 일을 한다.
+3. `upgrade`가 성공하면 1번에서 읽은 릴리스 노트의 나머지 작업을 한다.
 4. `check`가 `.claude/settings.json`을 지적하면 `python3 -I .baseline/baseline.py fix-settings`를 돌리고 diff를 보고에 붙인다.
 
 ## 5. 검증
