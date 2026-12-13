@@ -2894,15 +2894,17 @@ class EnqueueTests(unittest.TestCase):
         self.assertEqual(gh.writes[-1][2]["body"],
                          f"<!-- baseline-enqueue:55 result=queued -->\nenqueue: o/r#7을 {HEAD}로 머지 큐에 넣었다")
 
-    def test_the_workflow_never_queues_without_an_app_token(self):
+    def test_the_workflow_never_queues_without_a_usable_app_token(self):
         # A GITHUB_TOKEN entry starts no merge_group run and drops out at the check timeout, so there is no fallback.
-        for env, why in (({"BASELINE_QUEUE_TOKEN": "", "QUEUE_TOKEN_OUTCOME": ""}, "ENQUEUE_APP_CLIENT_ID"),  # no App variable
-                         ({"BASELINE_QUEUE_TOKEN": "", "QUEUE_TOKEN_OUTCOME": "failure"}, "ENQUEUE_APP_PRIVATE_KEY")):
+        for token, outcome in (("", "skipped"), ("", "failure"), ("app-token", "failure")):
             gh = self.gh()
+            env = {"BASELINE_QUEUE_TOKEN": token, "QUEUE_TOKEN_OUTCOME": outcome}
             code, out = self.event(gh, f"/enqueue {HEAD}", env=env)
             self.assertEqual((code, gh.mutations), (2, []), out)
-            self.assertTrue(gh.writes[-1][2]["body"].startswith("<!-- baseline-enqueue:55 result=error -->"))
-            self.assertIn(why, gh.writes[-1][2]["body"])
+            answer = gh.writes[-1][2]["body"]
+            self.assertTrue(answer.startswith("<!-- baseline-enqueue:55 result=error -->"))
+            self.assertIn("ENQUEUE_APP_CLIENT_ID", answer)
+            self.assertIn("ENQUEUE_APP_PRIVATE_KEY", answer)
 
     def test_the_workflow_queues_for_a_writer_and_answers_with_the_marker(self):
         gh = self.gh()

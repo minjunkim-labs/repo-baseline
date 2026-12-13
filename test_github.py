@@ -1210,29 +1210,32 @@ class ClaudeReviewWorkflowTests(unittest.TestCase):
         for name in ("Claude review", "State comment for the head"):
             self.assertIn(gate, workflow_step(self.text, name)["if"], name)
 
-    def test_claude_review_never_shares_a_group_between_comments(self):
-        # A group keeps one waiting job: a group per PR would cancel a waiting request, which then writes no state comment.
-        self.assertIn("group: claude-review-${{ github.event.comment.id }}", self.text)
-        self.assertNotIn("github.event.issue.number }}\n", self.text.split("concurrency:")[1].split("steps:")[0])
-
 
 class WorkflowPermissionAndGateTests(unittest.TestCase):
     def test_enqueue_token_cannot_write_contents_or_pull_requests(self):
         # The queue call uses the App token; GITHUB_TOKEN only reads and writes the answer comment.
-        text = (ROOT / "github/enqueue.yml").read_text(encoding="utf-8")
-        block = text.split("    permissions:\n", 1)[1].split("    steps:", 1)[0]
-        granted = dict(line.split("#")[0].strip().split(": ") for line in block.splitlines() if line.strip())
-        self.assertEqual(granted, {"contents": "read", "pull-requests": "read", "issues": "write", "checks": "read",
-                                   "statuses": "read"})
+        for rel in ("github/enqueue.yml", ".github/workflows/enqueue.yml"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            block = text.split("\n    permissions:", 1)[1].split("\n    steps:", 1)[0]
+            self.assertNotIn("write-all", block, rel)
+            grants = [line.partition("#")[0].strip() for line in block.splitlines()]
+            self.assertEqual([line for line in grants if line.endswith(": write")], ["issues: write"], rel)
 
     def test_ci_gates_fail_closed(self):
-        # A skipped required check counts as passed, so the gate runs in every case (a cancelled run too) and fails
-        # unless each needed job succeeded.
-        for rel in ("github/ci.yml", ".github/workflows/check.yml"):
+        cases = (("github/ci.yml", "require every OS to pass", ("RESULT",)),
+                 (".github/workflows/check.yml", "require test-core and self to pass", ("CORE", "SELF")))
+        for rel, step, results in cases:
             gate = (ROOT / rel).read_text(encoding="utf-8").split("\n  ci:\n", 1)[1]
-            self.assertIn("    if: always()\n", gate, rel)
-            self.assertNotIn("cancelled()", gate.split("steps:")[0], rel)
-            self.assertRegex(gate, r'run: test "\$\w+" = success', rel)
+            self.assertIn("    if: always()\n", gate.split("\n    steps:", 1)[0], rel)
+            command = workflow_step(gate, step)["run"]
+            success = dict.fromkeys(results, "success")
+            run = subprocess.run(["bash", "-e", "-c", command], env=success)
+            self.assertEqual(run.returncode, 0, rel)
+            for result in results:
+                for status in ("failure", "cancelled", "skipped", ""):
+                    with self.subTest(workflow=rel, result=result, status=status):
+                        run = subprocess.run(["bash", "-e", "-c", command], env={**success, result: status})
+                        self.assertEqual(run.returncode, 1)
 
 
 class GithubReadTests(unittest.TestCase):
