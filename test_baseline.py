@@ -3605,6 +3605,7 @@ class ApiCountTests(unittest.TestCase):
         self.b = b
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.origins = {}  # pr(): (files, commits, hard) -> (origin shas, listed commits)
         for name in ("GIT_TREES", "GIT_DIRS", "GIT_SIZES"):  # each test fetches into its own bare repos
             patcher = mock.patch.dict(getattr(b, name), clear=True)
             patcher.start()
@@ -3684,7 +3685,14 @@ class ApiCountTests(unittest.TestCase):
         per = [{f"docs/c{c}/f{i}.md": b"x\n" for i in range(files) if i % commits == c} for c in range(commits)]
         if hard:
             per[0]["src/run.py"] = b"x\n"
-        shas = self.origin(base, per)
+        # Building the origin's commits is the slow part, and a run only reads it: one origin per shape, fresh caches per run.
+        key = (files, commits, hard)
+        if key in self.origins:
+            for cache in (self.b.GIT_TREES, self.b.GIT_DIRS, self.b.GIT_SIZES):
+                cache.clear()
+        else:
+            self.origins[key] = self.origin(base, per), self.listed
+        shas, self.listed = self.origins[key]
         head = dict(base, **{rel: data for tree in per for rel, data in tree.items()})
         listed = self.listed[:-1] + [HEAD]
         reviewed = listed[0] if after_first or hard else HEAD

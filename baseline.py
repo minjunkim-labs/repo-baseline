@@ -882,10 +882,10 @@ MANAGED = {
 # The github profile's workflows of this version: consumer path -> sha256 of github/<name>. Not managed: check
 # does not need them. upgrade swaps a copy that still has these bytes for the tag's. test_baseline.py keeps them equal to github/.
 WORKFLOWS = {
-    ".github/workflows/ci.yml": "2f2cfed7a31d3dec3567456371339d58fb242bd83b08f79fb38d5e52057bbffd",
-    ".github/workflows/claude-review.yml": "93c657e5383e58d1dcfd558e2bd79dc5498c40d79b6712b8eb52135d06e0bad9",
+    ".github/workflows/ci.yml": "c38fcd970d47fa11437a188dabaf49298f56adcd21aeb57e1b2b5f34a98fa381",
+    ".github/workflows/claude-review.yml": "6b8bff12dae8e860f97b7cbd6c986dddf67b7b4d7252cf7eb9166079d4bdf23d",
     ".github/workflows/enqueue.yml": "57ee176b7a481d985763e1ada9f423650a4ee0d15227eacf6f43aaf087ce8818",
-    ".github/workflows/merge-queue-dequeued.yml": "dca6ba80029981e7180476b2b35a22b46dce3f3834f2480496ecc47afbe365b6",
+    ".github/workflows/merge-queue-dequeued.yml": "23ddfd21c213159c134467d4e64aa4df33203cf62e2a9f34347e581df6ebc096",
 }
 SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.
@@ -952,7 +952,7 @@ ENQUEUE_MARK = "<!-- baseline-enqueue:{id} result={result} -->"
 ENQUEUE_REPLY = re.compile(r"<!-- baseline-enqueue:(\d+) result=(queued|refused|error) -->\n?(.*)", re.DOTALL)
 ENQUEUE_RESULTS = {"queued": 0, "refused": 1, "error": 2}
 ACTIONS_BOT = "github-actions[bot]"
-CLOUD_WAIT, CLOUD_POLL = 100, 5  # seconds to wait for the workflow's reply, and between looks (under an agent shell's 120 s limit)
+CLOUD_WAIT, CLOUD_POLL = 100, 10  # seconds to wait for the workflow's reply, and between looks (under an agent shell's 120 s limit)
 PASSED = {"success", "neutral", "skipped"}
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest("
             "number:$number){id body createdAt userContentEdits(last:100){nodes{editedAt editor{__typename}}} "
