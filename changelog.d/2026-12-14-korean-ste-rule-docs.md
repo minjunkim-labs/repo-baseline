@@ -1,0 +1,1 @@
+- `core/AGENTS.md`·`core/REVIEW.md`와 루트 `AGENTS.md`의 초장문 규칙을 `korean-ste` 엄격 모드로 분리하고 중복 문장을 정리한다. 소비 레포는 다음 태그에서 `upgrade`로 관리 블록을 받으면 되며, 손으로 옮길 일은 없다.
