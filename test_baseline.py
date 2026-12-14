@@ -4054,9 +4054,33 @@ class PRSnapshotTests(unittest.TestCase):
         self.assertTrue(snap.moved())
         self.assertEqual((snap.head, snap.pr), (HEAD, pushed))
 
+    def test_moved_head_only_ignores_a_base_move(self):
+        rebased = dict(self.PR, base=dict(self.PR["base"], sha="e" * 40))
+        pushed = dict(self.PR, head=dict(self.PR["head"], sha="e" * 40))
+        snap, io = self.snap(rest={"repos/o/r/pulls/7": rebased})
+        self.assertFalse(snap.moved(head_only=True))
+        self.assertTrue(snap.moved())
+        io.rest["repos/o/r/pulls/7"] = pushed
+        self.assertTrue(snap.moved(head_only=True))
+        self.assertEqual(io.calls["get", "repos/o/r/pulls/7"], 3)
+
+    def test_linked_rest_read_is_kept(self):
+        trees = {f"repos/o/r/git/trees/{sha}?recursive=1": {"tree": [{"path": "l", "mode": "120000"}]}
+                 for sha in (BASE, HEAD)}
+        snap, io = self.snap(rest=trees)
+        self.assertEqual([snap.linked(), snap.linked()], [{"l"}, {"l"}])
+        self.assertEqual(sum(io.calls.values()), 2)
+
+    def test_commit_rest_read_is_kept(self):
+        sha = "d" * 40
+        snap, io = self.snap(rest={f"repos/o/r/commits/{sha}?per_page=100&page=1": {
+            "parents": [{"sha": BASE}], "files": [{"filename": "a"}]}})
+        self.assertEqual([snap.commit(sha, BASE), snap.commit(sha, BASE)], [([{"sha": BASE}], [{"filename": "a"}])] * 2)
+        self.assertEqual(sum(io.calls.values()), 2)  # one log, one commit read
+
 
 class CrossReviewTests(unittest.TestCase):
-    CLAUDE ="x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
+    CLAUDE = "x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
     CODEX = "x\n\nCo-authored-by: Codex <codex@openai.com>"
     GEMINI = "x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>"
     GROK = "x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"

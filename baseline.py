@@ -2712,8 +2712,8 @@ class PRSnapshot:
         self.fork = (self.pr["head"].get("repo") or {}).get("full_name") != self.pr["base"]["repo"]["full_name"]
         self.over_git = None  # changes() sets it: whether git read the changes, so the trees and files are there too
         self.compared = {}  # reported head -> the compare answer from it to head
-        self._changes = self._files = self._commits = self._count = self._commit_files = None
-        self._read, self._logs = {}, {}
+        self._changes = self._files = self._commits = self._count = self._commit_files = self._linked = None
+        self._read, self._logs, self._fetched = {}, {}, {}
 
     def changes(self):
         """(paths, names): what the diff base...head changes, as the PR's file list, and that plus every path a commit
@@ -2763,6 +2763,8 @@ class PRSnapshot:
         """The symlink and submodule paths of base and head. The contents API follows symlinks, so the bytes alone
         cannot show a link or a submodule. Both sides count: a PR that turns a link into a file changes what the link
         used to reach."""
+        if self._linked is not None:
+            return self._linked
         linked = set()
         for sha in (self.base, self.head):
             if self.over_git:
@@ -2775,6 +2777,7 @@ class PRSnapshot:
             if tree.get("truncated"):
                 raise OSError("트리가 커서 REST가 다 보여 주지 않는다")
             linked |= {e["path"] for e in tree["tree"] if e["mode"] in ("120000", "160000")}
+        self._linked = linked
         return linked
 
     def prefetch(self, paths):
@@ -2816,10 +2819,12 @@ class PRSnapshot:
         known = self._commit_files or self._logs[since]
         if sha in known:
             return known[sha]
-        path = f"repos/{self.repo}/commits/{sha}"
-        first = self.io.get(f"{path}?per_page=100&page=1")
-        parents = first.get("parents")
-        return parents, self._commit_pages(path, first) if len(parents or []) == 1 else first.get("files")
+        if sha not in self._fetched:
+            path = f"repos/{self.repo}/commits/{sha}"
+            first = self.io.get(f"{path}?per_page=100&page=1")
+            parents = first.get("parents")
+            self._fetched[sha] = parents, self._commit_pages(path, first) if len(parents or []) == 1 else first.get("files")
+        return self._fetched[sha]
 
     def _commit_pages(self, path, first):
         """The changed files of a commit, starting with its already-read first page."""
@@ -2828,10 +2833,11 @@ class PRSnapshot:
             raise ValueError(f"{path}: 파일 목록이 아니다")
         return changed + self.io.pages(path, "files", 2) if len(changed) >= 100 else changed
 
-    def moved(self):
-        """Read the PR again (pr is then that read) and say whether its head or base is not this snapshot's."""
+    def moved(self, head_only=False):
+        """Read the PR again (pr is then that read) and say whether its head or base is not this snapshot's.
+        head_only: only the head counts, for a write that a base move does not make wrong."""
         self.pr = self.io.get(f"repos/{self.repo}/pulls/{self.number}")
-        return self.pr["head"]["sha"] != self.head or self.pr["base"]["sha"] != self.base
+        return self.pr["head"]["sha"] != self.head or not head_only and self.pr["base"]["sha"] != self.base
 
 
 def preflight(snap, remote):
@@ -3264,7 +3270,7 @@ def cmd_review_status(args):
             docs = docs_after_review(snap, reported)
         requested, bot_config = False, False
         if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
-            bot_config = contents(repo, ".coderabbit.yaml", report["base"]) is not None
+            bot_config = snap.read(report["base"], ".coderabbit.yaml") is not None
             requested = bot_review_requested(issue_comments)
         moved = snap.moved()  # read again after the last call: a push during the reads above is caught too
         last = snap.pr
@@ -3739,7 +3745,7 @@ def cmd_cross_review(args):
         print(f"cross-review: --dry-run이라 달지 않는다. 달 댓글:\n{body}")
         return 0
     try:
-        if gh_api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != head:
+        if snap.moved(head_only=True):
             raise OSError("실행 중에 head가 바뀌었다. 다시 실행한다")
         posted = github_post(f"repos/{repo}/issues/{number}/comments", {"body": body})
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -3780,7 +3786,7 @@ def cmd_bot_review(args):
         print("bot-review: 달지 않는다: 리뷰 봇이 이 head에서 이미 돌았다(체크박스 요청 등). 리뷰 봇은 PR마다 한 번만 요청한다(POLICY §3)")
         return 0
     try:
-        if gh_api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != report["head"]:
+        if snap.moved(head_only=True):
             raise OSError("실행 중에 head가 바뀌었다. 다시 실행한다")
         posted = github_post(f"repos/{repo}/issues/{number}/comments", {"body": "@coderabbitai review"})
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -4058,7 +4064,7 @@ def scope_problems(text, paths):
     return problems
 
 
-def cite_problems(repo, head, text, paths):
+def cite_problems(snap, text, paths):
     """Findings that cite `path:line` outside the head version of a changed file: the position drifted."""
     items = finding_items(section(("## Review\n" + text).encode("utf-8"), "Review"))
     problems, length = [], {}
@@ -4068,7 +4074,7 @@ def cite_problems(repo, head, text, paths):
                 continue
             if path not in length:
                 try:
-                    data = contents(repo, path, head)
+                    data = snap.read(snap.head, path)
                 except OSError:  # too large to read: the position stays unchecked
                     data = None
                 length[path] = None if data is None else len(data.splitlines())  # None: deleted in the PR
@@ -4257,7 +4263,7 @@ def cmd_review_report(args):
             judged.append((int(cid), reply.strip()))
         repo, number = pr_target(args.pr, args.remote)
         snap = PRSnapshot(repo, number)
-        pr, head = snap.pr, snap.head
+        head = snap.head
         report = None
         if given or args.owner_decision:  # POLICY §3·§5: the reviewer's report stays; only exception lines and labels change
             checked = preflight(snap, args.remote)
@@ -4289,7 +4295,7 @@ def cmd_review_report(args):
             reviewed = review_fields("## Review\n" + text)["리뷰한 head"]
             # POLICY §5: a report on an earlier head stands when the commits after it changed only docs
             at = reviewed if reviewed != head and docs_after_review(snap, reviewed) is None else head
-            problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(repo, head, text, paths)
+            problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
         if problems:
             for problem in problems:
                 print(f"review-report: 쓰지 않는다: {problem}")
@@ -4371,8 +4377,9 @@ def cmd_review_report(args):
                 print(f"review-report: 댓글 {cid}{said} 해결했다")
         except (OSError, subprocess.SubprocessError) as error:
             raise OSError(f"{error} (이미 답한 댓글: {', '.join(answered) or '없음'}. 본문은 쓰지 않았다)") from error
-        pr = gh_api(f"repos/{repo}/pulls/{number}")  # read again: bots rewrite the body while threads are answered
-        if pr["head"]["sha"] != head:
+        moved = snap.moved(head_only=True)  # read again: bots rewrite the body while threads are answered
+        pr = snap.pr
+        if moved:
             print(f"review-report: 쓰지 않는다: 실행 중에 head가 {pr['head']['sha']}로 바뀌었다")
             return 1
         if report is not None and review_parts(pr["body"] or "")[1] != report:  # do not write over a newer report
