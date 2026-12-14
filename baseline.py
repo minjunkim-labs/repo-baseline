@@ -2713,7 +2713,7 @@ class PRSnapshot:
         self.over_git = None  # changes() sets it: whether git read the changes, so the trees and files are there too
         self.compared = {}  # reported head -> the compare answer from it to head
         self._changes = self._files = self._commits = self._count = self._commit_files = self._linked = None
-        self._read, self._logs, self._fetched = {}, {}, {}
+        self._read, self._logs, self._rest_commits = {}, {}, {}
 
     def changes(self):
         """(paths, names): what the diff base...head changes, as the PR's file list, and that plus every path a commit
@@ -2819,12 +2819,12 @@ class PRSnapshot:
         known = self._commit_files or self._logs[since]
         if sha in known:
             return known[sha]
-        if sha not in self._fetched:
+        if sha not in self._rest_commits:
             path = f"repos/{self.repo}/commits/{sha}"
             first = self.io.get(f"{path}?per_page=100&page=1")
             parents = first.get("parents")
-            self._fetched[sha] = parents, self._commit_pages(path, first) if len(parents or []) == 1 else first.get("files")
-        return self._fetched[sha]
+            self._rest_commits[sha] = parents, self._commit_pages(path, first) if len(parents or []) == 1 else first.get("files")
+        return self._rest_commits[sha]
 
     def _commit_pages(self, path, first):
         """The changed files of a commit, starting with its already-read first page."""
