@@ -75,7 +75,7 @@ _피할 말_: 리뷰 봇(CodeRabbit 같은 봇이다), 교차 리뷰 봇
 _피할 말_: 교차 리뷰, 크로스 리뷰(명령 이름 `cross-review`만 쓴다)
 
 **PR 스냅숏**:
-명령 하나가 PR 하나를 읽은 것이다. `baseline.py`의 `PRSnapshot`이다. 명령마다 한 번 만들고, PR JSON·head·base·변경 경로·커밋·커밋별 파일·파일 내용·리뷰한 head부터의 비교를 처음 물을 때 한 번 읽어 둔다. head와 base는 처음 읽은 값이다. `moved()`는 PR을 다시 읽어 head나 base가 바뀌었는지만 판정한다. 바뀌었을 때 할 일은 부른 명령이 정한다.
+명령 하나가 PR 하나를 읽은 것이다. `baseline.py`의 `PRSnapshot`이다. 명령마다 한 번 만들고, PR JSON·head·base·변경 경로·커밋·커밋별 파일·파일 내용·리뷰한 head부터의 비교를 처음 물을 때 한 번 읽어 둔다. head와 base는 처음 읽은 값이다. `moved()`는 PR을 다시 읽어 head나 base가 바뀌었는지만 판정한다. `moved(head_only=True)`는 head만 본다. 바뀌었을 때 할 일은 부른 명령이 정한다.
 _피할 말_: PR 캐시, seen
 
 ### 모델

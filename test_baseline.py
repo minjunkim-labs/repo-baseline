@@ -4054,9 +4054,33 @@ class PRSnapshotTests(unittest.TestCase):
         self.assertTrue(snap.moved())
         self.assertEqual((snap.head, snap.pr), (HEAD, pushed))
 
+    def test_moved_head_only_ignores_a_base_move(self):
+        rebased = dict(self.PR, base=dict(self.PR["base"], sha="e" * 40))
+        pushed = dict(self.PR, head=dict(self.PR["head"], sha="e" * 40))
+        snap, io = self.snap(rest={"repos/o/r/pulls/7": rebased})
+        self.assertFalse(snap.moved(head_only=True))
+        self.assertTrue(snap.moved())
+        io.rest["repos/o/r/pulls/7"] = pushed
+        self.assertTrue(snap.moved(head_only=True))
+        self.assertEqual(io.calls["get", "repos/o/r/pulls/7"], 3)
+
+    def test_linked_rest_read_is_kept(self):
+        trees = {f"repos/o/r/git/trees/{sha}?recursive=1": {"tree": [{"path": "l", "mode": "120000"}]}
+                 for sha in (BASE, HEAD)}
+        snap, io = self.snap(rest=trees)
+        self.assertEqual([snap.linked(), snap.linked()], [{"l"}, {"l"}])
+        self.assertEqual(sum(io.calls.values()), 2)
+
+    def test_commit_rest_read_is_kept(self):
+        sha = "d" * 40
+        snap, io = self.snap(rest={f"repos/o/r/commits/{sha}?per_page=100&page=1": {
+            "parents": [{"sha": BASE}], "files": [{"filename": "a"}]}})
+        self.assertEqual([snap.commit(sha, BASE), snap.commit(sha, BASE)], [([{"sha": BASE}], [{"filename": "a"}])] * 2)
+        self.assertEqual(sum(io.calls.values()), 2)  # one log, one commit read
+
 
 class CrossReviewTests(unittest.TestCase):
-    CLAUDE ="x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
+    CLAUDE = "x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
     CODEX = "x\n\nCo-authored-by: Codex <codex@openai.com>"
     GEMINI = "x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>"
     GROK = "x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"
@@ -4716,6 +4740,28 @@ class CrossReviewTests(unittest.TestCase):
         self.assertIn("병합 준비:", out)  # the command ran to the end, so the missing note is not a failed run
         self.assertNotIn("앱 리뷰가 아직 없다", out)
 
+    def test_cross_review_and_bot_review_reject_head_move_before_posting_but_not_base_move(self):
+        for name, invoke in (("cross-review", self.cross), ("bot-review", lambda gh: self.run_cmd(gh, "bot-review"))):
+            for side, posted in (("head", False), ("base", True)):
+                gh = self.gh()
+                reads, answer = [], gh.answer
+
+                def moving(path, side=side, reads=reads, answer=answer):
+                    result = answer(path)
+                    if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
+                        reads.append(1)
+                        if len(reads) >= 3:  # preflight reads the PR twice; the third read is before posting
+                            result = dict(result, **{side: dict(result[side], sha="d" * 40 if side == "head" else "e" * 40)})
+                    return result
+                gh.answer = moving
+                code, out = invoke(gh)
+                self.assertEqual(len(reads), 3, (name, side, out))
+                if posted:
+                    self.assertEqual((code, len(self.posts(gh))), (0, 1), (name, side, out))
+                else:
+                    self.assertEqual((code, self.posts(gh)), (2, []), (name, side, out))
+                    self.assertIn("실행 중에 head가 바뀌었다", out)
+
 
 class UnlabelTests(unittest.TestCase):
     def run_unlabel(self, *argv, stderr="", code=0):
@@ -5226,6 +5272,29 @@ class ReviewReportTests(unittest.TestCase):
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정: 버림", remote="true")
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.writes[0][:2], ("POST", "repos/o/r/pulls/7/comments/5/replies"))
+
+    def test_rejects_head_move_before_posting_but_not_base_move(self):
+        for side, posted in (("head", False), ("base", True)):
+            gh = self.gh()
+            before, reads, answer = gh.body, [], gh.answer
+
+            def moving(path, side=side, reads=reads, answer=answer):
+                result = answer(path)
+                if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
+                    reads.append(1)
+                    if len(reads) >= 2:  # the second read is before PATCH
+                        result = dict(result, **{side: dict(result[side], sha="d" * 40 if side == "head" else "e" * 40)})
+                return result
+            gh.answer = moving
+            text = self.SECTION.format(head=HEAD, left="없음")
+            code, out = self.report(gh, text)
+            self.assertEqual(len(reads), 2, (side, out))
+            if posted:
+                self.assertEqual((code, [w[:2] for w in gh.writes]), (0, [("PATCH", "repos/o/r/pulls/7")]), (side, out))
+                self.assertIn(text, gh.body)
+            else:
+                self.assertEqual((code, gh.body, gh.writes), (1, before, []), (side, out))
+                self.assertIn("실행 중에 head가", out)
 
 
 class SettingsFixTests(unittest.TestCase):
