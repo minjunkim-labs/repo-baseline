@@ -1676,8 +1676,31 @@ class GradePathPropertyTests(unittest.TestCase):
     EXTS = (".md", ".rst", ".adoc")
     WORDS = ("api", "guide", "intro", "notes", "design", "usage")  # plain folder and file stems, no special meaning in §3
     NAMED = ("README", "CHANGELOG", "CONTRIBUTING")
-    preflight = PreflightTests.preflight
-    grade = PreflightTests.grade
+
+    @classmethod
+    def setUpClass(cls):
+        import baseline as b
+        cls.b = b
+        cls.base = core_tree()
+        cls.base_tree = {rel: ("100644", "0" * 40) for rel in cls.base}
+        cls.base_files = {(BASE, rel): data for rel, data in cls.base.items()}
+
+    def grade(self, head_changes):
+        paths = set(head_changes)
+        head_tree = dict(self.base_tree)
+        files = dict(self.base_files)
+        for rel, data in head_changes.items():
+            if data is None:
+                head_tree.pop(rel, None)
+            else:
+                head_tree[rel] = ("100644", "0" * 40)
+                files[HEAD, rel] = data
+        io = MemoryReads(rest={"repos/o/r/pulls/7": PRSnapshotTests.PR}, git=(paths, set(paths), 1),
+                         trees={BASE: self.base_tree, HEAD: head_tree}, files=files)
+        report = self.b.preflight(self.b.PRSnapshot("o/r", "7", PRSnapshotTests.PR, io), "origin")
+        self.assertIsNotNone(report)
+        self.assertEqual(report["env_file_hits"], [])
+        return report["grade"], report["reasons"]
 
     def is_doc(self, *paths):
         return self.grade({path: b"x\n" for path in paths})[0] == "문서"
@@ -3709,6 +3732,34 @@ class ApiCountTests(unittest.TestCase):
                 "files": [{"filename": rel} for tree in per[1:] for rel in sorted(tree)]}
         return gh, shas[:2], shas[2]
 
+    def memory_pr(self, files, commits, after_first=False):
+        """(gh, io, reviewed): an easy PR in memory (MemoryReads) with `files` docs over `commits` commits."""
+        base = core_tree()
+        per = [{f"docs/c{c}/f{i}.md": b"x\n" for i in range(files) if i % commits == c} for c in range(commits)]
+        listed = [f"{i:040x}" for i in range(1, commits)] + [HEAD]
+        reviewed = listed[0] if after_first else HEAD
+        body = REPORT.format(head=reviewed, grade="쉬움", left="없음")
+        head = dict(base, **{rel: data for tree in per for rel, data in tree.items()})
+        gh = EnqueueGitHub(base, head, body=body)
+        gh.commits = {sha: sorted(tree) for sha, tree in zip(listed, per)}
+        pr = gh.answer("repos/o/r/pulls/7")
+        paths = {rel for tree in per for rel in tree}
+        rest = {"repos/o/r/pulls/7": pr,
+                f"repos/o/r/compare/{BASE}...{HEAD}": {"commits": gh.pr_commits(), "total_commits": len(listed)}}
+        if after_first:
+            rest[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {
+                "status": "ahead", "total_commits": len(listed) - 1, "commits": [{"sha": sha} for sha in listed[1:]],
+                "files": [{"filename": rel} for tree in per[1:] for rel in sorted(tree)]}
+        log = {sha: ([parent], [{"filename": rel} for rel in sorted(tree)])
+               for parent, sha, tree in zip([BASE] + listed[:-1], listed, per)}
+        base_tree = {rel: ("100644", "0" * 40) for rel in base}
+        head_tree = {rel: ("100644", "0" * 40) for rel in head}
+        mem_files = {(BASE, rel): data for rel, data in base.items()}
+        mem_files.update({(HEAD, rel): data for rel, data in head.items()})
+        io = MemoryReads(rest=rest, git=(paths, set(paths), len(listed)),
+                         trees={BASE: base_tree, HEAD: head_tree}, files=mem_files, log=log)
+        return gh, io, reviewed
+
     def test_preflight_rest_calls_do_not_grow_with_commits_or_files(self):
         counts = {}
         for files, commits in ((3, 1), (400, 40)):
@@ -3765,17 +3816,21 @@ class ApiCountTests(unittest.TestCase):
 
     def test_dependabot_exception_needs_the_whole_rest_file_list(self):
         """git sees every path, but the exception reads patches from REST, which lists at most 3000 files."""
-        lock = PreflightTests.LOCK
+        from unittest import mock
+        core = core_tree()
+        patch = '@@ -1,1 +1,1 @@\n-  "version": "1.2.3"\n+  "version": "1.2.4"\n'
 
         def grade(count, listed):
-            old = {f"p{i}/package-lock.json": lock.encode() for i in range(count)}
-            new = {rel: lock.replace("1.2.3", "1.2.4").encode() for rel in old}
-            base = dict(core_tree(), **old)
-            shas = self.origin(base, [new])
-            gh = FakeGitHub(base, dict(base, **new), author=BOT)
-            full = gh.files()
-            gh.files = lambda: full[:listed]
-            code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"], shas[:2], shas[2])
+            paths = {f"p{i}/package-lock.json" for i in range(count)}
+            files = [{"filename": p, "status": "modified", "patch": patch} for p in sorted(paths)][:listed]
+            gh = FakeGitHub(core, core, author=BOT)
+            pr = gh.answer("repos/o/r/pulls/7")
+            tree = {rel: ("100644", "0" * 40) for rel in set(core) | paths}
+            mem_files = {(ref, rel): data for ref in (BASE, HEAD) for rel, data in core.items()}
+            io = MemoryReads(rest={"repos/o/r/pulls/7": pr}, lists={"repos/o/r/pulls/7/files": files},
+                             git=(paths, set(paths), 1), trees={BASE: tree, HEAD: tree}, files=mem_files)
+            with mock.patch.object(self.b, "PR_READS", io):
+                code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"])
             self.assertEqual(code, 0, out)
             return json.loads(out)["grade"]
         self.assertEqual(grade(2, 2), "쉬움")  # the whole list: the exception as before
@@ -3881,31 +3936,47 @@ class ApiCountTests(unittest.TestCase):
     def test_review_status_and_enqueue_rest_calls_do_not_grow(self):
         """GitHub lists a PR's commits 100 a page, so 150 and 249 commits must cost what one does. after_first: the
         commits after the reviewed head are checked for docs only, one by one (2 commits: one after it)."""
+        from unittest import mock
         per_commit = re.compile(r"repos/o/r/commits/[0-9a-f]{40}$")
+        # Real bare-git adapter check for PRReads.log() with after_first=True (small PR).
+        for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
+            gh, shas, host = self.pr(4, 2, after_first=True)
+            code, out = self.run_main(gh, argv + [shas[1]] if argv[0] == "enqueue" else argv, shas, host)
+            self.assertEqual(code, 0, out)
+            calls = self.rest(gh)
+            self.assertFalse([c for c in calls if "/pulls/7/commits" in c or "/files" in c
+                              or per_commit.fullmatch(c.split("?")[0])], calls)
+        # Scaling check over MemoryReads seam (1/2, 150, 249 commits).
         for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
             for after_first, sizes in ((False, (1, 150, 249)), (True, (2, 150, 249))):
                 counts = {}
                 for commits in sizes:
-                    gh, shas, host = self.pr(100, commits, after_first)
-                    code, out = self.run_main(gh, argv + [shas[1]] if argv[0] == "enqueue" else argv, shas, host)
+                    gh, io, reviewed = self.memory_pr(100, commits, after_first)
+                    with mock.patch.object(self.b, "PR_READS", io):
+                        code, out = self.run_main(gh, argv + [HEAD] if argv[0] == "enqueue" else argv)
                     self.assertEqual(code, 0, out)
-                    calls = self.rest(gh)
-                    self.assertFalse([c for c in calls if "/pulls/7/commits" in c or "/files" in c
-                                      or per_commit.fullmatch(c.split("?")[0])], calls)
-                    counts[commits] = len(calls)
+                    io_rest = [(key[1], n) for key, n in io.calls.items()
+                               if isinstance(key, tuple) and key[0] in ("get", "pages")]
+                    rest_calls = self.rest(gh) + [p for p, _ in io_rest]
+                    self.assertFalse([c for c in rest_calls if "/pulls/7/commits" in c or "/files" in c
+                                      or per_commit.fullmatch(c.split("?")[0])], rest_calls)
+                    self.assertEqual(io.calls["changes"], 1)
+                    if after_first:
+                        self.assertEqual(io.calls["log", reviewed], 1)
+                    counts[commits] = len(self.rest(gh)) + sum(n for _, n in io_rest)
                 self.assertEqual(len(set(counts.values())), 1, (argv[0], after_first, counts))
 
-    def test_pr_commits_falls_back_to_pages_when_compare_does_not_return_the_list(self):
-        from unittest import mock
-        report = {"base": BASE, "head": HEAD}
+    def test_commits_falls_back_to_pages_when_compare_does_not_return_the_list(self):
         persisted = [{"sha": HEAD}]
         for response in (None, {"commits": [], "total_commits": 0}, {"commits": [], "total_commits": 1},
                          ValueError("invalid JSON")):
             with self.subTest(response=response):
-                with mock.patch.object(self.b, "gh_api", side_effect=[response]), \
-                        mock.patch.object(self.b, "pages", return_value=persisted) as paged:
-                    self.assertEqual(self.b.pr_commits("o/r", "7", report, {"commit_count": 1}), persisted)
-                paged.assert_called_once_with("repos/o/r/pulls/7/commits")
+                io = MemoryReads(git=({"a"}, {"a"}, 1), rest={PRSnapshotTests.COMPARE: response},
+                                 lists={"repos/o/r/pulls/7/commits": persisted})
+                snap = self.b.PRSnapshot("o/r", "7", PRSnapshotTests.PR, io)
+                snap.changes()
+                self.assertEqual(snap.commits(), persisted)
+                self.assertEqual(io.calls["pages", "repos/o/r/pulls/7/commits"], 1)
 
     def test_no_command_repeats_a_call(self):
         """pulls/7 alone is read again on purpose: a push during the run must not go unseen. The commands that act on

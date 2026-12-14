@@ -1,0 +1,1 @@
+- 손으로 옮길 일은 없다. `baseline.py`의 남은 `pr_commits` 도우미를 `PRSnapshot.commits()`로 합치고, 등급 속성·API 호출 수 테스트를 `PRSnapshot` 메모리 어댑터(`MemoryReads`)로 옮겼다. 동작·메시지·종료 코드·REST 호출 수는 같다. 다음 `upgrade`로 받는다.

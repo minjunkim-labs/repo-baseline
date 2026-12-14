@@ -2753,10 +2753,19 @@ class PRSnapshot:
         return self._files
 
     def commits(self):
-        """The PR's commits as REST lists them, with the GitHub accounts git does not have (pr_commits)."""
+        """The PR's commits over git's count, with the GitHub accounts git does not have: one compare call (which lists
+        up to 250 commits, where pulls/<n>/commits needs a page per 100), falling back to the paged list when compare
+        does not list them all."""
         if self._commits is None:
-            known = {} if self._count is None else {"commit_count": self._count}
-            self._commits = pr_commits(self.repo, self.number, {"base": self.base, "head": self.head}, known, self.io)
+            try:
+                compared = self.io.get(f"repos/{self.repo}/compare/{self.base}...{self.head}")
+            except (OSError, ValueError):
+                compared = {}
+            commits = compared.get("commits") if isinstance(compared, dict) else None
+            if (not isinstance(commits, list) or compared.get("total_commits") != len(commits)
+                    or (self._count is not None and self._count != len(commits))):
+                commits = self.io.pages(f"repos/{self.repo}/pulls/{self.number}/commits")
+            self._commits = commits
         return self._commits
 
     def linked(self):
@@ -2912,22 +2921,6 @@ def preflight(snap, remote):
                                 f"+refs/pull/{number}/head:refs/review-preflight/{remote}/pr/{number}"]
         report["diff_argv"] = ["git", "diff", f"{base}...{head}", "--", ".", ":!.env*", ":!**/.env*"]
     return None if snap.moved() else report
-
-
-def pr_commits(repo, number, report, known, io=None):
-    """The PR's commits over git's count: one compare call, which lists up to 250 commits (preflight refused 250 or
-    more) where pulls/<n>/commits needs a page per 100. The paged list only when compare does not list them all.
-    known: {"commit_count": n} when git counted them. PRSnapshot.commits() keeps the answer."""
-    io = io or PR_READS
-    try:
-        compared = io.get(f"repos/{repo}/compare/{report['base']}...{report['head']}")
-    except (OSError, ValueError):
-        compared = {}
-    commits = compared.get("commits") if isinstance(compared, dict) else None
-    if (not isinstance(commits, list) or compared.get("total_commits") != len(commits)
-            or known.get("commit_count", len(commits)) != len(commits)):
-        commits = io.pages(f"repos/{repo}/pulls/{number}/commits")
-    return commits
 
 
 def cmd_review_preflight(args):
