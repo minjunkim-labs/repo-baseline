@@ -1,1 +1,0 @@
-- 손으로 옮길 일은 없다. `cross-review`·`bot-review`·`review-report`가 쓰기 직전 head 확인도 PR 스냅숏으로 한다. 스냅숏은 링크 트리와 커밋 파일을 한 번만 읽는다. 동작·메시지·종료 코드·REST 호출 수는 같다. 다음 `upgrade`로 받는다.
