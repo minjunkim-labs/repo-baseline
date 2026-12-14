@@ -1865,6 +1865,15 @@ def contents(repo, rel, ref):
             return None
         mode, oid = tree[rel]
         if mode in ("100644", "100755"):  # REST follows a symlink, so a link (or a folder) still goes there
+            sizes = GIT_SIZES.get((repo, ref), {})
+            if oid in sizes:
+                if sizes[oid] is None:
+                    parent = rel.rpartition("/")[0]
+                    sizes.update(tree_blob_sizes(repo, tree[parent][1] if parent else ref))
+                    if sizes[oid] is None:
+                        raise OSError(f"{rel}: 크기를 확인하지 못했다")
+                if sizes[oid] > MAX_READ:
+                    raise OSError(f"{rel}: {MAX_READ}바이트를 넘는다")
             try:
                 size = bare_git(git_dir, "cat-file", "-s", oid, repo=repo)
             except OSError:
@@ -2001,6 +2010,7 @@ def replace_block(data, inner):
 
 GIT_TREES = {}  # (repo, commit SHA) -> (bare repo that holds it, {path: (mode, object SHA)}); see git_files
 GIT_DIRS = {}  # (GIT_HOST, repo) -> the bare repo git_files fetches its commits into
+GIT_SIZES = {}  # (repo, head SHA) -> {blob SHA: REST size or None if still unknown}
 
 
 def bare_git(git_dir, *args, check=True, stdin=None, repo=BASELINE_REPO, config=()):
@@ -2064,10 +2074,24 @@ def git_changes(repo, base, head):
         return None
 
 
-def git_files(repo, sha, paths=None):
+def tree_blob_sizes(repo, sha, recursive=False):
+    path = f"repos/{repo}/git/trees/{sha}" + ("?recursive=1" if recursive else "")
+    try:
+        response = gh_api(path)
+    except ValueError as error:
+        raise OSError(f"{path}: 트리를 읽지 못했다") from error
+    if not isinstance(response, dict) or not isinstance(response.get("tree"), list):
+        raise OSError(f"{path}: 트리 목록이 아니다")
+    return {e["sha"]: e["size"] for e in response["tree"] if isinstance(e, dict) and e.get("type") == "blob"
+            and isinstance(e.get("sha"), str) and type(e.get("size")) is int and e["size"] >= 0}
+
+
+def git_files(repo, sha, paths=None, limit=False):
     """Read commit sha of repo over git, so contents() reads its files with no REST call: one fetch of the
     commit's trees, then one fetch of the blobs of paths (every file when None) not here yet. Reading a blob
-    one by one would fetch it alone, once per file. When git fails, contents() keeps reading over REST."""
+    one by one would fetch it alone, once per file. When git fails, contents() keeps reading over REST.
+    limit: check missing blob sizes against MAX_READ before fetching. If the recursive tree does not give a size,
+    contents() reads the containing tree on demand."""
     if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):  # a branch name stays on REST; also never read as an option
         return
     try:
@@ -2079,17 +2103,25 @@ def git_files(repo, sha, paths=None):
         git_dir, tree = GIT_TREES[repo, sha]
         if paths == ():  # the caller only needed the tree
             return
+        if limit:  # keep the size guard even if listing the local objects fails
+            GIT_SIZES[repo, sha] = dict.fromkeys(oid for mode, oid in tree.values() if mode in ("100644", "100755"))
         # --missing=print lists the blobs not here without fetching them
         listed = bare_git(git_dir, "rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print",
                           sha, repo=repo).stdout.decode("ascii")
         missing = {line[1:].strip() for line in listed.splitlines() if line.startswith("?")}
         want = sorted({oid for path, (mode, oid) in tree.items() if oid in missing and (paths is None or path in paths)})
+        if limit:
+            sizes = GIT_SIZES[repo, sha] = dict.fromkeys(missing)
+            if missing:  # contents() may read a blob outside paths
+                sizes.update(tree_blob_sizes(repo, sha, recursive=True))
+                want = [oid for oid in want if sizes.get(oid) is not None and sizes[oid] <= MAX_READ]
         if want:  # noop: send no commits we have, or GitHub leaves out the blobs the filter left out
             bare_git(git_dir, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin",
                      "--stdin", stdin="".join(f"{oid}\n" for oid in want).encode(), repo=repo,
                      config=("-c", "fetch.negotiationAlgorithm=noop"))
     except OSError as error:
-        print(f"{repo}@{sha[:7]}: git으로 읽지 못해 REST로 읽는다: {error}", file=sys.stderr)
+        problem = "파일을 미리 받지 못했다" if limit else "git으로 읽지 못해 REST로 읽는다"
+        print(f"{repo}@{sha[:7]}: {problem}: {error}", file=sys.stderr)
 
 
 def git_tag(tag):
@@ -2636,6 +2668,7 @@ def preflight(repo, number, remote, pr=None, seen=None):
     changes = git_changes(repo, base, head)  # git: a fixed number of REST calls, whatever the PR's size
     if changes:
         paths, names, count = changes
+        seen["commit_count"] = count
         if count >= 250:  # the REST limit of the commit list that review-status and enqueue read later
             raise OSError("REST가 보여 주는 한도(파일 3000개, 커밋 250개)에 닿아 다 볼 수 없다")
     else:
@@ -2678,12 +2711,12 @@ def preflight(repo, number, remote, pr=None, seen=None):
     if not hits:
         # Grade inputs come from base: the PR cannot list itself out of the sensitive paths.
         # The files grading reads, in one fetch per side, not one REST call each. An asset PR downloads no asset;
-        # a file left out still comes over git, one at a time.
+        # contents() reads files outside the batch on demand.
         read = paths & (set(MANAGED) | {"AGENTS.md"})
         if ".baseline/baseline.json" in paths:  # what the upgrade exception reads; an asset it stops at is read alone
             read |= {p for p in paths if p.startswith((".baseline/", ".claude/", ".github/", "docs/agents/"))}
         for sha in (base, head) if changes else ():
-            git_files(repo, sha, read | {"REVIEW.md"})
+            git_files(repo, sha, read | {"REVIEW.md"}, limit=sha == head)  # base: the branch the PR merges into
         cache = {}
 
         def read(ref):
@@ -2748,6 +2781,23 @@ def preflight(repo, number, remote, pr=None, seen=None):
     if now["head"]["sha"] != head or now["base"]["sha"] != base:
         return None
     return report
+
+
+def pr_commits(repo, number, report, seen):
+    """The PR's commits as REST lists them, with the GitHub accounts git does not have. preflight's REST list when
+    git failed; else one compare call, which lists up to 250 commits (preflight refused 250 or more) where
+    pulls/<n>/commits needs a page per 100. The paged list only when compare does not list them all."""
+    if "commits" not in seen:
+        try:
+            compared = gh_api(f"repos/{repo}/compare/{report['base']}...{report['head']}")
+        except (OSError, ValueError):
+            compared = {}
+        commits = compared.get("commits") if isinstance(compared, dict) else None
+        if (not isinstance(commits, list) or compared.get("total_commits") != len(commits)
+                or seen.get("commit_count", len(commits)) != len(commits)):
+            commits = pages(f"repos/{repo}/pulls/{number}/commits")
+        seen["commits"] = commits
+    return seen["commits"]
 
 
 def cmd_review_preflight(args):
@@ -3076,7 +3126,7 @@ def cmd_review_status(args):
         reviews = pages(f"repos/{repo}/pulls/{number}/reviews")
         blocked = changes_requested(reviews)
         issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
-        commits = seen.get("commits") or pages(f"repos/{repo}/pulls/{number}/commits")  # REST: preflight refused 250 or more
+        commits = pr_commits(repo, number, report, seen)
         shas = {c["sha"] for c in commits}
         crossed, failed = cross_counted(head, shas, issue_comments, reviews)  # a failed app is not counted (POLICY §3)
         earlier = cross_earlier(head, shas, issue_comments, reviews)
@@ -3511,7 +3561,7 @@ def cmd_cross_review(args):
         body = pr.get("body") or ""
         fields = review_fields(body)
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
-        commits = seen.get("commits") or pages(f"repos/{repo}/pulls/{number}/commits")
+        commits = pr_commits(repo, number, report, seen)
         families = implementation_families(commits, section(body.encode("utf-8"), "Review"))
         comments, reviews = pages(f"repos/{repo}/issues/{number}/comments"), pages(f"repos/{repo}/pulls/{number}/reviews")
         found, failed = cross_counted(head, {c["sha"] for c in commits}, comments, reviews)
@@ -3671,7 +3721,7 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
     agents = (seen["read"](report["base"])("AGENTS.md") or b"").decode("utf-8", "replace").splitlines()
     if not any(line.startswith(STANDING) and STANDING_COMMAND in line for line in agents):
         problems.append("base의 AGENTS.md에 상시 지시 줄이 없다")
-    problems += account_problems(repo, report, seen.get("commits") or pages(f"repos/{repo}/pulls/{number}/commits"))
+    problems += account_problems(repo, report, pr_commits(repo, number, report, seen))
     fields = review_fields(pr["body"] or "")
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         problems.append(f"「등급」이 {'·'.join(GRADES)} 중 하나가 아니다")
@@ -3981,6 +4031,30 @@ def after_review(repo, reported, head, seen=None):
     return commits, None
 
 
+def git_commit_files(repo, base, head):
+    """{SHA: (parents, [{"filename": path}])} of the commits base..head, as REST's commit reads give them, from the
+    repo git_changes fetched. {} when git cannot read them, so the caller reads each commit over REST.
+    --raw -z puts each path after a `:` record, so a path is never read as a commit line."""
+    git_dir = GIT_DIRS.get((GIT_HOST, repo))
+    if not (git_dir and SHA_RE.fullmatch(base or "") and SHA_RE.fullmatch(head)):  # never read as an option
+        return {}
+    try:
+        out = bare_git(git_dir, "log", "--raw", "--no-renames", "--no-show-signature",
+                       "--ignore-submodules=none", "--diff-merges=first-parent",
+                       "-z", "--format=%H %P", f"{base}..{head}", repo=repo).stdout.decode("utf-8", "surrogateescape")
+    except OSError:
+        return {}
+    found, tokens, i = {}, out.split("\0"), 0
+    while i < len(tokens) and tokens[i]:
+        sha, *parents = tokens[i].split()
+        files, i = [], i + 1
+        while i + 1 < len(tokens) and tokens[i].lstrip("\n").startswith(":"):
+            files.append({"filename": tokens[i + 1]})
+            i += 2
+        found[sha] = parents, files
+    return found
+
+
 def docs_after_review(repo, reported, head, base, preflight_reads=None):
     """POLICY §5: None when every file the commits after an easy PR's reviewed head touch grades as 문서, else why not.
 
@@ -4006,7 +4080,7 @@ def docs_after_review(repo, reported, head, base, preflight_reads=None):
         why = not_doc(net, "리뷰한 head 뒤 변경")
         if why:
             return why
-        commit_files = (preflight_reads or {}).get("commit_files", {})
+        commit_files = (preflight_reads or {}).get("commit_files") or git_commit_files(repo, reported, head)
         for sha in commits:  # each commit, renames' old names too: the net diff could hide a file changed and changed back
             path = f"repos/{repo}/commits/{sha}"
             first = None

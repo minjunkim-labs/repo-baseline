@@ -1204,13 +1204,19 @@ class FakeGitHub:
         if route in self.extra:
             return self.extra[route]
         if route == f"repos/o/r/git/trees/{HEAD}":
-            return {"truncated": False, "tree": [{"path": p, "mode": self.modes.get(p, "100644")} for p in self.head]
+            return {"truncated": False, "tree": [dict(blob(self.head[p]), path=p, mode=self.modes.get(p, "100644")) for p in self.head]
                     + [{"path": p, "mode": m} for p, m in self.modes.items() if p not in self.head]}
         if route == f"repos/o/r/git/trees/{BASE}":
-            return {"truncated": False, "tree": [{"path": p, "mode": self.base_modes.get(p, "100644")}
+            return {"truncated": False, "tree": [dict(blob(self.base[p]), path=p, mode=self.base_modes.get(p, "100644"))
                                                  for p in self.base]}
         if route == "repos/o/r/activity":  # cursor-paged: the real endpoint ignores `page`
             return self.pushes if query.get("ref") == "topic" else []
+        if route == "repos/o/r/pulls/7/commits":  # 100 a page, as GitHub pages it
+            page = int(query.get("page", "1"))
+            return self.pr_commits()[(page - 1) * 100:page * 100]
+        if route == f"repos/o/r/compare/{BASE}...{HEAD}":  # up to 250 commits in one answer
+            listed = self.pr_commits()
+            return {"status": "ahead", "total_commits": len(listed), "commits": listed[:250], "files": self.files()[:300]}
         if query.get("page", "1") != "1":
             return {"files": []} if route.startswith("repos/o/r/commits/") else []
         if route == "repos/o/r/pulls/7":
@@ -1223,11 +1229,12 @@ class FakeGitHub:
                     "base": {"sha": base, "ref": "main", "repo": {"full_name": "o/r"}}}
         if route == "repos/o/r/pulls/7/files":
             return self.files()
-        if route == "repos/o/r/pulls/7/commits":
-            return [{"sha": sha} for sha in self.commits]
         if route.startswith("repos/o/r/commits/"):
-            return {"files": [{"filename": p} for p in self.commits[route.rsplit("/", 1)[1]]]}
+            return {"parents": [{"sha": BASE}], "files": [{"filename": p} for p in self.commits[route.rsplit("/", 1)[1]]]}
         raise KeyError(route)
+
+    def pr_commits(self):
+        return [{"sha": sha} for sha in self.commits]
 
     def graphql(self, argv):
         return subprocess.CompletedProcess(argv, 1, b"", b"no graphql here")
@@ -1257,6 +1264,12 @@ class FakeGitHub:
             return subprocess.CompletedProcess(argv, 0, json.dumps(self.answer(path)).encode(), b"")
         except KeyError:
             return subprocess.CompletedProcess(argv, 1, b"", b"gh: Not Found (HTTP 404)\n")
+
+
+def blob(data):
+    """The type, SHA and size REST's tree gives a file (data: bytes, or a symlink's target)."""
+    data = data.encode() if isinstance(data, str) else data
+    return {"type": "blob", "sha": hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(), "size": len(data)}
 
 
 def core_tree():
@@ -2467,12 +2480,13 @@ class EnqueueGitHub(FakeGitHub):
                     for t in self.threads]
         if route == f"repos/o/r/commits/{HEAD}/check-runs":
             return {"check_runs": self.checks}
-        if route == "repos/o/r/pulls/7/commits" and "page=1" in path:
-            return [{"sha": sha, "author": self.commit_author, "commit": {"author": {"email": self.commit_email}}}
-                    for sha in self.commits]
         if route.startswith("repos/o/r/collaborators/"):
             return {"permission": self.permission.get(route.split("/")[4], "none")}
         return super().answer(path)
+
+    def pr_commits(self):
+        return [{"sha": sha, "author": self.commit_author, "commit": {"author": {"email": self.commit_email}}}
+                for sha in self.commits]
 
     def graphql(self, argv):
         fields = dict(argv[i + 1].split("=", 1) for i, a in enumerate(argv) if a in ("-f", "-F"))
@@ -2630,7 +2644,13 @@ class EnqueueTests(unittest.TestCase):
         gh.extra[compare]["files"] = [{"filename": f"docs/{i}.md"} for i in range(300)]  # compare cuts the list at 300
         self.assertRefused(gh, "바뀐 파일 목록을 다 읽지 못했다")
         gh = self.after_review(("docs/a.md", None))
-        del gh.extra[compare]  # compare fails: refused, not a crash
+        orig = gh.answer
+
+        def answer(path):  # compare fails: refused, not a crash
+            if path.split("?")[0] == compare:
+                raise KeyError(path)
+            return orig(path)
+        gh.answer = answer
         self.assertRefused(gh, "리뷰한 head 뒤 변경을 읽지 못했다")
 
     def test_ci_not_passed_is_refused(self):
@@ -3585,7 +3605,7 @@ class ApiCountTests(unittest.TestCase):
         self.b = b
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        for name in ("GIT_TREES", "GIT_DIRS"):  # each test fetches into its own bare repos
+        for name in ("GIT_TREES", "GIT_DIRS", "GIT_SIZES"):  # each test fetches into its own bare repos
             patcher = mock.patch.dict(getattr(b, name), clear=True)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -3594,6 +3614,7 @@ class ApiCountTests(unittest.TestCase):
         """(base SHA, head SHA, host): o/r with base on main and one commit per {path: bytes or None} in commits."""
         self.b.GIT_TREES.clear()  # a new host: the bare repos of the last one point elsewhere
         self.b.GIT_DIRS.clear()
+        self.b.GIT_SIZES.clear()
         root = Path(tempfile.mkdtemp(dir=self.tmp.name))
         host, work = root / "host", root / "work"
         work.mkdir()
@@ -3617,6 +3638,7 @@ class ApiCountTests(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "c")
             if tree is base:
                 base_sha = git("rev-parse", "HEAD")
+        self.listed = git("rev-list", "--reverse", f"{base_sha}..HEAD").split()  # the PR's commits, oldest first
         bare = host / "o" / "r.git"
         REAL_RUN(["git", "clone", "-q", "--bare", str(work), str(bare)], check=True, capture_output=True)
         for key, value in (("uploadpack.allowFilter", "true"), ("uploadpack.allowAnySHA1InWant", "true")):
@@ -3653,13 +3675,31 @@ class ApiCountTests(unittest.TestCase):
     def rest(gh):
         return [argv[-1] for argv in gh.calls if argv[:2] == ["gh", "api"] and argv[2] != "graphql"]
 
-    def pr(self, files, commits):
-        """(gh, shas, host): an easy PR whose head adds `files` docs over `commits` commits, and its origin."""
+    def pr(self, files, commits, after_first=False, hard=False):
+        """(gh, shas, host): an easy PR whose head adds `files` docs over `commits` commits, and its origin.
+        REST lists the origin's commits, the head as HEAD. after_first: the report names the first commit, so the
+        commits after it must be docs only. hard: the first commit adds src/run.py and the report is a hard one on the
+        first commit; the commits carry a model trailer."""
         base = core_tree()
         per = [{f"docs/c{c}/f{i}.md": b"x\n" for i in range(files) if i % commits == c} for c in range(commits)]
+        if hard:
+            per[0]["src/run.py"] = b"x\n"
         shas = self.origin(base, per)
         head = dict(base, **{rel: data for tree in per for rel, data in tree.items()})
-        return EnqueueGitHub(base, head, body=REPORT.format(head=HEAD, grade="쉬움", left="없음")), shas[:2], shas[2]
+        listed = self.listed[:-1] + [HEAD]
+        reviewed = listed[0] if after_first or hard else HEAD
+        body = (REPORT.format(head=reviewed, grade="쉬움", left="없음") if not hard else
+                DOC_BODY + "\n## Review\n\n" + ReviewReportTests.HARD.format(head=reviewed) + "\n🤖 footer\n")
+        gh = EnqueueGitHub(base, head, body=body)
+        gh.commits = {sha: sorted(tree) for sha, tree in zip(listed, per)}
+        if hard:
+            plain = gh.pr_commits
+            gh.pr_commits = lambda: [dict(c, commit=dict(c["commit"], message=CrossReviewTests.CLAUDE)) for c in plain()]
+        if reviewed != HEAD:
+            gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {
+                "status": "ahead", "total_commits": len(listed) - 1, "commits": [{"sha": sha} for sha in listed[1:]],
+                "files": [{"filename": rel} for tree in per[1:] for rel in sorted(tree)]}
+        return gh, shas[:2], shas[2]
 
     def test_preflight_rest_calls_do_not_grow_with_commits_or_files(self):
         counts = {}
@@ -3670,10 +3710,10 @@ class ApiCountTests(unittest.TestCase):
             report = json.loads(out)
             self.assertEqual(report["grade"], "문서", out)
             calls = self.rest(gh)
-            self.assertFalse([c for c in calls if any(part in c for part in ("/contents/", "/commits", "/files", "/git/trees"))], calls)
+            self.assertFalse([c for c in calls if any(part in c for part in ("/contents/", "/commits", "/files"))], calls)
             counts[files] = len(calls), len(self.fetches)
         self.assertEqual(counts[3], counts[400], counts)
-        self.assertEqual(counts[400][0], 2)  # the PR, read before and after
+        self.assertEqual(counts[400][0], 3)  # the PR, read before and after, and the head's blob sizes
 
     def test_many_files_come_in_one_blob_fetch(self):
         files = {f"src/f{i}.txt": f"{i}\n".encode() for i in range(300)}
@@ -3734,6 +3774,51 @@ class ApiCountTests(unittest.TestCase):
         self.assertEqual(grade(2, 1), "어려움")  # a path git sees is missing from the list
         self.assertEqual(grade(3001, 3000), "어려움")  # REST cut the list at 3000
 
+    def test_a_head_blob_over_the_read_limit_is_never_fetched(self):
+        """git cannot tell a blob's size before it has it: REST's tree tells it, and the blob stays on the server.
+        Grading ends as over REST: a file it never reads changes nothing, and reading one fails the same way."""
+        base = core_tree()
+        big = b"x" * (self.b.MAX_READ + 1)
+        argv = ["review-preflight", PR_URL, "--json"]
+        for changes, read in (({".baseline/baseline.json": base[".baseline/baseline.json"] + b"\n", ".github/big.txt": big}, False),
+                              ({"REVIEW.md": big}, True)):
+            shas = self.origin(base, [changes])
+            code, out = self.run_main(EnqueueGitHub(base, dict(base, **changes)), argv, shas[:2], shas[2])
+            here = REAL_RUN(["git", "--git-dir", self.b.GIT_DIRS[shas[2], "o/r"], "cat-file", "-e", blob(big)["sha"]],
+                            capture_output=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+            self.assertNotEqual(here.returncode, 0, "the big blob was fetched")
+            rest_code, rest_out = self.run_main(EnqueueGitHub(base, dict(base, **changes)), argv)  # git fails: REST
+            self.assertEqual(code, rest_code, (out, rest_out))
+            if read:
+                self.assertEqual(code, 2, out)
+                self.assertIn(f"REVIEW.md: {self.b.MAX_READ}바이트를 넘는다", out)
+                self.assertIn(f"{self.b.MAX_READ}바이트를 넘는다", rest_out)
+            else:
+                via_git, via_rest = json.loads(out.splitlines()[-1]), json.loads(rest_out.splitlines()[-1])
+                self.assertEqual((via_git["grade"], via_git["reasons"]), (via_rest["grade"], via_rest["reasons"]))
+
+    def test_contents_refuses_a_big_blob_outside_the_fetched_paths_without_fetching_it(self):
+        """contents() of a path git_files did not fetch would fetch the blob on its own (a partial clone does)."""
+        from unittest import mock
+        big = b"x" * (self.b.MAX_READ + 1)
+        files = {"docs/a.md": b"a\n", "src/big.bin": big}
+        _, head, host = self.origin(core_tree(), [files])
+        gh = FakeGitHub(core_tree(), core_tree())
+        gh.extra[f"repos/o/r/git/trees/{head}"] = {"truncated": False, "tree": [
+            dict(blob(data), path=rel, mode="100644") for rel, data in dict(core_tree(), **files).items()]}
+
+        def run(argv, **kwargs):
+            return REAL_RUN(argv, **kwargs) if argv[:1] == ["git"] else gh.run(argv, **kwargs)
+        with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host):
+            self.b.git_files("o/r", head, {"docs/a.md"}, limit=True)
+            self.assertEqual(self.b.contents("o/r", "docs/a.md", head), b"a\n")
+            with self.assertRaisesRegex(OSError, f"src/big.bin: {self.b.MAX_READ}바이트를 넘는다"):
+                self.b.contents("o/r", "src/big.bin", head)
+        here = REAL_RUN(["git", "--git-dir", self.b.GIT_DIRS[host, "o/r"], "cat-file", "-e", blob(big)["sha"]],
+                        capture_output=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+        self.assertNotEqual(here.returncode, 0, "the big blob was fetched")
+        self.assertFalse([c for c in gh.calls if "/contents/" in c[-1]], gh.calls)
+
     def test_contents_falls_back_if_git_cannot_read_a_cached_blob(self):
         from unittest import mock
         self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
@@ -3741,6 +3826,30 @@ class ApiCountTests(unittest.TestCase):
                 mock.patch.object(self.b, "gh_api", return_value=b"from REST") as rest:
             self.assertEqual(self.b.contents("o/r", "docs/a.md", HEAD), b"from REST")
         rest.assert_called_once_with(f"repos/o/r/contents/docs/a.md?ref={HEAD}", raw=True)
+
+    def test_contents_checks_the_containing_tree_when_the_recursive_size_is_unavailable(self):
+        from unittest import mock
+        data = b"notes\n"
+        base = core_tree()
+        for truncated in (True, False):
+            with self.subTest(truncated=truncated):
+                _, head, host = self.origin(base, [{"docs/a.md": data}])
+                directory = REAL_RUN(["git", "--git-dir", str(Path(host) / "o/r.git"),
+                                      "rev-parse", f"{head}:docs"], check=True, capture_output=True).stdout.decode().strip()
+                gh = FakeGitHub(base, base)
+                recursive = f"repos/o/r/git/trees/{head}?recursive=1"
+                subtree = f"repos/o/r/git/trees/{directory}"
+                if truncated:
+                    gh.extra[f"repos/o/r/git/trees/{head}"] = {"truncated": True, "tree": []}
+                gh.extra[subtree] = {"truncated": False, "tree": [dict(blob(data), path="a.md", mode="100644")]}
+
+                def run(argv, **kwargs):
+                    return REAL_RUN(argv, **kwargs) if argv[:1] == ["git"] else gh.run(argv, **kwargs)
+
+                with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host):
+                    self.b.git_files("o/r", head, {"docs/a.md"}, limit=True)
+                    self.assertEqual(self.b.contents("o/r", "docs/a.md", head), data)
+                self.assertEqual(self.rest(gh), [recursive, subtree])
 
     def test_contents_rejects_an_oversize_git_blob_before_reading_it(self):
         from unittest import mock
@@ -3762,33 +3871,57 @@ class ApiCountTests(unittest.TestCase):
         self.assertFalse([c for c in self.rest(gh) if "/commits/" in c])
 
     def test_review_status_and_enqueue_rest_calls_do_not_grow(self):
+        """GitHub lists a PR's commits 100 a page, so 150 and 249 commits must cost what one does. after_first: the
+        commits after the reviewed head are checked for docs only, one by one (2 commits: one after it)."""
+        per_commit = re.compile(r"repos/o/r/commits/[0-9a-f]{40}$")
         for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
-            counts = {}
-            for files, commits in ((3, 1), (300, 30)):
-                gh, shas, host = self.pr(files, commits)
-                code, out = self.run_main(gh, argv + [shas[1]] if argv[0] == "enqueue" else argv, shas, host)
-                self.assertEqual(code, 0, out)
-                counts[files] = len(self.rest(gh))
-            self.assertEqual(counts[3], counts[300], (argv[0], counts))
+            for after_first, sizes in ((False, (1, 150, 249)), (True, (2, 150, 249))):
+                counts = {}
+                for commits in sizes:
+                    gh, shas, host = self.pr(100, commits, after_first)
+                    code, out = self.run_main(gh, argv + [shas[1]] if argv[0] == "enqueue" else argv, shas, host)
+                    self.assertEqual(code, 0, out)
+                    calls = self.rest(gh)
+                    self.assertFalse([c for c in calls if "/pulls/7/commits" in c or "/files" in c
+                                      or per_commit.fullmatch(c.split("?")[0])], calls)
+                    counts[commits] = len(calls)
+                self.assertEqual(len(set(counts.values())), 1, (argv[0], after_first, counts))
+
+    def test_pr_commits_falls_back_to_pages_when_compare_does_not_return_the_list(self):
+        from unittest import mock
+        report = {"base": BASE, "head": HEAD}
+        persisted = [{"sha": HEAD}]
+        for response in (None, {"commits": [], "total_commits": 0}, {"commits": [], "total_commits": 1},
+                         ValueError("invalid JSON")):
+            with self.subTest(response=response):
+                with mock.patch.object(self.b, "gh_api", side_effect=[response]), \
+                        mock.patch.object(self.b, "pages", return_value=persisted) as paged:
+                    self.assertEqual(self.b.pr_commits("o/r", "7", report, {"commit_count": 1}), persisted)
+                paged.assert_called_once_with("repos/o/r/pulls/7/commits")
 
     def test_no_command_repeats_a_call(self):
-        """pulls/7 alone is read again on purpose: a push during the run must not go unseen."""
+        """pulls/7 alone is read again on purpose: a push during the run must not go unseen. The commands that act on
+        hard PRs only run on a hard PR, to the end: each posts or writes."""
         import io
         from collections import Counter
         from unittest import mock
         for host in (True, False):  # over git, and over REST when git fails
             for argv in (["review-preflight", PR_URL, "--json"], ["review-status", PR_URL], ["enqueue", PR_URL],
                          ["cross-review", PR_URL, "--app", "codex", "--why", "x"], ["bot-review", PR_URL],
-                         ["review-report", PR_URL, "--file", "-"], ["review-report", PR_URL, "--exception", "1234567=x"]):
-                gh, shas, origin = self.pr(5, 2)
+                         ["review-report", PR_URL, "--file", "-"], ["review-report", PR_URL, "--exception"]):
+                hard = argv[0] in ("cross-review", "bot-review") or "--exception" in argv
+                gh, shas, origin = self.pr(5, 2, hard=hard)
                 gh.extra["user"] = {"login": "owner"}
                 if argv[0] == "enqueue":
                     argv = argv + [shas[1] if host else HEAD]
+                if "--exception" in argv:
+                    argv = argv + [f"{(shas[1] if host else HEAD)[:7]}=x"]
                 report = ReviewReportTests.SECTION.format(head=shas[1] if host else HEAD, left="없음").replace("1/1", "5/5")
                 with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(report.encode()), encoding="utf-8")):
                     code, out = self.run_main(gh, argv, shas if host else None, origin if host else None)
-                refused = argv[0] in ("cross-review", "bot-review") or "--exception" in argv  # easy PR: refused after it is read
-                self.assertEqual(code, 1 if refused else 0, (argv, out))
+                self.assertEqual(code, 0, (argv, out))
+                if hard:  # it got to the end: the comment or the body went out
+                    self.assertTrue(gh.writes, argv)
                 calls = [" ".join(argv[2:]) for argv in gh.calls if argv[:2] == ["gh", "api"]]  # GraphQL too
                 twice = [c for c, n in Counter(calls).items() if n > 1 and c != "-H Accept: application/vnd.github+json repos/o/r/pulls/7"]
                 self.assertEqual(twice, [], (argv[0], host))
@@ -3823,8 +3956,7 @@ class CrossReviewTests(unittest.TestCase):
         commits.append({"sha": HEAD, "author": who, "commit": {
             "message": messages[-1], "author": {"name": "Min", "email": "min@example.com"},
             "committer": {"date": "2026-01-01T00:30:00Z"}}})  # the head commit is the last message's
-        orig = gh.answer
-        gh.answer = lambda path: commits if path.split("?")[0] == "repos/o/r/pulls/7/commits" and "page=1" in path else orig(path)
+        gh.pr_commits = lambda: commits
         gh.commits.update({c["sha"]: [] for c in commits[:-1]})  # preflight reads each commit's files
         return gh
 
