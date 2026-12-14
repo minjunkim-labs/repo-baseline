@@ -3947,8 +3947,116 @@ class ApiCountTests(unittest.TestCase):
             self.assertEqual(self.rest(gh), ["repos/o/r/pulls/7"], reason)  # no grading, no other read
 
 
+class MemoryReads:
+    """PRReads in memory: rest maps a path to its answer (an exception is raised), lists a paged path to its items,
+    git is git_changes' answer, trees and files hold what git read. calls counts each read."""
+
+    def __init__(self, rest=None, lists=None, git=None, trees=None, files=None, log=None):
+        from collections import Counter
+        self.rest, self.lists, self.git = dict(rest or {}), dict(lists or {}), git
+        self.trees, self.files, self.logs = trees or {}, files or {}, log or {}
+        self.calls = Counter()
+
+    def get(self, path):
+        self.calls["get", path] += 1
+        answer = self.rest[path]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def pages(self, path, *args):
+        self.calls["pages", path] += 1
+        return self.lists[path]
+
+    def changes(self, repo, base, head):
+        self.calls["changes"] += 1
+        return self.git
+
+    def fetch(self, repo, sha, paths, limit=False):
+        self.calls["fetch", sha] += 1
+
+    def tree(self, repo, sha):
+        return self.trees.get(sha)
+
+    def file(self, repo, rel, ref):
+        self.calls["file", ref, rel] += 1
+        return self.files.get((ref, rel))
+
+    def log(self, repo, base, head):
+        self.calls["log", base] += 1
+        return self.logs
+
+
+class PRSnapshotTests(unittest.TestCase):
+    """The snapshot reads each thing once, on first ask, through the reads it is given."""
+    PR = {"head": {"sha": HEAD, "ref": "f", "repo": {"full_name": "o/r"}},
+          "base": {"sha": BASE, "ref": "main", "repo": {"full_name": "o/r"}}, "user": {"login": "owner"}}
+    COMPARE = f"repos/o/r/compare/{BASE}...{HEAD}"
+
+    def snap(self, **reads):
+        import baseline as b
+        io = MemoryReads(**reads)
+        return b.PRSnapshot("o/r", "7", self.PR, io), io
+
+    def test_commits_compare_once_then_kept(self):
+        commits = [{"sha": HEAD}]
+        snap, io = self.snap(git=({"a"}, {"a"}, 1), rest={self.COMPARE: {"commits": commits, "total_commits": 1}})
+        snap.changes()
+        self.assertEqual(snap.commits(), commits)
+        self.assertEqual(snap.commits(), commits)
+        self.assertEqual(io.calls["get", self.COMPARE], 1)
+        self.assertNotIn(("pages", "repos/o/r/pulls/7/commits"), io.calls)
+
+    def test_commits_page_when_compare_disagrees_with_git(self):
+        listed = [{"sha": "d" * 40}, {"sha": HEAD}]
+        snap, io = self.snap(git=({"a"}, {"a"}, 2), lists={"repos/o/r/pulls/7/commits": listed},
+                             rest={self.COMPARE: {"commits": listed[1:], "total_commits": 1}})
+        snap.changes()
+        self.assertEqual(snap.commits(), listed)
+        self.assertEqual(io.calls["pages", "repos/o/r/pulls/7/commits"], 1)
+
+    def test_rest_path_keeps_the_commit_list_and_files(self):
+        commit = f"repos/o/r/commits/{HEAD}"
+        snap, io = self.snap(lists={"repos/o/r/pulls/7/files": [{"filename": "docs/a.md"}],
+                                    "repos/o/r/pulls/7/commits": [{"sha": HEAD}]},
+                             rest={f"{commit}?per_page=100&page=1": {"parents": [{"sha": BASE}],
+                                                                     "files": [{"filename": "app/.env"}]}})
+        self.assertEqual(snap.changes(), ({"docs/a.md"}, {"docs/a.md", "app/.env"}))
+        self.assertEqual((snap.commits(), snap.files()), ([{"sha": HEAD}], [{"filename": "docs/a.md"}]))
+        self.assertEqual(snap.commit(HEAD, BASE), ([{"sha": BASE}], [{"filename": "app/.env"}]))
+        self.assertFalse(snap.over_git)
+        self.assertEqual(sum(io.calls.values()), 4)  # changes, files, commits, the one commit: no compare, no log
+
+    def test_git_count_at_the_limit_refuses(self):
+        snap, _ = self.snap(git=(set(), set(), 250))
+        with self.assertRaisesRegex(OSError, "커밋 250개"):
+            snap.changes()
+
+    def test_read_is_kept(self):
+        snap, io = self.snap(files={(BASE, "REVIEW.md"): b"x"})
+        self.assertEqual([snap.read(BASE, "REVIEW.md"), snap.read(BASE, "REVIEW.md")], [b"x", b"x"])
+        self.assertEqual(io.calls["file", BASE, "REVIEW.md"], 1)
+
+    def test_compare_reads_once_and_never_for_head(self):
+        reported = "d" * 40
+        path = f"repos/o/r/compare/{reported}...{HEAD}"
+        snap, io = self.snap(rest={path: {"status": "ahead", "commits": [{"sha": HEAD}], "total_commits": 1}})
+        self.assertEqual(snap.compare(HEAD)[0], None)
+        self.assertEqual(snap.compare("short")[0], None)
+        self.assertEqual([snap.compare(reported), snap.compare(reported)], [([HEAD], None)] * 2)
+        self.assertEqual(sum(io.calls.values()), 1)
+
+    def test_moved_reads_again_and_keeps_head(self):
+        pushed = dict(self.PR, head=dict(self.PR["head"], sha="e" * 40))
+        snap, io = self.snap(rest={"repos/o/r/pulls/7": self.PR})
+        self.assertFalse(snap.moved())
+        io.rest["repos/o/r/pulls/7"] = pushed
+        self.assertTrue(snap.moved())
+        self.assertEqual((snap.head, snap.pr), (HEAD, pushed))
+
+
 class CrossReviewTests(unittest.TestCase):
-    CLAUDE = "x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
+    CLAUDE ="x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
     CODEX = "x\n\nCo-authored-by: Codex <codex@openai.com>"
     GEMINI = "x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>"
     GROK = "x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"

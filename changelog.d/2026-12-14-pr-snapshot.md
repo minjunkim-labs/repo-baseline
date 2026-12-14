@@ -1,0 +1,1 @@
+- 손으로 옮길 일은 없다. `review-preflight`·`review-status`·`enqueue`·`cross-review`·`bot-review`·`review-report`가 PR 하나를 PR 스냅숏 하나로 읽는다. 동작·메시지·종료 코드·REST 호출 수는 같다. 다음 `upgrade`로 받는다.
