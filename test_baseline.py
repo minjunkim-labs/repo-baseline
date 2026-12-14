@@ -3938,9 +3938,9 @@ class ApiCountTests(unittest.TestCase):
         commits after the reviewed head are checked for docs only, one by one (2 commits: one after it)."""
         from unittest import mock
         per_commit = re.compile(r"repos/o/r/commits/[0-9a-f]{40}$")
-        # Real bare-git adapter check for PRReads.log() with after_first=True (small PR).
+        # Read past an empty tip and across two nonempty commits in the real git log.
         for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
-            gh, shas, host = self.pr(4, 2, after_first=True)
+            gh, shas, host = self.pr(3, 4, after_first=True)
             code, out = self.run_main(gh, argv + [shas[1]] if argv[0] == "enqueue" else argv, shas, host)
             self.assertEqual(code, 0, out)
             calls = self.rest(gh)
