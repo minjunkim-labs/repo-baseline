@@ -33,8 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          # Linux keeps the oldest supported version (macOS ships python3 3.9). macOS checks OS behavior on the latest
-          # stable: 3.9 made its unit tests about twice as slow, and this leg sets how long a PR waits.
+          # Linux tests the oldest supported Python. macOS tests OS behavior on the latest stable Python.
           python-version: ${{ matrix.os == 'macos-15' && '3.x' || '3.9' }}
       - name: test baseline.py
         run: python3 -m unittest test_baseline test_github
