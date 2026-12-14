@@ -1,0 +1,1 @@
+- 소비 레포가 할 일은 없다. repo-baseline 자체 CI의 macOS job이 Python 3.9 대신 최신 3.x로 돈다. 3.9 보증은 Linux job이 맡는다.

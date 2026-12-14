@@ -26,14 +26,16 @@ jobs:
         # The merge queue skips macOS: hosted macOS arm64 runners were out of capacity and cancelled queued runs.
         os: ${{ github.event_name == 'merge_group' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04","macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15  # about twice the slowest leg (macOS unit tests)
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.9'  # the oldest supported version
+          # Linux keeps the oldest supported version (macOS ships python3 3.9). macOS checks OS behavior on the latest
+          # stable: 3.9 made its unit tests about twice as slow, and this leg sets how long a PR waits.
+          python-version: ${{ matrix.os == 'macos-15' && '3.x' || '3.9' }}
       - name: test baseline.py
         run: python3 -m unittest test_baseline test_github
       - name: init an empty repo and run check, budget
