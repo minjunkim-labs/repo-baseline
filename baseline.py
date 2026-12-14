@@ -1865,8 +1865,15 @@ def contents(repo, rel, ref):
             return None
         mode, oid = tree[rel]
         if mode in ("100644", "100755"):  # REST follows a symlink, so a link (or a folder) still goes there
-            if (repo, oid) in GIT_BIG:
-                raise OSError(f"{rel}: {MAX_READ}바이트를 넘는다")
+            sizes = GIT_SIZES.get((repo, ref), {})
+            if oid in sizes:
+                if sizes[oid] is None:
+                    parent = rel.rpartition("/")[0]
+                    sizes.update(tree_blob_sizes(repo, tree[parent][1] if parent else ref))
+                    if sizes[oid] is None:
+                        raise OSError(f"{rel}: 크기를 확인하지 못했다")
+                if sizes[oid] > MAX_READ:
+                    raise OSError(f"{rel}: {MAX_READ}바이트를 넘는다")
             try:
                 size = bare_git(git_dir, "cat-file", "-s", oid, repo=repo)
             except OSError:
@@ -2003,7 +2010,7 @@ def replace_block(data, inner):
 
 GIT_TREES = {}  # (repo, commit SHA) -> (bare repo that holds it, {path: (mode, object SHA)}); see git_files
 GIT_DIRS = {}  # (GIT_HOST, repo) -> the bare repo git_files fetches its commits into
-GIT_BIG = set()  # (repo, blob SHA) that git_files left out for being over MAX_READ; contents() refuses them
+GIT_SIZES = {}  # (repo, head SHA) -> {blob SHA: REST size or None if still unknown}
 
 
 def bare_git(git_dir, *args, check=True, stdin=None, repo=BASELINE_REPO, config=()):
@@ -2067,14 +2074,24 @@ def git_changes(repo, base, head):
         return None
 
 
+def tree_blob_sizes(repo, sha, recursive=False):
+    path = f"repos/{repo}/git/trees/{sha}" + ("?recursive=1" if recursive else "")
+    try:
+        response = gh_api(path)
+    except ValueError as error:
+        raise OSError(f"{path}: 트리를 읽지 못했다") from error
+    if not isinstance(response, dict) or not isinstance(response.get("tree"), list):
+        raise OSError(f"{path}: 트리 목록이 아니다")
+    return {e["sha"]: e["size"] for e in response["tree"] if isinstance(e, dict) and e.get("type") == "blob"
+            and isinstance(e.get("sha"), str) and type(e.get("size")) is int and e["size"] >= 0}
+
+
 def git_files(repo, sha, paths=None, limit=False):
     """Read commit sha of repo over git, so contents() reads its files with no REST call: one fetch of the
     commit's trees, then one fetch of the blobs of paths (every file when None) not here yet. Reading a blob
     one by one would fetch it alone, once per file. When git fails, contents() keeps reading over REST.
-    limit: read the blob sizes from REST's tree first and never fetch a blob over MAX_READ, in the batch or when
-    contents() reads it (GIT_BIG). git cannot tell a blob's size before it has the blob, and a size filter does not
-    apply to a blob asked for by name.
-    shortcut: a blob REST's tree leaves out (a cut tree) still comes over git; read sizes per folder if that matters."""
+    limit: check missing blob sizes against MAX_READ before fetching. If the recursive tree does not give a size,
+    contents() reads the containing tree on demand."""
     if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):  # a branch name stays on REST; also never read as an option
         return
     try:
@@ -2086,22 +2103,25 @@ def git_files(repo, sha, paths=None, limit=False):
         git_dir, tree = GIT_TREES[repo, sha]
         if paths == ():  # the caller only needed the tree
             return
+        if limit:  # keep the size guard even if listing the local objects fails
+            GIT_SIZES[repo, sha] = dict.fromkeys(oid for mode, oid in tree.values() if mode in ("100644", "100755"))
         # --missing=print lists the blobs not here without fetching them
         listed = bare_git(git_dir, "rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print",
                           sha, repo=repo).stdout.decode("ascii")
         missing = {line[1:].strip() for line in listed.splitlines() if line.startswith("?")}
         want = sorted({oid for path, (mode, oid) in tree.items() if oid in missing and (paths is None or path in paths)})
-        if limit and missing:  # every missing blob: contents() may read one that is not in paths
-            listed = gh_api(f"repos/{repo}/git/trees/{sha}?recursive=1").get("tree") or []
-            GIT_BIG.update((repo, e.get("sha")) for e in listed
-                           if e.get("type") == "blob" and isinstance(e.get("size"), int) and e["size"] > MAX_READ)
-            want = [oid for oid in want if (repo, oid) not in GIT_BIG]
+        if limit:
+            sizes = GIT_SIZES[repo, sha] = dict.fromkeys(missing)
+            if missing:  # contents() may read a blob outside paths
+                sizes.update(tree_blob_sizes(repo, sha, recursive=True))
+                want = [oid for oid in want if sizes.get(oid) is not None and sizes[oid] <= MAX_READ]
         if want:  # noop: send no commits we have, or GitHub leaves out the blobs the filter left out
             bare_git(git_dir, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin",
                      "--stdin", stdin="".join(f"{oid}\n" for oid in want).encode(), repo=repo,
                      config=("-c", "fetch.negotiationAlgorithm=noop"))
     except OSError as error:
-        print(f"{repo}@{sha[:7]}: git으로 읽지 못해 REST로 읽는다: {error}", file=sys.stderr)
+        problem = "파일을 미리 받지 못했다" if limit else "git으로 읽지 못해 REST로 읽는다"
+        print(f"{repo}@{sha[:7]}: {problem}: {error}", file=sys.stderr)
 
 
 def git_tag(tag):
@@ -2648,6 +2668,7 @@ def preflight(repo, number, remote, pr=None, seen=None):
     changes = git_changes(repo, base, head)  # git: a fixed number of REST calls, whatever the PR's size
     if changes:
         paths, names, count = changes
+        seen["commit_count"] = count
         if count >= 250:  # the REST limit of the commit list that review-status and enqueue read later
             raise OSError("REST가 보여 주는 한도(파일 3000개, 커밋 250개)에 닿아 다 볼 수 없다")
     else:
@@ -2690,7 +2711,7 @@ def preflight(repo, number, remote, pr=None, seen=None):
     if not hits:
         # Grade inputs come from base: the PR cannot list itself out of the sensitive paths.
         # The files grading reads, in one fetch per side, not one REST call each. An asset PR downloads no asset;
-        # a file left out still comes over git, one at a time.
+        # contents() reads files outside the batch on demand.
         read = paths & (set(MANAGED) | {"AGENTS.md"})
         if ".baseline/baseline.json" in paths:  # what the upgrade exception reads; an asset it stops at is read alone
             read |= {p for p in paths if p.startswith((".baseline/", ".claude/", ".github/", "docs/agents/"))}
@@ -2769,10 +2790,11 @@ def pr_commits(repo, number, report, seen):
     if "commits" not in seen:
         try:
             compared = gh_api(f"repos/{repo}/compare/{report['base']}...{report['head']}")
-        except OSError:
+        except (OSError, ValueError):
             compared = {}
-        commits = compared.get("commits")
-        if not isinstance(commits, list) or compared.get("total_commits") != len(commits):
+        commits = compared.get("commits") if isinstance(compared, dict) else None
+        if (not isinstance(commits, list) or compared.get("total_commits") != len(commits)
+                or seen.get("commit_count", len(commits)) != len(commits)):
             commits = pages(f"repos/{repo}/pulls/{number}/commits")
         seen["commits"] = commits
     return seen["commits"]
@@ -4017,7 +4039,8 @@ def git_commit_files(repo, base, head):
     if not (git_dir and SHA_RE.fullmatch(base or "") and SHA_RE.fullmatch(head)):  # never read as an option
         return {}
     try:
-        out = bare_git(git_dir, "log", "--raw", "--no-renames", "--ignore-submodules=none", "--diff-merges=first-parent",
+        out = bare_git(git_dir, "log", "--raw", "--no-renames", "--no-show-signature",
+                       "--ignore-submodules=none", "--diff-merges=first-parent",
                        "-z", "--format=%H %P", f"{base}..{head}", repo=repo).stdout.decode("utf-8", "surrogateescape")
     except OSError:
         return {}

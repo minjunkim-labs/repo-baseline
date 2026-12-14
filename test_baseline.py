@@ -3605,19 +3605,16 @@ class ApiCountTests(unittest.TestCase):
         self.b = b
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        for name in ("GIT_TREES", "GIT_DIRS"):  # each test fetches into its own bare repos
+        for name in ("GIT_TREES", "GIT_DIRS", "GIT_SIZES"):  # each test fetches into its own bare repos
             patcher = mock.patch.dict(getattr(b, name), clear=True)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(b, "GIT_BIG", set())
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def origin(self, base, commits):
         """(base SHA, head SHA, host): o/r with base on main and one commit per {path: bytes or None} in commits."""
         self.b.GIT_TREES.clear()  # a new host: the bare repos of the last one point elsewhere
         self.b.GIT_DIRS.clear()
-        self.b.GIT_BIG.clear()
+        self.b.GIT_SIZES.clear()
         root = Path(tempfile.mkdtemp(dir=self.tmp.name))
         host, work = root / "host", root / "work"
         work.mkdir()
@@ -3830,6 +3827,30 @@ class ApiCountTests(unittest.TestCase):
             self.assertEqual(self.b.contents("o/r", "docs/a.md", HEAD), b"from REST")
         rest.assert_called_once_with(f"repos/o/r/contents/docs/a.md?ref={HEAD}", raw=True)
 
+    def test_contents_checks_the_containing_tree_when_the_recursive_size_is_unavailable(self):
+        from unittest import mock
+        data = b"notes\n"
+        base = core_tree()
+        for truncated in (True, False):
+            with self.subTest(truncated=truncated):
+                _, head, host = self.origin(base, [{"docs/a.md": data}])
+                directory = REAL_RUN(["git", "--git-dir", str(Path(host) / "o/r.git"),
+                                      "rev-parse", f"{head}:docs"], check=True, capture_output=True).stdout.decode().strip()
+                gh = FakeGitHub(base, base)
+                recursive = f"repos/o/r/git/trees/{head}?recursive=1"
+                subtree = f"repos/o/r/git/trees/{directory}"
+                if truncated:
+                    gh.extra[f"repos/o/r/git/trees/{head}"] = {"truncated": True, "tree": []}
+                gh.extra[subtree] = {"truncated": False, "tree": [dict(blob(data), path="a.md", mode="100644")]}
+
+                def run(argv, **kwargs):
+                    return REAL_RUN(argv, **kwargs) if argv[:1] == ["git"] else gh.run(argv, **kwargs)
+
+                with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host):
+                    self.b.git_files("o/r", head, {"docs/a.md"}, limit=True)
+                    self.assertEqual(self.b.contents("o/r", "docs/a.md", head), data)
+                self.assertEqual(self.rest(gh), [recursive, subtree])
+
     def test_contents_rejects_an_oversize_git_blob_before_reading_it(self):
         from unittest import mock
         self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
@@ -3865,6 +3886,18 @@ class ApiCountTests(unittest.TestCase):
                                       or per_commit.fullmatch(c.split("?")[0])], calls)
                     counts[commits] = len(calls)
                 self.assertEqual(len(set(counts.values())), 1, (argv[0], after_first, counts))
+
+    def test_pr_commits_falls_back_to_pages_when_compare_does_not_return_the_list(self):
+        from unittest import mock
+        report = {"base": BASE, "head": HEAD}
+        persisted = [{"sha": HEAD}]
+        for response in (None, {"commits": [], "total_commits": 0}, {"commits": [], "total_commits": 1},
+                         ValueError("invalid JSON")):
+            with self.subTest(response=response):
+                with mock.patch.object(self.b, "gh_api", side_effect=[response]), \
+                        mock.patch.object(self.b, "pages", return_value=persisted) as paged:
+                    self.assertEqual(self.b.pr_commits("o/r", "7", report, {"commit_count": 1}), persisted)
+                paged.assert_called_once_with("repos/o/r/pulls/7/commits")
 
     def test_no_command_repeats_a_call(self):
         """pulls/7 alone is read again on purpose: a push during the run must not go unseen. The commands that act on
