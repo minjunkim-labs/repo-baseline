@@ -65,13 +65,15 @@ jobs:
         run: |
           sha=$(printf '%s' "$BODY" | sed -n 's/.*<!-- baseline:cross-review head=\([0-9a-f]\{40\}\) .*/\1/p' | head -n 1)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ steps.access.outputs.write == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
       # A push after the request would make the action review the new head under the old head's marker: skip it then (state: failed).
       - name: PR head still the marker's
         id: current
+        if: ${{ steps.access.outputs.write == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

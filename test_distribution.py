@@ -91,6 +91,13 @@ class DistributionTests(unittest.TestCase):
         self.assertIn('\nlanguage: "ko-KR"\n', template)
         self.assertIn("\ninheritance: true\n", template)
 
+    def test_own_workflows_are_the_templates(self):
+        # Dependabot reads only .github/workflows: a pin it bumps there must also move github/ and WORKFLOWS.
+        for template in sorted((ROOT / "github").glob("*.yml")):
+            own = ROOT / ".github/workflows" / template.name
+            if own.exists():
+                self.assertEqual(own.read_bytes(), template.read_bytes(), f"{own.relative_to(ROOT)}: github/{template.name}과 같게 고친다")
+
     def test_own_gemini_config_is_the_template(self):
         template = (ROOT / "github/.gemini/config.yaml").read_text(encoding="utf-8")
         self.assertEqual((ROOT / ".gemini/config.yaml").read_text(encoding="utf-8"), template)
