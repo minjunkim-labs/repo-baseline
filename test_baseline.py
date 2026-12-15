@@ -3699,15 +3699,28 @@ class ApiCountTests(unittest.TestCase):
     def rest(gh):
         return [argv[-1] for argv in gh.calls if argv[:2] == ["gh", "api"] and argv[2] != "graphql"]
 
+    @staticmethod
+    def split(files, commits, hard=False):
+        """(base, per, head): `files` docs split over `commits` commits, and the tree they add up to. hard: the first
+        commit also adds src/run.py. Both `pr` and `memory_pr` build from this, so they run on the same input."""
+        base = core_tree()
+        per = [{f"docs/c{c}/f{i}.md": b"x\n" for i in range(files) if i % commits == c} for c in range(commits)]
+        if hard:
+            per[0]["src/run.py"] = b"x\n"
+        return base, per, dict(base, **{rel: data for tree in per for rel, data in tree.items()})
+
+    @staticmethod
+    def compare_after(listed, per):
+        """The REST compare response from the first commit to HEAD: the commits after it and the files they add."""
+        return {"status": "ahead", "total_commits": len(listed) - 1, "commits": [{"sha": sha} for sha in listed[1:]],
+                "files": [{"filename": rel} for tree in per[1:] for rel in sorted(tree)]}
+
     def pr(self, files, commits, after_first=False, hard=False):
         """(gh, shas, host): an easy PR whose head adds `files` docs over `commits` commits, and its origin.
         REST lists the origin's commits, the head as HEAD. after_first: the report names the first commit, so the
         commits after it must be docs only. hard: the first commit adds src/run.py and the report is a hard one on the
         first commit; the commits carry a model trailer."""
-        base = core_tree()
-        per = [{f"docs/c{c}/f{i}.md": b"x\n" for i in range(files) if i % commits == c} for c in range(commits)]
-        if hard:
-            per[0]["src/run.py"] = b"x\n"
+        base, per, head = self.split(files, commits, hard)
         # Building the origin's commits is the slow part, and a run only reads it: one origin per shape, fresh caches per run.
         key = (files, commits, hard)
         if key in self.origins:
@@ -3716,7 +3729,6 @@ class ApiCountTests(unittest.TestCase):
         else:
             self.origins[key] = self.origin(base, per), self.listed
         shas, self.listed = self.origins[key]
-        head = dict(base, **{rel: data for tree in per for rel, data in tree.items()})
         listed = self.listed[:-1] + [HEAD]
         reviewed = listed[0] if after_first or hard else HEAD
         body = (REPORT.format(head=reviewed, grade="쉬움", left="없음") if not hard else
@@ -3727,19 +3739,15 @@ class ApiCountTests(unittest.TestCase):
             plain = gh.pr_commits
             gh.pr_commits = lambda: [dict(c, commit=dict(c["commit"], message=CrossReviewTests.CLAUDE)) for c in plain()]
         if reviewed != HEAD:
-            gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {
-                "status": "ahead", "total_commits": len(listed) - 1, "commits": [{"sha": sha} for sha in listed[1:]],
-                "files": [{"filename": rel} for tree in per[1:] for rel in sorted(tree)]}
+            gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = self.compare_after(listed, per)
         return gh, shas[:2], shas[2]
 
     def memory_pr(self, files, commits, after_first=False):
         """(gh, io, reviewed): an easy PR in memory (MemoryReads) with `files` docs over `commits` commits."""
-        base = core_tree()
-        per = [{f"docs/c{c}/f{i}.md": b"x\n" for i in range(files) if i % commits == c} for c in range(commits)]
+        base, per, head = self.split(files, commits)
         listed = [f"{i:040x}" for i in range(1, commits)] + [HEAD]
         reviewed = listed[0] if after_first else HEAD
         body = REPORT.format(head=reviewed, grade="쉬움", left="없음")
-        head = dict(base, **{rel: data for tree in per for rel, data in tree.items()})
         gh = EnqueueGitHub(base, head, body=body)
         gh.commits = {sha: sorted(tree) for sha, tree in zip(listed, per)}
         pr = gh.answer("repos/o/r/pulls/7")
@@ -3747,9 +3755,7 @@ class ApiCountTests(unittest.TestCase):
         rest = {"repos/o/r/pulls/7": pr,
                 f"repos/o/r/compare/{BASE}...{HEAD}": {"commits": gh.pr_commits(), "total_commits": len(listed)}}
         if after_first:
-            rest[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {
-                "status": "ahead", "total_commits": len(listed) - 1, "commits": [{"sha": sha} for sha in listed[1:]],
-                "files": [{"filename": rel} for tree in per[1:] for rel in sorted(tree)]}
+            rest[f"repos/o/r/compare/{reviewed}...{HEAD}"] = self.compare_after(listed, per)
         log = {sha: ([parent], [{"filename": rel} for rel in sorted(tree)])
                for parent, sha, tree in zip([BASE] + listed[:-1], listed, per)}
         base_tree = {rel: ("100644", "0" * 40) for rel in base}
