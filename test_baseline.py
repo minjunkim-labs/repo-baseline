@@ -16,6 +16,9 @@ REAL_RUN = subprocess.run  # tests patch subprocess.run; git still runs for real
 ROOT = Path(__file__).resolve().parent
 CORE_GA = (ROOT / "core/.gitattributes").read_bytes()  # the core lines every repo starts .gitattributes with
 sys.path.insert(0, str(ROOT))
+# Classes that run git or baseline.py for real take about 4 minutes; they run in CI (which sets CI) or on request.
+slow = unittest.skipUnless(os.environ.get("CI") or os.environ.get("BASELINE_SLOW_TESTS"),
+                           "느린 테스트: CI나 BASELINE_SLOW_TESTS=1에서 돈다")
 
 
 def cli(*args, script=ROOT / "baseline.py", cwd=None):
@@ -23,6 +26,7 @@ def cli(*args, script=ROOT / "baseline.py", cwd=None):
                           cwd=cwd, capture_output=True, text=True)
 
 
+@slow
 class InitCheckTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -404,6 +408,7 @@ class InitCheckTests(unittest.TestCase):
         self.assertCheck(1, "셸은")
 
 
+@slow
 class MigrateTests(unittest.TestCase):
     """migrate reads an existing repo, prints conflicts and a plan, and writes only with --apply."""
     AGENTS = ("# answer\n\n프로젝트 설명.\n\n## 명령\n\n"
@@ -694,6 +699,7 @@ class MigrateTests(unittest.TestCase):
         self.assertIn("upgrade", result.stdout)
 
 
+@slow
 class RunBudgetTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -938,6 +944,7 @@ if pathlib.Path("FAIL").exists():
 """
 
 
+@slow
 class StopHookTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1282,6 +1289,7 @@ def core_tree():
     return tree
 
 
+@slow
 class PreflightTests(unittest.TestCase):
     def preflight(self, gh, *extra):
         import baseline as b
@@ -1786,6 +1794,7 @@ class GradePathPropertyTests(unittest.TestCase):
         self.assert_never_doc(cases, "an extension other than .md, .rst, .adoc")
 
 
+@slow
 class UpgradeTests(unittest.TestCase):
     """upgrade <tag> in a temporary consumer; GitHub REST is faked."""
 
@@ -3728,6 +3737,7 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn("base가 other로 바뀌었다", out)
 
 
+@slow
 class ApiCountTests(unittest.TestCase):
     """Reading a PR costs a fixed number of REST calls: git lists its commits and files and reads the files.
     The consumer's origin is a local bare repository; REST answers come from EnqueueGitHub with its fake SHAs."""
@@ -5539,6 +5549,7 @@ class ReviewReportTests(unittest.TestCase):
                 self.assertIn("실행 중에 head가", out)
 
 
+@slow
 class SettingsFixTests(unittest.TestCase):
     """upgrade and fix-settings drop the v1 ask lines that fire on every gh api write, never a deny line.
     rule() models a Claude Code Bash rule as a glob over the whole command (`*` is any text); it is not Claude Code."""
@@ -5704,6 +5715,7 @@ class SettingsFixTests(unittest.TestCase):
         self.assertIn("settings.json: 없다", cli("check", script=copy, cwd=repo).stderr)
 
 
+@slow
 class AllowEnqueueHookTests(unittest.TestCase):
     """The PreToolUse hook gets the event JSON on stdin and the pinned sha256 in argv, as settings.json gives it."""
     COMMAND = "python3 -I .baseline/baseline.py enqueue 7 " + HEAD
@@ -6187,6 +6199,7 @@ class AnonymousRetryTests(unittest.TestCase):
         self.assertEqual(len(seen), 4)
 
 
+@slow
 class GitReadTests(unittest.TestCase):
     """skills-bump --check reads a commit source over git when REST cannot: the token is refused by an IP
     allow list and the anonymous retry hits the hourly limit (#175). The remote is a local bare repository."""
@@ -6375,6 +6388,7 @@ class GitReadTests(unittest.TestCase):
         self.assertIn("git ", out)
 
 
+@slow
 class SkillsBumpTests(unittest.TestCase):
     """skills-bump in a temporary repo-baseline: skills/, its lock, baseline.py and .baseline/."""
 

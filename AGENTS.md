@@ -9,6 +9,7 @@
 - setup: `N/A: 의존성이 없다(Python 3.9 이상, IANA 시간대 데이터. 없으면 python3 -m pip install tzdata)`
 - check: `python3 -I .baseline/baseline.py check`
 - test: `python3 -m unittest test_baseline test_github test_distribution`
+  - 로컬 기본은 느린 테스트(실제 git·`baseline.py` 실행, 약 4분)를 건너뛴다. CI는 전부 돈다. 로컬에서 전부 돌리려면 `BASELINE_SLOW_TESTS=1`을 붙인다.
 - build: `N/A: 배포는 파일 복사다`
 
 - 루트의 `.baseline/`·관리 파일·`.claude/`는 소비 레포처럼 낸 태그의 판이다. `baseline.py`·`core/`를 고쳐도 함께 고치지 않는다.
