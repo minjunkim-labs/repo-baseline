@@ -2297,10 +2297,12 @@ def cmd_fix_settings(args):
     return 0
 
 
-def upgrade(root, tag_name):
+def upgrade(root, tag_name, worktree=False):
     """Replace managed blocks, managed files and skill copies with the tag's bytes; refresh baseline.json.
     Skill files and unedited agent copies that left the managed list are deleted.
-    With the ops profile, docs/agents/ops.md takes the tag's wording and keeps its `뺀 도구:` lines."""
+    With the ops profile, docs/agents/ops.md takes the tag's wording and keeps its `뺀 도구:` lines.
+    worktree: repo-baseline's own release PR, before the tag exists. The source files come from root itself,
+    whose baseline.py already holds the tag's VERSION; release-tag tags that PR's merge commit."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag_name or "")
     if not match:
         raise ValueError(f"태그는 vX.Y.Z 형태여야 한다: {tag_name!r}")
@@ -2311,11 +2313,22 @@ def upgrade(root, tag_name):
         raise ValueError("baseline.json이 객체가 아니거나 managed가 없다")
     current = re.match(r"(\d+)\.(\d+)\.(\d+)", str(recorded.get("version")))
     if current and (tuple(map(int, match.groups())) < tuple(map(int, current.groups()))
-                    or recorded.get("version") == version):
-        raise ValueError("판을 올리지 않는다")
-    sha = tag_commit(tag)
-    git_files(BASELINE_REPO, sha)  # every managed file of the tag in one fetch, not one REST call each
-    source = contents(BASELINE_REPO, "baseline.py", sha)
+                    or (recorded.get("version") == version and not worktree)):
+        raise ValueError("판을 올리지 않는다")  # --worktree may rerun at the same version after a rebase
+    if worktree:
+        origin = remote_repo(cwd=root)[0]
+        if origin != BASELINE_REPO:
+            raise ValueError(f"--worktree는 {BASELINE_REPO} 클론에서만 쓴다: origin {origin!r}")
+
+        def fetch(rel):
+            return None if not (root / rel).exists() and not linked(root, rel) else read_file(root, rel)
+    else:
+        sha = tag_commit(tag)
+        git_files(BASELINE_REPO, sha)  # every managed file of the tag in one fetch, not one REST call each
+
+        def fetch(rel):
+            return contents(BASELINE_REPO, rel, sha)
+    source = fetch("baseline.py")
     managed = embedded_managed(source) if source is not None else None
     if source is None or managed is None:
         raise OSError(f"{BASELINE_REPO}의 태그 {tag}에서 baseline.py의 관리 해시를 읽지 못했다")
@@ -2357,7 +2370,7 @@ def upgrade(root, tag_name):
     for rel in managed:
         if kind_of(rel, managed) == "seed_sha256":
             continue  # the repo owns it after init or migrate
-        data = contents(BASELINE_REPO, repo_rel(rel), sha)
+        data = fetch(repo_rel(rel))
         if data is None:
             raise OSError(f"{repo_rel(rel)}: 태그 {tag}에 없다")
         (kind, want), = managed[rel].items()
@@ -2415,7 +2428,7 @@ def upgrade(root, tag_name):
         if have != old_flows.get(rel):
             print(f"upgrade: {rel}: 판 {recorded.get('version')}의 사본과 달라 그대로 둔다. 손으로 맞춘다", file=sys.stderr)
             continue
-        data = contents(BASELINE_REPO, "github/" + rel.rsplit("/", 1)[1], sha)
+        data = fetch("github/" + rel.rsplit("/", 1)[1])
         if data is None or sha256(data) != want:
             raise OSError(f"github/{rel.rsplit('/', 1)[1]}: 태그 {tag}의 기록과 다르다")
         writes = {rel: data, **writes}
@@ -2482,7 +2495,7 @@ def upgrade(root, tag_name):
 def cmd_upgrade(args):
     root = repo_root()
     try:
-        return upgrade(root, args.tag)
+        return upgrade(root, args.tag, args.worktree)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"upgrade: {error}", file=sys.stderr)
         return 2
@@ -4862,7 +4875,7 @@ def skills_bump(root, check, now):
         managed[f"{AGENT_COPIES}{name}.md"] = {"sha256": digest((root / "core" / AGENT_COPIES / f"{name}.md").read_bytes(), "sha256")}
     write_managed(root / "baseline.py", managed)
     print("skills-bump: skills/, 에이전트 원본(core/.claude/agents/), skills.lock.json, baseline.py의 MANAGED를 바꿨다. "
-          "루트의 .baseline/·.claude/는 다음 태그 뒤 upgrade로 맞춘다. PR을 연다(소유자가 diff를 읽고 병합한다)")
+          "루트의 .baseline/·.claude/는 다음 릴리스 PR이 upgrade --worktree로 맞춘다. PR을 연다(소유자가 diff를 읽고 병합한다)")
     return 0
 
 
@@ -6167,7 +6180,10 @@ def main(argv=None):
     sub.add_parser("check", help="관리 파일·블록과 명령 칸이 이 판과 같은지 본다")
     sub.add_parser("run", help="commands.json의 명령을 돌린다").add_argument("name", choices=COMMANDS)
     sub.add_parser("budget", help="AGENTS.md와 리뷰어가 읽는 글의 크기를 잰다")
-    sub.add_parser("upgrade", help="관리 블록·파일·스킬 사본을 그 태그 판으로 바꾼다").add_argument("tag")
+    upgrade_parser = sub.add_parser("upgrade", help="관리 블록·파일·스킬 사본을 그 태그 판으로 바꾼다")
+    upgrade_parser.add_argument("tag")
+    upgrade_parser.add_argument("--worktree", action="store_true",
+                                help="repo-baseline 릴리스 PR에서 태그 대신 이 작업 트리의 파일로 맞춘다(VERSION이 태그 판이어야 한다)")
     sub.add_parser("fix-settings", help=".claude/settings.json에서 v1 ask 줄을 지우고 빠진 코어 deny 줄을 더한다")
     preflight_parser = sub.add_parser("review-preflight", help="REST로 PR의 등급과 리뷰 전 확인을 출력한다")
     preflight_parser.add_argument("pr", help="PR URL 또는 번호")

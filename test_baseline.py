@@ -1879,6 +1879,48 @@ class UpgradeTests(unittest.TestCase):
             (self.repo / self.FLOW).write_bytes(local)
         return old, new
 
+    def run_worktree(self, tag, origin):
+        """upgrade --worktree in a repo-baseline clone whose working tree holds the v2.0.1 files."""
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        for rel, data in self.after_remote.items():
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_bytes(data)
+        out = StringIO()
+        with mock.patch.object(self.b.subprocess, "run", self.gh.run), \
+                mock.patch.object(self.b, "remote_repo", lambda remote="origin", cwd=None: (origin, "")), \
+                mock.patch.object(self.b, "repo_root", lambda: self.repo), redirect_stdout(out), redirect_stderr(out):
+            return self.b.main(["upgrade", "--worktree", tag]), out.getvalue()
+
+    def test_upgrade_worktree_copies_the_working_tree_without_the_tag(self):
+        code, out = self.run_worktree("v2.0.1", self.b.BASELINE_REPO)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
+        self.assertIn("고치지 않는다2".encode(), (self.repo / "AGENTS.md").read_bytes())
+        self.assertEqual(json.loads((self.repo / ".baseline/baseline.json").read_bytes())["version"], "2.0.1")
+        self.assertFalse([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]])  # no tag read
+
+    def test_upgrade_worktree_reruns_at_the_same_version(self):
+        # the release PR reruns it after a rebase; a tag upgrade at the recorded version still refuses
+        self.assertEqual(self.run_worktree("v2.0.1", self.b.BASELINE_REPO)[0], 0)
+        code, out = self.run_worktree("v2.0.1", self.b.BASELINE_REPO)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 2, out)
+        self.assertIn("판을 올리지 않는다", out)
+
+    def test_upgrade_worktree_refuses_another_version_or_origin(self):
+        before = (self.repo / "AGENTS.md").read_bytes()
+        code, out = self.run_worktree("v2.0.2", self.b.BASELINE_REPO)
+        self.assertEqual(code, 2, out)
+        self.assertIn("VERSION", out)
+        code, out = self.run_worktree("v2.0.1", "o/r")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--worktree", out)
+        self.assertEqual((self.repo / "AGENTS.md").read_bytes(), before)
+
     def test_upgrade_swaps_an_unedited_workflow_for_the_tag_bytes(self):
         old, new = self.new_workflow((ROOT / "github/merge-queue-dequeued.yml").read_bytes())
         code, out = self.run_upgrade()

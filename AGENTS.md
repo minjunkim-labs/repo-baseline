@@ -12,9 +12,9 @@
   - 로컬 기본은 느린 테스트(실제 git·`baseline.py` 실행, 약 4분)를 건너뛴다. CI는 전부 돈다. 로컬에서 전부 돌리려면 `BASELINE_SLOW_TESTS=1`을 붙인다.
 - build: `N/A: 배포는 파일 복사다`
 
-- 루트의 `.baseline/`·관리 파일·`.claude/`는 소비 레포처럼 낸 태그의 판이다. `baseline.py`·`core/`를 고쳐도 함께 고치지 않는다.
+- 루트의 `.baseline/`·관리 파일·`.claude/`는 소비 레포처럼 낸 태그의 판이다. `baseline.py`·`core/`를 고쳐도 함께 고치지 않는다. 릴리스 PR만 맞춘다(아래 릴리스 태그 절차 2).
 - 태그는 `.github/workflows/release-tag.yml`이 릴리스 PR 병합 뒤 자동으로 낸다.
-- 태그가 생기면 새 브랜치에서 `python3 -I .baseline/baseline.py upgrade <태그>`로 맞춘다. 로컬 샌드박스가 에이전트의 `.claude/` 쓰기를 막으면 클라우드 세션이 한다. 맞추기 전에는 태그를 받은 클론에서 `test_distribution.py`가 실패한다.
+- 루트 사본이 태그와 다르면 태그를 받은 클론에서 `test_distribution.py`가 실패한다.
 - `core/.claude/settings.json`의 `--sha256`은 자리표시(`0`×64)이고 `init`이 진짜 값으로 쓴다.
 
 ## 길잡이
@@ -37,7 +37,7 @@
   - 형식: `- `로 시작하는 항목 하나, 1~3줄이다. 소비 레포가 손으로 옮길 일을 쓴다. `CHANGELOG.md`는 고치지 않는다.
 - 릴리스 태그 절차:
   1. 태그를 낼 때 지난 태그 뒤 항목을 릴리스 노트 `docs/releases/v<판>.md`로 모으고 `changelog.d/` 항목을 지운다.
-  2. 같은 PR에서 `baseline.py`의 `VERSION`과 `docs/start.md`·`prompts/setup.md`의 clone 태그를 그 판으로 바꾼다(`test_distribution.py`가 확인한다).
+  2. 같은 PR에서 `baseline.py`의 `VERSION`과 `docs/start.md`·`prompts/setup.md`의 clone 태그를 그 판으로 바꾼다(`test_distribution.py`가 확인한다). 그 뒤 같은 PR에서 `python3 -I baseline.py upgrade --worktree v<판>`으로 루트 사본을 이 작업 트리의 판으로 맞춘다. 따로 upgrade PR을 열지 않는다. 로컬 샌드박스가 에이전트의 `.claude/` 쓰기를 막으면 클라우드 세션이 한다. 병합 전에 `main`의 `baseline.py`·`core/`·`skills/`·`github/`가 바뀌면 rebase 뒤 다시 돌린다.
   3. 그 PR이 `main`에 병합되면 `release-tag` workflow가 `VERSION`을 읽어 `v<판>` 태그를 그 병합 commit에 낸다. 사람도 에이전트도 태그를 직접 내지 않는다.
   4. 병합 뒤 태그가 나오지 않으면 Actions에서 `release-tag`를 `workflow_dispatch`로 돌린다. 릴리스 노트가 그 commit에 없어 실패했으면 노트와 `VERSION`을 함께 올린 새 릴리스 PR로 고친다.
 - 릴리스 노트 누락으로 태그 생성에 실패하면 위 절차대로 복구 PR을 연다. 새 변경을 배포하는 릴리스 PR은 `changelog.d`에 소비 레포가 손으로 할 일이 있는 항목이나 `upgrade`가 쓰는 파일을 바꾸는 항목이 있을 때만 연다. 어느 조건에도 해당하지 않는 항목만 쌓였으면 다음 릴리스에 함께 낸다.
