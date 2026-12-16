@@ -1216,7 +1216,8 @@ class FakeGitHub:
             return self.pr_commits()[(page - 1) * 100:page * 100]
         if route == f"repos/o/r/compare/{BASE}...{HEAD}":  # up to 250 commits in one answer
             listed = self.pr_commits()
-            return {"status": "ahead", "total_commits": len(listed), "commits": listed[:250], "files": self.files()[:300]}
+            return {"status": "ahead", "total_commits": len(listed), "commits": listed[:250], "files": self.files()[:300],
+                    "merge_base_commit": {"sha": BASE}}
         if query.get("page", "1") != "1":
             return {"files": []} if route.startswith("repos/o/r/commits/") else []
         if route == "repos/o/r/pulls/7":
@@ -3553,29 +3554,45 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual(code, 0 if ready else 1, out)
             self.assertEqual("Review 칸에 없다" in out, not ready, out)
 
-    def merged(self, reviewed_patch, merged_in=()):
-        """A hard PR reviewed at 9…, then updated by merges: merged_in are commits the base branch already has."""
+    PATCH = "@@ -0,0 +1 @@\n+x"
+    OLD_BASE = "a" * 40  # the merge base at the reviewed head; BASE is the one at head
+
+    def merged(self, reviewed_patch=PATCH, merged_in=(), between=("docs/other.md",), old_base=OLD_BASE):
+        """A hard PR reviewed at 9…, then updated by merges: merged_in are commits the base branch already has, between
+        the files the base branch changed from the old merge base to the new one."""
         reviewed = "9" * 40
         gh = self.hard(reviewed=reviewed)
-        gh.patches[".github/workflows/x.yml"] = "@@ -0,0 +1 @@\n+x"
+        gh.patches[".github/workflows/x.yml"] = self.PATCH
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {
             "status": "ahead", "total_commits": len(merged_in) + 1, "commits": [{"sha": sha} for sha in (*merged_in, HEAD)]}
         file = {"filename": ".github/workflows/x.yml", "status": "added"}
         if reviewed_patch is not None:
             file["patch"] = reviewed_patch
-        gh.extra[f"repos/o/r/compare/{BASE}...{reviewed}"] = {"status": "ahead", "files": [file]}
+        gh.extra[f"repos/o/r/compare/{BASE}...{reviewed}"] = {"status": "ahead", "files": [file],
+                                                              "merge_base_commit": {"sha": old_base}}
+        gh.extra[f"repos/o/r/compare/{old_base}...{BASE}"] = {"status": "ahead", "files": [{"filename": f} for f in between]}
         return gh
 
-    def test_merges_that_leave_the_pr_s_own_lines_unchanged_need_no_exception_line(self):  # smallnext#575
+    def test_merges_that_leave_the_pr_s_own_change_unchanged_need_no_exception_line(self):  # smallnext#575
         main = "e" * 40  # a commit of the base branch that a merge brought in
-        code, out = self.status(self.merged("@@ -0,0 +1,1 @@\n+x", (main,)))  # another hunk header, same +/- lines
+        code, out = self.status(self.merged(merged_in=(main,)))
         self.assertEqual(code, 0, out)
         self.assertIn("PR 자신의 변경(diff 줄)이 같다. 지금 head를 리뷰한 것으로 본다", out)
         self.assertNotIn("재리뷰 예외:", out)
-        gh = self.merged("@@ -0,0 +1 @@\n+x", (main,))
+        gh = self.merged(merged_in=(main,))
         gh.body = gh.body.replace("남은 지적: 없음", "남은 지적:\n- [Spec] P1: 틀렸다")
         code, out = self.status(gh)  # the usual rules: a P1 still blocks
         self.assertEqual(code, 1, out)
+        gh = self.merged(old_base=BASE)  # the same merge base: nothing in between to read
+        code, out = self.status(gh)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.calls_to(f"repos/o/r/compare/{BASE}...{BASE}"), 0)
+
+    def test_a_base_change_to_a_file_the_pr_changes_is_not_the_same_change(self):
+        for between in ((".github/workflows/x.yml",), ("docs/other.md",) * 300):  # a PR file, or a cut list
+            code, out = self.status(self.merged(between=between))
+            self.assertEqual(code, 1, out)
+            self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
 
     def test_a_change_after_the_review_still_needs_lines_for_the_pr_s_own_commits_only(self):
         main = "e" * 40
@@ -3584,9 +3601,9 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn(f"`재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}.", out)
         self.assertNotIn(main[:7], out)
 
-    def test_added_lines_moved_elsewhere_in_the_file_are_not_the_same_change(self):
-        gh = self.merged("@@ -1,2 +1,3 @@\n a\n+x\n b")  # reviewed: x between a and b
-        gh.patches[".github/workflows/x.yml"] = "@@ -7,2 +7,3 @@\n c\n+x\n d"  # head: the same +x, now between c and d
+    def test_a_change_moved_elsewhere_with_the_same_context_is_not_the_same_change(self):
+        gh = self.merged("@@ -10,2 +10,3 @@\n a\n+x\n b")  # reviewed: x between a and b at line 10
+        gh.patches[".github/workflows/x.yml"] = "@@ -40,2 +40,3 @@\n a\n+x\n b"  # head: the same lines at line 40
         code, out = self.status(gh)
         self.assertEqual(code, 1, out)
         self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
@@ -3598,14 +3615,18 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn(f"`재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}", out)
         self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
 
-    def test_a_folded_review_section_and_an_old_unfolded_one_read_the_same(self):
+    def folded_and_old(self):
         import baseline as b
         old = REPORT.format(head=HEAD, grade="어려움", left="\n- [Spec] P2: 이름").replace(
             "외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
         _, report, _, _ = b.review_parts(old)
-        folded = b.replace_review(old, b.fold_review("\n\n".join(report)))
-        self.assertIn("## Review\n\n등급: 어려움\n남은 지적: \n- [Spec] P2: 이름\n\n<details><summary>리뷰 기록</summary>\n\n", folded)
-        self.assertIn("\n\n</details>\n\n## Summary by CodeRabbit", folded)
+        return b.replace_review(old, b.fold_review("\n\n".join(report))), old, report
+
+    def test_a_folded_review_section_and_an_old_unfolded_one_read_the_same(self):
+        import baseline as b
+        folded, old, report = self.folded_and_old()
+        self.assertIn("## Review\n\n등급: 어려움\n\n<details><summary>리뷰 기록</summary>\n\n", folded)
+        self.assertIn("\n\n</details>\n\n남은 지적: \n- [Spec] P2: 이름\n\n## Summary by CodeRabbit", folded)
         for body in (old, folded):
             lines = b.section(body.encode(), "Review")
             self.assertEqual(b.review_fields(body), {"리뷰한 head": HEAD, "등급": "어려움", "남은 지적": " (목록이 이어진다)"})
@@ -3613,6 +3634,28 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual(b.exception_reasons(lines), {HEAD[:7]: "문서만 고쳤다"})
             self.assertEqual(b.report_problems("\n\n".join(b.review_parts(body)[1]), HEAD), [])
         self.assertEqual(b.fold_review("\n\n".join(b.review_parts(folded)[1])), b.fold_review("\n\n".join(report)))  # folds once
+
+    def test_origin_main_s_parser_reads_a_folded_body(self):
+        """A revert, or an older copy (a cloud /enqueue on an old `.baseline/`), must read new bodies the same way."""
+        import importlib.util
+        source = subprocess.run(["git", "show", "origin/main:baseline.py"], cwd=ROOT, capture_output=True)
+        if source.returncode:
+            self.skipTest("origin/main is not fetched")
+        spec = importlib.util.spec_from_loader("baseline_main", loader=None)
+        main = importlib.util.module_from_spec(spec)
+        exec(compile(source.stdout, "origin/main:baseline.py", "exec"), main.__dict__)
+        import baseline as b
+        for left, items in (("없음", []), ("\n- [Spec] P2: 이름", ["[Spec] P2: 이름"])):
+            old = REPORT.format(head=HEAD, grade="쉬움", left=left)
+            body = b.replace_review(old, b.fold_review("\n\n".join(b.review_parts(old)[1])))
+            self.assertIn(b.REVIEW_FOLD[0], body)
+            self.assertEqual(main.review_fields(body), b.review_fields(body))
+            self.assertEqual(main.findings_block(body), (False, items), body)
+
+    def test_a_field_with_leading_spaces_stays_visible(self):
+        import baseline as b
+        folded = b.fold_review("리뷰어: x\n검토 범위: 1/1\n  등급: 어려움\n  남은 지적: 없음\n")
+        self.assertEqual(folded, f"  등급: 어려움\n\n{b.REVIEW_FOLD[0]}\n\n리뷰어: x\n검토 범위: 1/1\n\n{b.REVIEW_FOLD[1]}\n\n  남은 지적: 없음")
 
     def test_an_ahead_compare_that_lists_no_commit_is_never_an_exception(self):
         reviewed = "b" * 40
@@ -4187,6 +4230,18 @@ class PRSnapshotTests(unittest.TestCase):
         # e…: a commit the base branch already has (it came in by a merge), so not the PR's own
         self.assertEqual([snap.compare(reported), snap.compare(reported)], [([HEAD], None)] * 2)
         self.assertEqual(sum(io.calls.values()), 2)
+
+    def test_compare_fails_closed_when_the_pr_s_own_commits_cannot_be_told(self):
+        reported = "d" * 40
+        later = {f"repos/o/r/compare/{reported}...{HEAD}": {"status": "ahead", "commits": [{"sha": HEAD}], "total_commits": 1}}
+        many = [{"sha": f"{i:040x}"} for i in range(250)]  # REST stops at 250: HEAD may be among the commits not listed
+        snap, _ = self.snap(rest=dict(later, **{self.COMPARE: {"status": "ahead", "commits": many, "total_commits": 251}}),
+                            lists={"repos/o/r/pulls/7/commits": many})
+        commits, why = snap.compare(reported)
+        self.assertEqual(commits, None)
+        self.assertIn("250개", why)
+        snap, _ = self.snap(rest=dict(later, **{self.COMPARE: {"status": "ahead", "commits": [{"sha": "e" * 40}], "total_commits": 1}}))
+        self.assertEqual(snap.compare(reported), (None, "리뷰한 head 뒤 커밋 가운데 PR 자신의 커밋이 없다"))
 
     def test_moved_reads_again_and_keeps_head(self):
         pushed = dict(self.PR, head=dict(self.PR["head"], sha="e" * 40))
@@ -4963,8 +5018,8 @@ class UnlabelTests(unittest.TestCase):
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
     # SECTION as review-report writes it: 등급 and 남은 지적 shown, the rest folded (GitHub needs the blank lines)
-    FOLDED = ("등급: 쉬움\n남은 지적: {left}\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n"
-              "리뷰한 head: {head}\n검토 범위: 1/1\n고친 것: 없음\n\n</details>\n")
+    FOLDED = ("등급: 쉬움\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n"
+              "리뷰한 head: {head}\n검토 범위: 1/1\n고친 것: 없음\n\n</details>\n\n남은 지적: {left}\n")
     BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
 
     def report(self, gh, text, *extra, remote="false"):
@@ -5029,8 +5084,8 @@ class ReviewReportTests(unittest.TestCase):
         gh = self.hard()
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
-        report = ("등급: 어려움\n남은 지적: 없음\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 새 세션\n"
-                  f"리뷰한 head: {self.REVIEWED}\n검토 범위: 1/1\n고친 것: 없음\n재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>\n")
+        report = ("등급: 어려움\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 새 세션\n"
+                  f"리뷰한 head: {self.REVIEWED}\n검토 범위: 1/1\n고친 것: 없음\n재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>\n\n남은 지적: 없음\n")
         self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + report +
                          "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
         code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
@@ -5106,7 +5161,8 @@ class ReviewReportTests(unittest.TestCase):
     def test_an_exception_is_refused_when_the_pr_s_own_change_is_the_same(self):
         gh = self.hard()
         gh.patches["assets/app.png.import"] = "@@ -0,0 +1 @@\n+x"
-        gh.extra[f"repos/o/r/compare/{BASE}...{self.REVIEWED}"] = {"status": "ahead", "files": gh.files()}  # only merges came after
+        gh.extra[f"repos/o/r/compare/{BASE}...{self.REVIEWED}"] = {"status": "ahead", "files": gh.files(),  # only merges came after
+                                                                   "merge_base_commit": {"sha": BASE}}
         body = gh.body
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서")
         self.assertEqual(code, 1, out)
@@ -5128,7 +5184,7 @@ class ReviewReportTests(unittest.TestCase):
             gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n" + items)
             code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
             self.assertEqual(code, 0, (items, out))
-            self.assertIn(f"{items}\n<details>", gh.body)  # the list ends before the folded fields
+            self.assertIn(f"</details>\n\n남은 지적:\n{items}", gh.body)  # the list comes last
             self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>", gh.body)
         code, out = self.exception(gh, "--exception", f"{HEAD}=지적을 고쳤다")  # the rerun still finds and replaces the line
         self.assertEqual(code, 0, out)
@@ -5375,8 +5431,8 @@ class ReviewReportTests(unittest.TestCase):
         gh.body = "## Summary\nx\n\n## Review\n\n남은 지적:\n\n*자동 생성*\n"
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual(code, 0, out)
-        self.assertIn("남은 지적: 없음\n\n<details>", gh.body)
-        self.assertTrue(gh.body.endswith("</details>\n\n*자동 생성*\n"), gh.body)
+        self.assertIn("</details>\n\n남은 지적: 없음\n", gh.body)
+        self.assertTrue(gh.body.endswith("남은 지적: 없음\n\n*자동 생성*\n"), gh.body)
 
     def test_a_kept_paragraph_that_changes_a_field_is_not_written(self):
         gh = self.gh()

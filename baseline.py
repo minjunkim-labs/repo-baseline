@@ -67,7 +67,7 @@ MANAGED = {
     "AGENTS.md": {"block_sha256": "c71e1bc549d49a25630d0c73894af19ffe7be495c03686c08c5ed056dabc8700"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "0b57fb2d13ead35645e809881e928be552765c4056ed8b6bb5efb72263c1fcd6"},
-    ".github/pull_request_template.md": {"sha256": "5fbd1fc74225204f47e7ace47bbc1f1acb756bdedc9034ce3c8dcf022757c0c7"},
+    ".github/pull_request_template.md": {"sha256": "a6b5cdf74237db873adabe5162c4d2290ff7ca2af85100bd9a10d0580b8e76bf"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -2701,7 +2701,6 @@ class PRReads:
 
 
 PR_READS = PRReads()
-HUNK_LINES = re.compile(r"\A@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")  # a hunk header's line numbers: a merge above moves them
 REST_LIMIT = "REST가 보여 주는 한도(파일 3000개, 커밋 250개)에 닿아 다 볼 수 없다"
 
 
@@ -2779,25 +2778,42 @@ class PRSnapshot:
         return self._from_base[sha]
 
     def same_change(self, reported):
-        """True only when the PR's own change at the reviewed head (base...reported) has the same files, statuses and
-        added and removed lines as at head (base...head), so a merge of the base branch after the review leaves it standing.
-        As in a patch-id, only the hunk headers' line numbers do not count: context, added and removed lines do, in order,
-        so lines moved within a file are a change. False when it differs or cannot be read for sure: not an ancestor, a file
-        without a patch, a cut file list or a failed read. A base merge that touches lines next to the PR's is a change too."""
-        def change(sha):
-            files = self.from_base(sha).get("files")
+        """True only when the PR's own change is byte for byte the same at the reviewed head and at head, and the base
+        branch did not touch any file the PR changes in between, so only merges of other work came after the review.
+        The PR's change is base...sha against its merge base. When the two merge bases differ, compare between them must
+        list every file and name none of the PR's (either name): a base change next to the PR's lines moves its hunks.
+        False when it differs or cannot be read for sure: not an ancestor, a file without a patch, a cut file list, a
+        missing merge base or a failed read."""
+        def files_of(answer):
+            files = answer.get("files")
             if not isinstance(files, list) or len(files) >= 300:  # compare lists at most 300 files
                 return None
-            if any(not isinstance(f.get("patch"), str) for f in files):  # binary, too large, or a bare rename
-                return None
-            return sorted((f["filename"], f.get("previous_filename"), f.get("status"),
-                           [HUNK_LINES.sub("@@", line, count=1) for line in f["patch"].split("\n")]) for f in files)
+            return files
+
         try:
             _, why = self.compare(reported)
             if why:
                 return False
-            old = change(reported)
-            return old is not None and old == change(self.head)
+            old, new = self.from_base(reported), self.from_base(self.head)
+            old_files, new_files = files_of(old), files_of(new)
+            if old_files is None or new_files is None:
+                return False
+            if any(not isinstance(f.get("patch"), str) for f in old_files + new_files):  # binary, too large, bare rename
+                return False
+            change = lambda files: sorted((f["filename"], f.get("previous_filename") or "", f.get("status"), f["patch"])  # noqa: E731
+                                          for f in files)
+            if change(old_files) != change(new_files):
+                return False
+            old_base, new_base = old["merge_base_commit"]["sha"], new["merge_base_commit"]["sha"]
+            if not (SHA_RE.fullmatch(old_base) and SHA_RE.fullmatch(new_base)):
+                return False
+            if old_base == new_base:
+                return True
+            between = files_of(self.io.get(f"repos/{self.repo}/compare/{old_base}...{new_base}"))
+            if between is None:
+                return False
+            ours = {n for f in old_files + new_files for n in (f["filename"], f.get("previous_filename")) if n}
+            return not any(n in ours for f in between for n in (f["filename"], f.get("previous_filename")) if n)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
             return False
 
@@ -2851,8 +2867,14 @@ class PRSnapshot:
             return None, "리뷰한 head 뒤 커밋 목록이 비어 있다"
         if compared.get("total_commits", len(commits)) > len(commits):  # compare lists at most 250 commits
             return None, f"리뷰한 head 뒤 커밋 {compared['total_commits']}개를 다 읽지 못했다"
-        own = {c["sha"] for c in self.commits()}  # a commit the base branch already has came in by a merge: not the PR's own
-        return [sha for sha in commits if sha in own], None
+        listed = self.commits()
+        if len(listed) >= 250:  # the PR's commit list may be cut: a later commit missing there must not drop out
+            return None, "PR 커밋 목록이 250개에서 잘렸을 수 있어 PR 자신의 커밋을 가리지 못했다"
+        own = {c["sha"] for c in listed}  # a commit the base branch already has came in by a merge: not the PR's own
+        commits = [sha for sha in commits if sha in own]
+        if not commits:
+            return None, "리뷰한 head 뒤 커밋 가운데 PR 자신의 커밋이 없다"
+        return commits, None
 
     def commit(self, sha, since):
         """(parents, changed files) of a commit after since: changes()'s REST read, else git log since..head, else REST.
@@ -4149,13 +4171,15 @@ def review_parts(body):
 
 
 def fold_review(text):
-    """The report text with 「등급」 and 「남은 지적」 first and every other field inside REVIEW_FOLD, in the order written.
-    GitHub renders markdown inside `<details>` only with a blank line after the summary line and before `</details>`."""
+    """The report text as 「등급」, every other field inside REVIEW_FOLD in the order written, then 「남은 지적」 last.
+    Last, because an older findings_block reads any line after the findings that is not a field as a finding.
+    Fields are found on stripped lines, as section() reads them. GitHub renders markdown inside `<details>` only with a
+    blank line after the summary line and before `</details>`."""
     blocks = []
     for line in text.strip("\n").split("\n"):
         if line.strip() in REVIEW_FOLD:  # a folded report read back: fold it again from its fields
             continue
-        if line.startswith(REPORT_FIELDS) or not blocks:
+        if line.strip().startswith(REPORT_FIELDS) or not blocks:
             blocks.append([])
         blocks[-1].append(line)
 
@@ -4168,9 +4192,13 @@ def fold_review(text):
                 out.append("")
             out += block
         return "\n".join(out).strip("\n")
-    shown = [b for b in blocks if b[0].startswith(("등급:", "남은 지적:"))]
-    folded = join([b for b in blocks if not b[0].startswith(("등급:", "남은 지적:"))])
-    return join(shown) + (f"\n\n{REVIEW_FOLD[0]}\n\n{folded}\n\n{REVIEW_FOLD[1]}" if folded else "")
+    def kind(block):
+        return next((name for name in ("등급:", "남은 지적:") if block[0].strip().startswith(name)), None)
+    folded = join([b for b in blocks if kind(b) is None])
+    parts = [join([b for b in blocks if kind(b) == "등급:"]),
+             f"{REVIEW_FOLD[0]}\n\n{folded}\n\n{REVIEW_FOLD[1]}" if folded else "",
+             join([b for b in blocks if kind(b) == "남은 지적:"])]
+    return "\n\n".join(part for part in parts if part)
 
 
 def replace_review(body, text):
