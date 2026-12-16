@@ -2313,8 +2313,8 @@ def upgrade(root, tag_name, worktree=False):
         raise ValueError("baseline.json이 객체가 아니거나 managed가 없다")
     current = re.match(r"(\d+)\.(\d+)\.(\d+)", str(recorded.get("version")))
     if current and (tuple(map(int, match.groups())) < tuple(map(int, current.groups()))
-                    or recorded.get("version") == version):
-        raise ValueError("판을 올리지 않는다")
+                    or (recorded.get("version") == version and not worktree)):
+        raise ValueError("판을 올리지 않는다")  # --worktree may rerun at the same version after a rebase
     if worktree:
         origin = remote_repo(cwd=root)[0]
         if origin != BASELINE_REPO:

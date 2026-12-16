@@ -1892,6 +1892,16 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(json.loads((self.repo / ".baseline/baseline.json").read_bytes())["version"], "2.0.1")
         self.assertFalse([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]])  # no tag read
 
+    def test_upgrade_worktree_reruns_at_the_same_version(self):
+        # the release PR reruns it after a rebase; a tag upgrade at the recorded version still refuses
+        self.assertEqual(self.run_worktree("v2.0.1", self.b.BASELINE_REPO)[0], 0)
+        code, out = self.run_worktree("v2.0.1", self.b.BASELINE_REPO)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 2, out)
+        self.assertIn("판을 올리지 않는다", out)
+
     def test_upgrade_worktree_refuses_another_version_or_origin(self):
         before = (self.repo / "AGENTS.md").read_bytes()
         code, out = self.run_worktree("v2.0.2", self.b.BASELINE_REPO)
