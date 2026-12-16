@@ -1,1 +1,0 @@
-- `test_baseline.py`: 실제 git·`baseline.py`를 돌리는 느린 테스트 클래스 11개는 `CI`나 `BASELINE_SLOW_TESTS=1`이 있을 때만 돈다. 로컬 기본 실행은 약 4분에서 약 16초로 준다. 소비 레포가 옮길 일은 없다.

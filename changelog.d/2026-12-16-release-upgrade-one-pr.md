@@ -1,1 +1,0 @@
-- 소비 레포가 할 일은 없다. `upgrade --worktree`는 repo-baseline이 릴리스 PR 하나에서 루트 사본까지 맞출 때만 쓴다.

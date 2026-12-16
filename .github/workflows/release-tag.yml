@@ -6,7 +6,7 @@ name: release-tag
 # tag is never moved or replaced (it warns when the tag sits on another commit). The run fails, and tags nothing,
 # unless that commit has docs/releases/v<VERSION>.md, so the tag tree always holds its release notes. Limit: if one
 # push brings two releases at once, only the last VERSION is tagged.
-# After the tag exists, run `python3 -I .baseline/baseline.py upgrade <tag>` (AGENTS.md).
+# The release PR already updated the root copies with `upgrade --worktree` (AGENTS.md), so nothing follows the tag here.
 on:
   push:
     branches: [main]
