@@ -4204,7 +4204,15 @@ def fold_review(text):
 def replace_review(body, text):
     """The body with its one `## Review` section (heading up to the next `## ` heading) replaced by text."""
     before, _, keep, tail = review_parts(body)
-    out = before + ["## Review", ""] + text.strip("\n").split("\n") + [x for k in keep for x in ("", k)] + tail
+    lines = text.strip("\n").split("\n")
+    # findings_block (this one and older ones) reads the first line after the findings as a finding unless it is a field,
+    # `---` or `🤖`: kept paragraphs up to the first such footer go before 「남은 지적」, which stays last.
+    split = next((i for i, k in enumerate(keep) if k.lstrip().startswith(("---", "🤖"))), len(keep))
+    at = [i for i, line in enumerate(lines) if line.strip().startswith("남은 지적:")]
+    if split and len(at) == 1:
+        lines = lines[:at[0]] + [x for k in keep[:split] for x in (k, "")] + lines[at[0]:]
+        keep = keep[split:]
+    out = before + ["## Review", ""] + lines + [x for k in keep for x in ("", k)] + tail
     return "\n".join(out) + ("" if tail else "\n")
 
 
