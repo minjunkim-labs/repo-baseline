@@ -1,0 +1,1 @@
+- `review-status`·`enqueue`·`review-report`: 리뷰한 head 뒤 PR 자신의 변경(base 대비 더하고 뺀 줄)이 같으면 지금 head를 리뷰한 것으로 보고, `재리뷰 예외:` 줄은 PR 자신의 커밋에만 요구한다(minjunkim-labs/smallnext#575). Review 칸은 「등급」「남은 지적」만 보이고 나머지는 `<details>`에 접힌다. 옛 본문도 그대로 읽는다. 소유자가 고칠 것은 없다.

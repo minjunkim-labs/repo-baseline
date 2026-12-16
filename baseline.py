@@ -67,7 +67,7 @@ MANAGED = {
     "AGENTS.md": {"block_sha256": "c71e1bc549d49a25630d0c73894af19ffe7be495c03686c08c5ed056dabc8700"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "0b57fb2d13ead35645e809881e928be552765c4056ed8b6bb5efb72263c1fcd6"},
-    ".github/pull_request_template.md": {"sha256": "4412728e802ba79206836f74111ad2832fc6cbfddac4322375cf1cbd64eddca2"},
+    ".github/pull_request_template.md": {"sha256": "5fbd1fc74225204f47e7ace47bbc1f1acb756bdedc9034ce3c8dcf022757c0c7"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -960,6 +960,9 @@ PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$
 REVIEW_FIX_FIELD = "리뷰어 수정 커밋:"
 REPORT_FIELDS = ("리뷰어", "리뷰한 head:", "리뷰한 모델:", "검토 범위:", "등급:", "고친 것:", REVIEW_FIX_FIELD,
                  "남은 지적:", "외부 리뷰 판정:", "재리뷰 예외:")
+# The Review section shows 「등급」 and 「남은 지적」; review-report folds the other fields into this block. section()
+# drops the two wrapper lines, so every parser reads a folded section and an older unfolded one alike.
+REVIEW_FOLD = ("<details><summary>리뷰 기록</summary>", "</details>")
 # POLICY §5: a commit after the reviewed head of a hard PR that is not re-reviewed (docs only, or a reported finding fixed
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
@@ -1954,12 +1957,12 @@ def outside(data):
 
 
 def section(data, title):
-    """Non-empty lines of a `## title` section outside the managed block."""
+    """Non-empty lines of a `## title` section outside the managed block, without the REVIEW_FOLD wrapper lines."""
     found, inside = [], False
     for line in (outside(data) or b"").decode("utf-8", "replace").splitlines():
         if line.startswith("## "):
             inside = line == f"## {title}"
-        elif inside and line.strip():
+        elif inside and line.strip() and line.strip() not in REVIEW_FOLD:
             found.append(line.strip())
     return found
 
@@ -2713,7 +2716,7 @@ class PRSnapshot:
         self.over_git = None  # changes() sets it: whether git read the changes, so the trees and files are there too
         self.compared = {}  # reported head -> the compare answer from it to head
         self._changes = self._files = self._commits = self._count = self._commit_files = self._linked = None
-        self._read, self._logs, self._rest_commits = {}, {}, {}
+        self._read, self._logs, self._rest_commits, self._from_base = {}, {}, {}, {}
 
     def changes(self):
         """(paths, names): what the diff base...head changes, as the PR's file list, and that plus every path a commit
@@ -2758,7 +2761,7 @@ class PRSnapshot:
         does not list them all."""
         if self._commits is None:
             try:
-                compared = self.io.get(f"repos/{self.repo}/compare/{self.base}...{self.head}")
+                compared = self.from_base(self.head)
             except (OSError, ValueError):
                 compared = {}
             commits = compared.get("commits") if isinstance(compared, dict) else None
@@ -2767,6 +2770,34 @@ class PRSnapshot:
                 commits = self.io.pages(f"repos/{self.repo}/pulls/{self.number}/commits")
             self._commits = commits
         return self._commits
+
+    def from_base(self, sha):
+        """The compare answer base...sha: the PR's own change at sha, read once."""
+        if sha not in self._from_base:
+            self._from_base[sha] = self.io.get(f"repos/{self.repo}/compare/{self.base}...{sha}")
+        return self._from_base[sha]
+
+    def same_change(self, reported):
+        """True only when the PR's own change at the reviewed head (base...reported) has the same files, statuses and
+        added and removed lines as at head (base...head), so a merge of the base branch after the review leaves it standing.
+        Hunk headers and context lines do not count, as in a patch-id. False when it differs or cannot be read for sure:
+        not an ancestor, a file without a patch, a cut file list or a failed read."""
+        def change(sha):
+            files = self.from_base(sha).get("files")
+            if not isinstance(files, list) or len(files) >= 300:  # compare lists at most 300 files
+                return None
+            if any(not isinstance(f.get("patch"), str) for f in files):  # binary, too large, or a bare rename
+                return None
+            return sorted((f["filename"], f.get("previous_filename"), f.get("status"),
+                           [line for line in f["patch"].split("\n") if line[:1] in ("+", "-")]) for f in files)
+        try:
+            _, why = self.compare(reported)
+            if why:
+                return False
+            old = change(reported)
+            return old is not None and old == change(self.head)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            return False
 
     def linked(self):
         """The symlink and submodule paths of base and head. The contents API follows symlinks, so the bytes alone
@@ -2802,7 +2833,7 @@ class PRSnapshot:
         return self._read[ref, rel]
 
     def compare(self, reported):
-        """(The SHAs of the commits from the reviewed head to head, None) or (None, why they cannot stand as POLICY §5
+        """(The SHAs of the PR's own commits from the reviewed head to head, None) or (None, why they cannot stand as POLICY §5
         exceptions). The compare answer stays in compared."""
         if not reported or not SHA_RE.fullmatch(reported):
             return None, "「리뷰한 head」가 40자 SHA가 아니다"
@@ -2818,7 +2849,8 @@ class PRSnapshot:
             return None, "리뷰한 head 뒤 커밋 목록이 비어 있다"
         if compared.get("total_commits", len(commits)) > len(commits):  # compare lists at most 250 commits
             return None, f"리뷰한 head 뒤 커밋 {compared['total_commits']}개를 다 읽지 못했다"
-        return commits, None
+        own = {c["sha"] for c in self.commits()}  # a commit the base branch already has came in by a merge: not the PR's own
+        return [sha for sha in commits if sha in own], None
 
     def commit(self, sha, since):
         """(parents, changed files) of a commit after since: changes()'s REST read, else git log since..head, else REST.
@@ -3257,6 +3289,9 @@ def cmd_review_status(args):
         grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
         reported, extra = fields["리뷰한 head"], None  # extra: the commits after the reviewed head (POLICY §5 exception check below)
         docs = None  # easy PRs: why the commits after the reviewed head are not docs only; None counts as reviewed (POLICY §5)
+        same = grade == "어려움" and reported != head and snap.same_change(reported)
+        if same:  # POLICY §5: only merges of the base branch came after the review, so the review stands at head
+            same, reported = reported, head
         if grade == "어려움" and reported != head:
             extra, _ = snap.compare(reported)
         if grade == "쉬움" and reported != head:
@@ -3279,6 +3314,8 @@ def cmd_review_status(args):
         return 2
     show = lambda text: text if str(text).isprintable() else json.dumps(text)  # noqa: E731
     left, notes, covered = list(ci), [], False  # covered: every commit after the reviewed head has a 재리뷰 예외 line
+    if same:
+        notes.append(f"리뷰한 head {show(same)} 뒤 PR 자신의 변경(+/- 줄)이 같다. 지금 head를 리뷰한 것으로 본다. 재리뷰 예외 줄은 필요 없다")
     if pr["state"] != "open":
         left.append("PR이 열려 있지 않다(닫혔거나 병합됐다)")
     if pr.get("draft"):
@@ -3362,7 +3399,8 @@ def cmd_review_status(args):
         print("Review 칸: 문서 등급이라 필요 없다")
     else:
         if grade == "쉬움" and reported != head and docs is None:
-            print(f"Review 칸의 리뷰한 head: 다름({show(reported)}). 그 뒤 커밋이 문서만 바꿔 지금 head를 리뷰한 것으로 본다(POLICY §5)")
+            print(f"Review 칸의 리뷰한 head: 다름({show(reported)}). 그 뒤 커밋이 문서만 바꿨거나 PR 자신의 변경이 같아 "
+                  "지금 head를 리뷰한 것으로 본다(POLICY §5)")
         else:
             print("Review 칸의 리뷰한 head: " + ("일치" if reported == head else "비어 있음" if not reported else f"다름({show(reported)})"))
         if reported != head and docs is not None:
@@ -4103,9 +4141,34 @@ def review_parts(body):
     end = next((i for i in range(at[0] + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     old = [p.strip("\n") for p in "\n".join(lines[at[0] + 1:end]).split("\n\n") if p.strip()]
     # Paragraphs after the last one with a field stay: the tool's attribution line, a bot's markers (CodeRabbit).
-    last = max((i for i, p in enumerate(old) if any(line.startswith(REPORT_FIELDS + ("- ", "* "))  # `*강조*` is not a list
+    last = max((i for i, p in enumerate(old) if any(line.startswith(REPORT_FIELDS + REVIEW_FOLD + ("- ", "* "))  # `*강조*` is not a list
                                                      for line in p.split("\n"))), default=-1)
     return lines[:at[0]], old[:last + 1], old[last + 1:], [""] + lines[end:] if end < len(lines) else []
+
+
+def fold_review(text):
+    """The report text with 「등급」 and 「남은 지적」 first and every other field inside REVIEW_FOLD, in the order written.
+    GitHub renders markdown inside `<details>` only with a blank line after the summary line and before `</details>`."""
+    blocks = []
+    for line in text.strip("\n").split("\n"):
+        if line.strip() in REVIEW_FOLD:  # a folded report read back: fold it again from its fields
+            continue
+        if line.startswith(REPORT_FIELDS) or not blocks:
+            blocks.append([])
+        blocks[-1].append(line)
+
+    def join(found):  # a field right after a list item would render inside that item: a blank line ends the list
+        out = []
+        for block in found:
+            while block and not block[-1].strip():
+                block.pop()
+            if out and out[-1].lstrip().startswith(("- ", "* ")):
+                out.append("")
+            out += block
+        return "\n".join(out).strip("\n")
+    shown = [b for b in blocks if b[0].startswith(("등급:", "남은 지적:"))]
+    folded = join([b for b in blocks if not b[0].startswith(("등급:", "남은 지적:"))])
+    return join(shown) + (f"\n\n{REVIEW_FOLD[0]}\n\n{folded}\n\n{REVIEW_FOLD[1]}" if folded else "")
 
 
 def replace_review(body, text):
@@ -4136,13 +4199,16 @@ def excepted(commits, written):
 
 
 def docs_after_review(snap, reported):
-    """POLICY §5: None when every file the commits after an easy PR's reviewed head touch grades as 문서, else why not.
+    """POLICY §5: None when every file the commits after an easy PR's reviewed head touch grades as 문서, or the PR's own
+    change is the same as at the reviewed head (PRSnapshot.same_change), else why not.
 
     Grade inputs come from base, as in preflight. Any doubt (not an ancestor, a cut list, a failed read) asks for a review."""
     try:
         commits, why = snap.compare(reported)
         if why:
             return why
+        if snap.same_change(reported):  # only merges of the base branch came after the review
+            return None
         patterns = sensitive_patterns(snap.read(snap.base, "REVIEW.md"))
 
         def not_doc(files, where):
@@ -4197,9 +4263,12 @@ def exception_problems(snap, text, given, grade):
     if grade != "어려움":
         return ["재리뷰 예외는 어려움 PR만 쓴다. 쉬움 PR은 리뷰한 head 뒤 변경이 문서뿐이면 도구가 리뷰한 것으로 보고, "
                 "아니면 새 head를 다시 리뷰받는다(POLICY §5)"], {}
-    commits, why = snap.compare(review_fields("## Review\n" + text)["리뷰한 head"])
+    reported = review_fields("## Review\n" + text)["리뷰한 head"]
+    commits, why = snap.compare(reported)
     if why:
         return [why], {}
+    if snap.same_change(reported):
+        return ["리뷰한 head 뒤 PR 자신의 변경(+/- 줄)이 같아 재리뷰 예외가 필요 없다. review-status가 지금 head를 리뷰한 것으로 본다"], {}
     problems, resolved = [], {}
     for typed, reason in given.items():
         hits = [sha for sha in commits if sha.startswith(typed)]
@@ -4378,6 +4447,7 @@ def cmd_review_report(args):
         if report is not None and review_parts(pr["body"] or "")[1] != report:  # do not write over a newer report
             print("review-report: 쓰지 않는다: 실행 중에 Review 칸이 바뀌었다. 다시 실행한다")
             return 1
+        text = fold_review(text)
         new_body = replace_review(pr["body"] or "", text)
         if review_fields(new_body) != review_fields("## Review\n" + text):  # kept paragraphs must not add fields
             print("review-report: 쓰지 않는다: 본문의 남은 문단이 Review 칸 값을 바꾼다")

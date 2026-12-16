@@ -3272,7 +3272,7 @@ class ReviewStatusTests(unittest.TestCase):
             gh.extra[f"repos/o/r/commits/{HEAD}"] = {"parents": [{"sha": reviewed}], "files": [{"filename": path}]}
             code, out = self.status(gh)
             self.assertEqual(code, 0 if ready else 1, out)
-            self.assertIn("문서만 바꿔 지금 head를 리뷰한 것으로 본다" if ready else f"문서 아닌 파일을 바꿨다: \"{path}\"", out)
+            self.assertIn("문서만 바꿨거나 PR 자신의 변경이 같아 지금 head를 리뷰한 것으로 본다" if ready else f"문서 아닌 파일을 바꿨다: \"{path}\"", out)
 
     def test_findings_that_are_only_p2_do_not_block_an_easy_or_a_hard_pr(self):
         left = "\n- [Spec] P2: 이름이 낫다\n- [Standards] P2: 줄이 길다"
@@ -3553,6 +3553,59 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual(code, 0 if ready else 1, out)
             self.assertEqual("Review 칸에 없다" in out, not ready, out)
 
+    def merged(self, reviewed_patch, merged_in=()):
+        """A hard PR reviewed at 9…, then updated by merges: merged_in are commits the base branch already has."""
+        reviewed = "9" * 40
+        gh = self.hard(reviewed=reviewed)
+        gh.patches[".github/workflows/x.yml"] = "@@ -0,0 +1 @@\n+x"
+        gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {
+            "status": "ahead", "total_commits": len(merged_in) + 1, "commits": [{"sha": sha} for sha in (*merged_in, HEAD)]}
+        file = {"filename": ".github/workflows/x.yml", "status": "added"}
+        if reviewed_patch is not None:
+            file["patch"] = reviewed_patch
+        gh.extra[f"repos/o/r/compare/{BASE}...{reviewed}"] = {"status": "ahead", "files": [file]}
+        return gh
+
+    def test_merges_that_leave_the_pr_s_own_lines_unchanged_need_no_exception_line(self):  # smallnext#575
+        main = "e" * 40  # a commit of the base branch that a merge brought in
+        code, out = self.status(self.merged("@@ -0,0 +1,1 @@\n+x", (main,)))  # another hunk header, same +/- lines
+        self.assertEqual(code, 0, out)
+        self.assertIn("PR 자신의 변경(+/- 줄)이 같다. 지금 head를 리뷰한 것으로 본다", out)
+        self.assertNotIn("재리뷰 예외:", out)
+        gh = self.merged("@@ -0,0 +1 @@\n+x", (main,))
+        gh.body = gh.body.replace("남은 지적: 없음", "남은 지적:\n- [Spec] P1: 틀렸다")
+        code, out = self.status(gh)  # the usual rules: a P1 still blocks
+        self.assertEqual(code, 1, out)
+
+    def test_a_change_after_the_review_still_needs_lines_for_the_pr_s_own_commits_only(self):
+        main = "e" * 40
+        code, out = self.status(self.merged("@@ -0,0 +1 @@\n+y", (main,)))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"`재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}.", out)
+        self.assertNotIn(main[:7], out)
+
+    def test_a_file_without_a_patch_falls_back_to_exception_lines(self):
+        code, out = self.status(self.merged(None))
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"`재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}", out)
+        self.assertNotIn("PR 자신의 변경(+/- 줄)이 같다", out)
+
+    def test_a_folded_review_section_and_an_old_unfolded_one_read_the_same(self):
+        import baseline as b
+        old = REPORT.format(head=HEAD, grade="어려움", left="\n- [Spec] P2: 이름").replace(
+            "외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
+        _, report, _, _ = b.review_parts(old)
+        folded = b.replace_review(old, b.fold_review("\n\n".join(report)))
+        self.assertIn("## Review\n\n등급: 어려움\n남은 지적: \n- [Spec] P2: 이름\n\n<details><summary>리뷰 기록</summary>\n\n", folded)
+        self.assertIn("\n\n</details>\n\n## Summary by CodeRabbit", folded)
+        for body in (old, folded):
+            lines = b.section(body.encode(), "Review")
+            self.assertEqual(b.review_fields(body), {"리뷰한 head": HEAD, "등급": "어려움", "남은 지적": " (목록이 이어진다)"})
+            self.assertEqual(b.findings_block(body), (False, ["[Spec] P2: 이름"]))
+            self.assertEqual(b.exception_reasons(lines), {HEAD[:7]: "문서만 고쳤다"})
+            self.assertEqual(b.report_problems("\n\n".join(b.review_parts(body)[1]), HEAD), [])
+        self.assertEqual(b.fold_review("\n\n".join(b.review_parts(folded)[1])), b.fold_review("\n\n".join(report)))  # folds once
+
     def test_an_ahead_compare_that_lists_no_commit_is_never_an_exception(self):
         reviewed = "b" * 40
         gh = self.hard(reviewed=reviewed)
@@ -3575,6 +3628,7 @@ class ReviewStatusTests(unittest.TestCase):
         for line, ready in ((f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n", False),
                             (f"재리뷰 예외: {HEAD} 문서만 고쳤다\n재리뷰 예외: {twin} 문서만 고쳤다\n", True)):
             gh = self.hard(reviewed=reviewed)
+            gh.commits = {twin: [], **gh.commits}  # both are the PR's own commits
             gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": [{"sha": twin}, {"sha": HEAD}]}
             gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", "외부 리뷰 판정: 없음\n" + line)
             code, out = self.status(gh)
@@ -4117,11 +4171,14 @@ class PRSnapshotTests(unittest.TestCase):
     def test_compare_reads_once_and_never_for_head(self):
         reported = "d" * 40
         path = f"repos/o/r/compare/{reported}...{HEAD}"
-        snap, io = self.snap(rest={path: {"status": "ahead", "commits": [{"sha": HEAD}], "total_commits": 1}})
+        own = {"status": "ahead", "commits": [{"sha": HEAD}], "total_commits": 1}
+        snap, io = self.snap(rest={path: {"status": "ahead", "commits": [{"sha": "e" * 40}, {"sha": HEAD}], "total_commits": 2},
+                                   f"repos/o/r/compare/{BASE}...{HEAD}": own})
         self.assertEqual(snap.compare(HEAD)[0], None)
         self.assertEqual(snap.compare("short")[0], None)
+        # e…: a commit the base branch already has (it came in by a merge), so not the PR's own
         self.assertEqual([snap.compare(reported), snap.compare(reported)], [([HEAD], None)] * 2)
-        self.assertEqual(sum(io.calls.values()), 1)
+        self.assertEqual(sum(io.calls.values()), 2)
 
     def test_moved_reads_again_and_keeps_head(self):
         pushed = dict(self.PR, head=dict(self.PR["head"], sha="e" * 40))
@@ -4897,6 +4954,9 @@ class UnlabelTests(unittest.TestCase):
 
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
+    # SECTION as review-report writes it: 등급 and 남은 지적 shown, the rest folded (GitHub needs the blank lines)
+    FOLDED = ("등급: 쉬움\n남은 지적: {left}\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n"
+              "리뷰한 head: {head}\n검토 범위: 1/1\n고친 것: 없음\n\n</details>\n")
     BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
 
     def report(self, gh, text, *extra, remote="false"):
@@ -4941,6 +5001,7 @@ class ReviewReportTests(unittest.TestCase):
         gh = self.gh(changes)
         gh.body = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
                    + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
+        gh.commits = {**{sha: [] for sha in commits}, **gh.commits}  # the later commits are the PR's own
         gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
                                                                    "commits": [{"sha": sha} for sha in commits]}
         return gh
@@ -4960,8 +5021,9 @@ class ReviewReportTests(unittest.TestCase):
         gh = self.hard()
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
-        report = self.HARD.format(head=self.REVIEWED)
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + report + f"\n재리뷰 예외: {HEAD} 문서만 고쳤다\n"
+        report = ("등급: 어려움\n남은 지적: 없음\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 새 세션\n"
+                  f"리뷰한 head: {self.REVIEWED}\n검토 범위: 1/1\n고친 것: 없음\n재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>\n")
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + report +
                          "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
         code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
         self.assertEqual(code, 0, out)
@@ -5048,7 +5110,8 @@ class ReviewReportTests(unittest.TestCase):
             gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n" + items)
             code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
             self.assertEqual(code, 0, (items, out))
-            self.assertIn(f"{items}\n재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
+            self.assertIn(f"{items}\n<details>", gh.body)  # the list ends before the folded fields
+            self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>", gh.body)
         code, out = self.exception(gh, "--exception", f"{HEAD}=지적을 고쳤다")  # the rerun still finds and replaces the line
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
@@ -5091,7 +5154,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual([w[:2] for w in gh.writes], [("POST", "repos/o/r/pulls/7/comments/5/replies"),
                                                      ("RESOLVE", "T1"), ("PATCH", "repos/o/r/pulls/7")])
         self.assertEqual(gh.writes[0][2], {"body": "판정: 버림. 이유"})
-        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음")
+        self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음")
                          + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
         gh.threads[0]["isResolved"] = True  # what it wrote is what enqueue reads
         gh.edits = [("2026-01-01T00:30:00Z", "User", "owner")]
@@ -5108,13 +5171,13 @@ class ReviewReportTests(unittest.TestCase):
                 mock.patch.object(b.sys, "stdin", stdin), redirect_stdout(out), redirect_stderr(out):
             code = b.main(["review-report", PR_URL, "--file", "-"])
         self.assertEqual(code, 0, out.getvalue())
-        self.assertIn("\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
+        self.assertIn("\n## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
 
     def test_crlf_file_reads_like_lf(self):
         gh = self.gh()
         code, out = self.report(gh, ("## Review\n" + self.SECTION.format(head=HEAD, left="없음")).replace("\n", "\r\n"))
         self.assertEqual(code, 0, out)
-        self.assertIn("\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
+        self.assertIn("\n## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
 
     def test_file_that_is_a_symlink_or_a_hard_link_is_not_read(self):
         import baseline as b
@@ -5263,7 +5326,7 @@ class ReviewReportTests(unittest.TestCase):
                    "## Summary by CodeRabbit\nc\n")
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual(code, 0, out)
-        self.assertEqual(gh.body, "## Summary\nx\n\n## Review\n\n" + self.SECTION.format(head=HEAD, left="없음")
+        self.assertEqual(gh.body, "## Summary\nx\n\n## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음")
                          + "\n🤖 footer\n\n*자동 생성*\n\n<!-- release notes by coderabbit.ai -->\n\n<!-- coderabbit-ai-generated:v1 -->"
                          "\n\n## Summary by CodeRabbit\nc\n")
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))  # a second run changes nothing
@@ -5294,7 +5357,8 @@ class ReviewReportTests(unittest.TestCase):
         gh.body = "## Summary\nx\n\n## Review\n\n남은 지적:\n\n*자동 생성*\n"
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual(code, 0, out)
-        self.assertTrue(gh.body.endswith("남은 지적: 없음\n\n*자동 생성*\n"), gh.body)
+        self.assertIn("남은 지적: 없음\n\n<details>", gh.body)
+        self.assertTrue(gh.body.endswith("</details>\n\n*자동 생성*\n"), gh.body)
 
     def test_a_kept_paragraph_that_changes_a_field_is_not_written(self):
         gh = self.gh()
@@ -5368,7 +5432,7 @@ class ReviewReportTests(unittest.TestCase):
             self.assertEqual(len(reads), 2, (side, out))
             if posted:
                 self.assertEqual((code, [w[:2] for w in gh.writes]), (0, [("PATCH", "repos/o/r/pulls/7")]), (side, out))
-                self.assertIn(text, gh.body)
+                self.assertIn(self.FOLDED.format(head=HEAD, left="없음"), gh.body)
             else:
                 self.assertEqual((code, gh.body, gh.writes), (1, before, []), (side, out))
                 self.assertIn("실행 중에 head가", out)
