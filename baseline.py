@@ -3044,6 +3044,7 @@ def review_fields(body):
     return fields
 
 
+BOT_MARK = re.compile(r"<!--(?:(?!-->).)*coderabbit(?:(?!-->).)*-->\s*")  # a bot's one-line marker; findings_block skips it
 OWNER_ITEM = re.compile(r"\[소유자 판단\] P1:")  # a hard PR's P1 left to the owner (POLICY §3): not 예, not 아니요
 
 
@@ -3064,7 +3065,7 @@ def findings_block(body, relax=False, required=False, owner=False):
     items = finding_items(lines) if left == " (목록이 이어진다)" else []
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
-    bot = re.compile(r"<!--(?:(?!-->).)*coderabbit(?:(?!-->).)*-->\s*")
+    bot = BOT_MARK
     after = list(itertools.dropwhile(lambda line: not line.strip() or bot.fullmatch(line), after))
     stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖"))  # 🤖: the tool's attribution line
     if left == "없음":
@@ -4205,13 +4206,10 @@ def replace_review(body, text):
     """The body with its one `## Review` section (heading up to the next `## ` heading) replaced by text."""
     before, _, keep, tail = review_parts(body)
     lines = text.strip("\n").split("\n")
-    # findings_block (this one and older ones) reads the first line after the findings as a finding unless it is a field,
-    # `---` or `🤖`: kept paragraphs up to the first such footer go before 「남은 지적」, which stays last.
-    split = next((i for i, k in enumerate(keep) if k.lstrip().startswith(("---", "🤖"))), len(keep))
-    at = [i for i, line in enumerate(lines) if line.strip().startswith("남은 지적:")]
-    if split and len(at) == 1:
-        lines = lines[:at[0]] + [x for k in keep[:split] for x in (k, "")] + lines[at[0]:]
-        keep = keep[split:]
+    # findings_block (this one and older ones) reads the first line after 「남은 지적」 as a finding unless it is a field, a
+    # bot marker, `---` or `🤖`: bot markers and footers stay where they were, other prose before the first footer is dropped.
+    footer = next((i for i, k in enumerate(keep) if k.lstrip().startswith(("---", "🤖"))), len(keep))
+    keep = [k for i, k in enumerate(keep) if i >= footer or all(BOT_MARK.fullmatch(x) for x in k.split("\n"))]
     out = before + ["## Review", ""] + lines + [x for k in keep for x in ("", k)] + tail
     return "\n".join(out) + ("" if tail else "\n")
 
