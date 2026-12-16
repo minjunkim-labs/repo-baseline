@@ -73,6 +73,14 @@ class DistributionTests(unittest.TestCase):
             return r.stdout if r.returncode == 0 else None
 
         released = at_tag("baseline.py")
+        tags = subprocess.run(["git", "tag", "-l", "v*"], cwd=ROOT, capture_output=True).stdout.strip()
+        here = re.search(rb'^VERSION = "([^"]+)"', (ROOT / "baseline.py").read_bytes(), re.M).group(1).decode()
+        if released is None and tags and here == version:
+            # A release PR (upgrade --worktree) before its tag: release-tag tags this tree, so the copies must equal it.
+            # The merge queue runs this on the merge commit, so a change merged ahead of the release PR fails here.
+            def at_tag(rel):
+                return (ROOT / rel).read_bytes()
+            released = at_tag("baseline.py")
         if released is None:
             # shortcut: an untagged VERSION or a clone without tags skips silently; once the root is upgraded to a tag, CI compares.
             self.skipTest(f"태그 {tag}가 없어 사본을 그 판과 비교하지 못한다(태그를 내지 않은 판이거나 태그를 받지 않은 클론)")

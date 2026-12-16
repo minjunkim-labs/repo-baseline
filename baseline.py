@@ -4875,7 +4875,7 @@ def skills_bump(root, check, now):
         managed[f"{AGENT_COPIES}{name}.md"] = {"sha256": digest((root / "core" / AGENT_COPIES / f"{name}.md").read_bytes(), "sha256")}
     write_managed(root / "baseline.py", managed)
     print("skills-bump: skills/, 에이전트 원본(core/.claude/agents/), skills.lock.json, baseline.py의 MANAGED를 바꿨다. "
-          "루트의 .baseline/·.claude/는 다음 태그 뒤 upgrade로 맞춘다. PR을 연다(소유자가 diff를 읽고 병합한다)")
+          "루트의 .baseline/·.claude/는 다음 릴리스 PR이 upgrade --worktree로 맞춘다. PR을 연다(소유자가 diff를 읽고 병합한다)")
     return 0
 
 
