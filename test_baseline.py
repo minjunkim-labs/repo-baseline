@@ -3570,7 +3570,7 @@ class ReviewStatusTests(unittest.TestCase):
         main = "e" * 40  # a commit of the base branch that a merge brought in
         code, out = self.status(self.merged("@@ -0,0 +1,1 @@\n+x", (main,)))  # another hunk header, same +/- lines
         self.assertEqual(code, 0, out)
-        self.assertIn("PR 자신의 변경(+/- 줄)이 같다. 지금 head를 리뷰한 것으로 본다", out)
+        self.assertIn("PR 자신의 변경(diff 줄)이 같다. 지금 head를 리뷰한 것으로 본다", out)
         self.assertNotIn("재리뷰 예외:", out)
         gh = self.merged("@@ -0,0 +1 @@\n+x", (main,))
         gh.body = gh.body.replace("남은 지적: 없음", "남은 지적:\n- [Spec] P1: 틀렸다")
@@ -3584,11 +3584,19 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn(f"`재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}.", out)
         self.assertNotIn(main[:7], out)
 
+    def test_added_lines_moved_elsewhere_in_the_file_are_not_the_same_change(self):
+        gh = self.merged("@@ -1,2 +1,3 @@\n a\n+x\n b")  # reviewed: x between a and b
+        gh.patches[".github/workflows/x.yml"] = "@@ -7,2 +7,3 @@\n c\n+x\n d"  # head: the same +x, now between c and d
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
+        self.assertIn(f"`재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}", out)
+
     def test_a_file_without_a_patch_falls_back_to_exception_lines(self):
         code, out = self.status(self.merged(None))
         self.assertEqual(code, 1, out)
         self.assertIn(f"`재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}", out)
-        self.assertNotIn("PR 자신의 변경(+/- 줄)이 같다", out)
+        self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
 
     def test_a_folded_review_section_and_an_old_unfolded_one_read_the_same(self):
         import baseline as b
@@ -5094,6 +5102,16 @@ class ReviewReportTests(unittest.TestCase):
             self.assertEqual(code, 1, out)
             self.assertIn(reason, out)
             self.assertEqual((gh.body, gh.writes), (body, []), out)
+
+    def test_an_exception_is_refused_when_the_pr_s_own_change_is_the_same(self):
+        gh = self.hard()
+        gh.patches["assets/app.png.import"] = "@@ -0,0 +1 @@\n+x"
+        gh.extra[f"repos/o/r/compare/{BASE}...{self.REVIEWED}"] = {"status": "ahead", "files": gh.files()}  # only merges came after
+        body = gh.body
+        code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서")
+        self.assertEqual(code, 1, out)
+        self.assertIn("재리뷰 예외가 필요 없다", out)
+        self.assertEqual((gh.body, gh.writes), (body, []), out)
 
     def test_an_exception_is_refused_when_compare_lists_fewer_commits_than_there_are(self):
         gh = self.hard()

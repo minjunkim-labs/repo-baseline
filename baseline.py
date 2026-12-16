@@ -2701,6 +2701,7 @@ class PRReads:
 
 
 PR_READS = PRReads()
+HUNK_LINES = re.compile(r"\A@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")  # a hunk header's line numbers: a merge above moves them
 REST_LIMIT = "REST가 보여 주는 한도(파일 3000개, 커밋 250개)에 닿아 다 볼 수 없다"
 
 
@@ -2780,8 +2781,9 @@ class PRSnapshot:
     def same_change(self, reported):
         """True only when the PR's own change at the reviewed head (base...reported) has the same files, statuses and
         added and removed lines as at head (base...head), so a merge of the base branch after the review leaves it standing.
-        Hunk headers and context lines do not count, as in a patch-id. False when it differs or cannot be read for sure:
-        not an ancestor, a file without a patch, a cut file list or a failed read."""
+        As in a patch-id, only the hunk headers' line numbers do not count: context, added and removed lines do, in order,
+        so lines moved within a file are a change. False when it differs or cannot be read for sure: not an ancestor, a file
+        without a patch, a cut file list or a failed read. A base merge that touches lines next to the PR's is a change too."""
         def change(sha):
             files = self.from_base(sha).get("files")
             if not isinstance(files, list) or len(files) >= 300:  # compare lists at most 300 files
@@ -2789,7 +2791,7 @@ class PRSnapshot:
             if any(not isinstance(f.get("patch"), str) for f in files):  # binary, too large, or a bare rename
                 return None
             return sorted((f["filename"], f.get("previous_filename"), f.get("status"),
-                           [line for line in f["patch"].split("\n") if line[:1] in ("+", "-")]) for f in files)
+                           [HUNK_LINES.sub("@@", line, count=1) for line in f["patch"].split("\n")]) for f in files)
         try:
             _, why = self.compare(reported)
             if why:
@@ -3315,7 +3317,7 @@ def cmd_review_status(args):
     show = lambda text: text if str(text).isprintable() else json.dumps(text)  # noqa: E731
     left, notes, covered = list(ci), [], False  # covered: every commit after the reviewed head has a 재리뷰 예외 line
     if same:
-        notes.append(f"리뷰한 head {show(same)} 뒤 PR 자신의 변경(+/- 줄)이 같다. 지금 head를 리뷰한 것으로 본다. 재리뷰 예외 줄은 필요 없다")
+        notes.append(f"리뷰한 head {show(same)} 뒤 PR 자신의 변경(diff 줄)이 같다. 지금 head를 리뷰한 것으로 본다. 재리뷰 예외 줄은 필요 없다")
     if pr["state"] != "open":
         left.append("PR이 열려 있지 않다(닫혔거나 병합됐다)")
     if pr.get("draft"):
@@ -4268,7 +4270,7 @@ def exception_problems(snap, text, given, grade):
     if why:
         return [why], {}
     if snap.same_change(reported):
-        return ["리뷰한 head 뒤 PR 자신의 변경(+/- 줄)이 같아 재리뷰 예외가 필요 없다. review-status가 지금 head를 리뷰한 것으로 본다"], {}
+        return ["리뷰한 head 뒤 PR 자신의 변경(diff 줄)이 같아 재리뷰 예외가 필요 없다. review-status가 지금 head를 리뷰한 것으로 본다"], {}
     problems, resolved = [], {}
     for typed, reason in given.items():
         hits = [sha for sha in commits if sha.startswith(typed)]
