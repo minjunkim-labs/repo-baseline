@@ -3023,6 +3023,22 @@ def cmd_review_preflight(args):
     return 0
 
 
+def checked_preflight(repo, number, remote):
+    """(snap, report) for the commands that judge or post: preflight at one head and base, with no secret file name (OSError)."""
+    snap = PRSnapshot(repo, number)
+    report = preflight(snap, remote)
+    if report is None:
+        raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+    if report["env_file_hits"]:
+        raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
+    return snap, report
+
+
+def pr_grade(report, fields):
+    """The PR's grade: preflight's, raised by the Review section's 「등급」 when that names a grade."""
+    return max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+
+
 def gh_graphql(query, token=None, **fields):
     """GitHub GraphQL, for local runs. Only the merge queue and review threads need it (no REST endpoint). Cloud
     proxies block it: a cloud session asks the enqueue workflow and uses the proxy's `ccr` review-thread routes.
@@ -3304,12 +3320,7 @@ def cmd_review_status(args):
     A bot review that fails, never starts or runs longer than BOT_WAIT never holds the PR (a free plan's limit)."""
     try:
         repo, number = pr_target(args.pr, args.remote)
-        snap = PRSnapshot(repo, number)
-        report = preflight(snap, args.remote)
-        if report is None:
-            raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
-        if report["env_file_hits"]:
-            raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
+        snap, report = checked_preflight(repo, number, args.remote)
         head, pr = report["head"], snap.pr  # pr: preflight's last read, at this head and base; moved() below reads again
         node = None if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else gh_graphql(  # the proxy blocks GraphQL
             PR_QUERY, owner=repo.split("/")[0], name=repo.split("/")[1], number=int(number))["repository"]["pullRequest"]
@@ -3321,10 +3332,9 @@ def cmd_review_status(args):
         issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
         commits = snap.commits()
         shas = {c["sha"] for c in commits}
-        crossed, failed = cross_counted(head, shas, issue_comments, reviews)  # a failed app is not counted (POLICY §3)
-        earlier = cross_earlier(head, shas, issue_comments, reviews)
+        crossed, failed, earlier = cross_counted(head, shas, issue_comments, reviews)  # a failed app is not counted (POLICY §3)
         fields = review_fields(pr.get("body") or "")
-        grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+        grade = pr_grade(report, fields)
         reported, extra = fields["리뷰한 head"], None  # extra: the commits after the reviewed head (POLICY §5 exception check below)
         docs = None  # easy PRs: why the commits after the reviewed head are not docs only; None counts as reviewed (POLICY §5)
         same = grade == "어려움" and reported != head and snap.same_change(reported)
@@ -3598,19 +3608,22 @@ def state_comments(head, comments, status):
                     yield app, c
 
 
+def cross_bot_reviews(head, reviews):
+    """(app, review) of each review of head by an app's bot."""
+    return [(app, r) for r in reviews for app, (_, _, bot, _) in CROSS_APPS.items()
+            if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot]
+
+
 def cross_heard_on(head, comments, reviews):
     """The apps that answered head: an app bot's review of head or a completed state comment."""
-    heard = {app for app, (_, _, bot, _) in CROSS_APPS.items()
-             if any(r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot for r in reviews)}
-    return heard | set(state_comment_apps(head, comments, "completed"))
+    return {app for app, _ in cross_bot_reviews(head, reviews)} | set(state_comment_apps(head, comments, "completed"))
 
 
 def cross_answer_times(head, comments, reviews):
     """{app: the earliest time it answered head, or None}: its bot's review of head (submitted_at), or a state comment
     completed for head (updated_at: the app edits it from running to completed). None: no answer has a readable time."""
     found = {}
-    answers = [(app, r.get("submitted_at")) for r in reviews for app, (_, _, bot, _) in CROSS_APPS.items()
-               if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot]
+    answers = [(app, r.get("submitted_at")) for app, r in cross_bot_reviews(head, reviews)]
     answers += [(app, c.get("updated_at") or c.get("created_at")) for app, c in state_comments(head, comments, "completed")]
     for app, at in answers:
         at, was = parse_time(at), found.get(app)
@@ -3675,14 +3688,12 @@ def cross_pr_heads(head, shas, comments):
     return [head] + [sha for sha in dict.fromkeys(named) if sha != head and sha in shas]
 
 
-def cross_earlier(head, shas, comments, reviews, now=None):
+def cross_earlier(heads, pr_marks, shas, comments, reviews, now=None):
     """[(app, sha, comment id, state)] of the markers on earlier heads of the PR: cross_failed_on, plus a failed state
     comment updated after the ask on any commit of the PR.
     state: 완료, 실패 (the app said so, on that head or, after the ask, on another commit of the PR: a push before the
     app ran), 무응답 (no answer within CROSS_WAIT of the ask, and none at all or a later app in priority has a marker on
-    the PR), 대기 (asked less than CROSS_WAIT ago, no answer yet)."""
-    heads = cross_pr_heads(head, shas, comments)
-    pr_marks = [m for sha in heads for m in cross_marks_on(sha, comments)]
+    the PR), 대기 (asked less than CROSS_WAIT ago, no answer yet). heads: cross_pr_heads; pr_marks: their markers."""
     failures = [(app, parse_time(c.get("updated_at") or c.get("created_at")))
                 for sha in shas for app, c in state_comments(sha, comments, "failed")]
     found = []
@@ -3698,20 +3709,23 @@ def cross_earlier(head, shas, comments, reviews, now=None):
 
 
 def cross_counted(head, shas, comments, reviews, now=None):
-    """({app: what shows it}, failed apps): POLICY §3 counts one cross-family review app per PR.
+    """({app: what shows it}, failed apps, cross_earlier): POLICY §3 counts one cross-family review app per PR.
 
     An app counts when it was asked or heard on head, or asked on an earlier head of the PR and not failed there
     (finished, or still within CROSS_WAIT): the commits after it are the owner's diff, so it is not asked again.
     A failed app is not counted, and is skipped on every head of the PR unless it also counts."""
-    pr_marks = [m for sha in cross_pr_heads(head, shas, comments) for m in cross_marks_on(sha, comments)]
+    now = now or datetime.now(timezone.utc)  # one clock for this head and the earlier ones
+    heads = cross_pr_heads(head, shas, comments)
+    pr_marks = [m for sha in heads for m in cross_marks_on(sha, comments)]
     failed = cross_failed_on(head, comments, reviews, now, pr_marks)
     counted = {app: how for app, how in cross_reviews_on(head, comments, reviews).items() if app not in failed}
-    for app, sha, cid, state in cross_earlier(head, shas, comments, reviews, now):
+    earlier = cross_earlier(heads, pr_marks, shas, comments, reviews, now)
+    for app, sha, cid, state in earlier:
         if state in ("완료", "대기"):
             counted.setdefault(app, f"앞 head {sha[:7]}의 표시 댓글 {cid}")
         else:
             failed.add(app)
-    return counted, failed - set(counted)
+    return counted, failed - set(counted), earlier
 
 
 def cross_reviews_on(head, comments, reviews):
@@ -3721,10 +3735,8 @@ def cross_reviews_on(head, comments, reviews):
     found = {}
     for app, c in cross_marks_on(head, comments):
         found.setdefault(app, f"표시 댓글 {c.get('id')}")
-    for r in reviews:
-        for app, (_, _, bot, _) in CROSS_APPS.items():
-            if r.get("commit_id") == head and (r.get("user") or {}).get("login") == bot:
-                found.setdefault(app, f"리뷰 {r.get('id')}")
+    for app, r in cross_bot_reviews(head, reviews):
+        found.setdefault(app, f"리뷰 {r.get('id')}")
     for app, shown in state_comment_apps(head, comments, "completed").items():
         found.setdefault(app, shown)
     return found
@@ -3750,21 +3762,16 @@ def cmd_cross_review(args):
     try:
         repo, number = pr_target(args.pr, args.remote)
         login = gh_api("user")["login"]  # fails when gh is not logged in
-        snap = PRSnapshot(repo, number)
-        report = preflight(snap, args.remote)
-        if report is None:
-            raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
-        if report["env_file_hits"]:
-            raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
+        snap, report = checked_preflight(repo, number, args.remote)
         head = report["head"]
         pr = snap.pr  # preflight's last read
         body = pr.get("body") or ""
         fields = review_fields(body)
-        grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+        grade = pr_grade(report, fields)
         commits = snap.commits()
         families = implementation_families(commits, section(body.encode("utf-8"), "Review"))
         comments, reviews = pages(f"repos/{repo}/issues/{number}/comments"), pages(f"repos/{repo}/pulls/{number}/reviews")
-        found, failed = cross_counted(head, {c["sha"] for c in commits}, comments, reviews)
+        found, failed, _ = cross_counted(head, {c["sha"] for c in commits}, comments, reviews)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"cross-review: 실행 실패: {error}", file=sys.stderr)
         return 2
@@ -3830,14 +3837,9 @@ def cmd_bot_review(args):
     asked once per PR, not again from round 2 (a request by anyone else does not count, so nobody can block it)."""
     try:
         repo, number = pr_target(args.pr, args.remote)
-        snap = PRSnapshot(repo, number)
-        report = preflight(snap, args.remote)
-        if report is None:
-            raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
-        if report["env_file_hits"]:
-            raise OSError("비밀값 파일 이름이 있어 판정하지 않는다")
+        snap, report = checked_preflight(repo, number, args.remote)
         fields = review_fields(snap.pr.get("body") or "")
-        grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+        grade = pr_grade(report, fields)
         asked = [c.get("id") for c in pages(f"repos/{repo}/issues/{number}/comments")
                  if c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR") and BOT_REQUEST.search(c.get("body") or "")]
         # A checkbox request leaves no comment: a bot run on this head is the request (review-status reads it the same way).
@@ -3925,7 +3927,7 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
     fields = review_fields(pr["body"] or "")
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         problems.append(f"「등급」이 {'·'.join(GRADES)} 중 하나가 아니다")
-    grade = max(report["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+    grade = pr_grade(report, fields)
     if grade == "어려움":
         problems.append("어려움 등급이다(소유자가 GitHub 화면에서 넣는다)")
     if grade == "쉬움" and fields["등급"] is None:
@@ -4385,7 +4387,7 @@ def cmd_review_report(args):
             _, report, _, _ = review_parts(snap.pr.get("body") or "")
             text = "\n\n".join(report)
             fields = review_fields("## Review\n" + text)
-            grade = max(checked["grade"], fields["등급"] if fields["등급"] in GRADES else "문서", key=GRADES.index)
+            grade = pr_grade(checked, fields)
             problems, resolved = exception_problems(snap, text, given, grade) if given else ([], {})
             if args.owner_decision:
                 text, moved = owner_decision(text)
