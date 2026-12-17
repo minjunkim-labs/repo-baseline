@@ -1,0 +1,1 @@
+- 소비 레포가 할 일은 없다. 리뷰 명령(`review-status`·`cross-review`·`bot-review`·`review-report`·`enqueue`)의 중복 코드만 합쳤고 출력과 판정은 같다.
