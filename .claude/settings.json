@@ -8,7 +8,7 @@
               "-I",
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py",
               "--sha256",
-              "8947fd84f93954a60394b1edcc51aed753c650fadd5b68430e76b3563fb7b56c",
+              "08012d98af695d73c8e5add17f06a67e37c67a5200126c00ed793edc2ea1f533",
               "--repo",
               "minjunkim-labs/repo-baseline"
             ],
