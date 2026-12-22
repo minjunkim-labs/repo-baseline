@@ -64,10 +64,10 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "35b0d0f7a36b7618d3992c54459cbd83d4ce327115252e7cf97649216f55b07a"},
+    "AGENTS.md": {"block_sha256": "0db809019b083493173e7e8a6f015ffc3d9e65e885486b3ef9a053732601a612"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "0b57fb2d13ead35645e809881e928be552765c4056ed8b6bb5efb72263c1fcd6"},
-    ".github/pull_request_template.md": {"sha256": "a6b5cdf74237db873adabe5162c4d2290ff7ca2af85100bd9a10d0580b8e76bf"},
+    "REVIEW.md": {"block_sha256": "6810aae25a6106d2a19c994b888affac2bdef6608331e39eb94eb95e202900ae"},
+    ".github/pull_request_template.md": {"sha256": "c9ee28e6defb4c2baf9410b2ea6c9e74517168a627d940f9092051619ef6fa2c"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},

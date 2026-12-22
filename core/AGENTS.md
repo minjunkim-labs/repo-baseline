@@ -30,7 +30,7 @@
 
 - 규칙은 repo-baseline의 [POLICY.md](https://github.com/minjunkim-labs/repo-baseline/blob/main/POLICY.md)다. 이 블록은 그 요약이다.
 - 시작 전에 열린 PR과 Issue에서 같은 일을 찾는다. 있으면 그 PR을 잇거나 소유자에게 묻는다.
-- 시작 전에 완료 기준을 정해 PR 본문 Summary에 쓴다. 완료 주장은 명령의 실제 출력이다.
+- 시작 전에 완료 기준(사용자나 호출자가 보게 될 결과)과 깨지면 안 되는 것을 정해 PR 본문 Summary에 쓴다. 완료 주장은 명령의 실제 출력이다.
 - 리뷰 등급은 셋이다(POLICY §3).
   - 문서: 필수 CI만 본다.
   - 쉬움: 마크업 문서·바이너리·생성 파일뿐인 PR이다. 구현 대화를 물려받지 않는 하위 에이전트가 한 번 리뷰한다. 코드·설정·지침 파일을 바꾸면 어려움이다. 단 태그와 바이트가 같은 upgrade PR은 POLICY §3 예외로 쉬움이다.
