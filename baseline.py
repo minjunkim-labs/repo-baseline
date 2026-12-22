@@ -67,7 +67,7 @@ MANAGED = {
     "AGENTS.md": {"block_sha256": "35b0d0f7a36b7618d3992c54459cbd83d4ce327115252e7cf97649216f55b07a"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "0b57fb2d13ead35645e809881e928be552765c4056ed8b6bb5efb72263c1fcd6"},
-    ".github/pull_request_template.md": {"sha256": "a6b5cdf74237db873adabe5162c4d2290ff7ca2af85100bd9a10d0580b8e76bf"},
+    ".github/pull_request_template.md": {"sha256": "cc72d4b3eb5aa02b8d797c4d146dd317de6f7e9d93fab8f81a5bd873e926e25f"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
