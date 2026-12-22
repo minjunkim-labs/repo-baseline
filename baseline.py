@@ -64,9 +64,9 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "0db809019b083493173e7e8a6f015ffc3d9e65e885486b3ef9a053732601a612"},
+    "AGENTS.md": {"block_sha256": "50261478009f53cbeda7a21d4589bb1f86f7aa0b550dabbbf248a422e48ea348"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "6810aae25a6106d2a19c994b888affac2bdef6608331e39eb94eb95e202900ae"},
+    "REVIEW.md": {"block_sha256": "12c242d9401ef946001ad68dc2cf84769a10517f4f583414dacff01db8c0ced1"},
     ".github/pull_request_template.md": {"sha256": "c9ee28e6defb4c2baf9410b2ea6c9e74517168a627d940f9092051619ef6fa2c"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
@@ -935,9 +935,14 @@ MANIFESTS = {
     "pubspec.yaml", "pubspec.lock", "mix.exs", "mix.lock", "packages.lock.json", "Directory.Packages.props",
 }
 # enqueue
-GRADES = ("문서", "쉬움", "어려움")
+GRADES = ("문서", "쉬움", "일반", "어려움")
+# POLICY §3: ordinary code. Reviewed exactly like a hard PR; the agent may queue it when ordinary_problems() finds nothing.
+FULL_REVIEW = ("일반", "어려움")
+ORDINARY_STANDING = "- 상시 지시(일반 등급):"  # a repo opts in with this line in its base AGENTS.md
+ORDINARY_LINES, ORDINARY_FILES = 300, 15  # added + removed lines, and files, outside docs and binary assets
 # POLICY §3: the reviewer's model tier and effort per grade. Never model names (ADR 0002).
-REVIEW_TIERS = {"문서": None, "쉬움": {"model": "보통", "effort": "보통"}, "어려움": {"model": "무거움", "effort": "보통"}}
+REVIEW_TIERS = {"문서": None, "쉬움": {"model": "보통", "effort": "보통"}, "일반": {"model": "무거움", "effort": "보통"},
+                "어려움": {"model": "무거움", "effort": "보통"}}
 STANDING = "- 상시 지시:"
 STANDING_COMMAND = "`python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`"
 SHA_RE = re.compile(r"[0-9a-f]{40}")
@@ -1948,6 +1953,38 @@ def needs_no_review(path):
     return is_doc(path, anywhere=True) or (is_plain_path(path) and asset_key(path) is not None)
 
 
+def ordinary_on(agents):
+    """Did the repo opt in to the 일반 grade? agents: the base AGENTS.md bytes, or None."""
+    return any(line.startswith(ORDINARY_STANDING) and STANDING_COMMAND in line
+               for line in (agents or b"").decode("utf-8", "replace").splitlines())
+
+
+def not_ordinary(logic, files):
+    """Why a PR that touches no sensitive file is still 어려움 and not 일반 (POLICY §3). Empty: it is 일반.
+
+    logic: its paths outside docs and binary assets. files: the REST file list, whose patches are counted. A file with
+    no patch (binary, too large) was not readable in the diff, so it stays the owner's."""
+    why = [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in logic
+           if not is_plain_path(p) or p.casefold().endswith(DOC_SUFFIXES) or {"prompts", "skills"} & set(p.casefold().split("/")[:-1])]
+    listed = {p: f for f in files for p in (f["filename"], f.get("previous_filename")) if p}
+    lines = 0
+    for path in logic:
+        item = listed.get(path)
+        if item is None:
+            why.append(f"변경 파일 목록에 없다: {path}")
+        elif item["filename"] != path:
+            continue  # the old name of a renamed file: counted at its new name
+        elif not item.get("patch"):
+            if item.get("status") != "renamed" or item.get("changes") != 0:
+                why.append(f"diff를 읽을 수 없는 파일: {path}")
+        else:
+            lines += sum(line.startswith(("+", "-")) for line in item["patch"].splitlines())
+    count = len({listed[p]["filename"] for p in logic if p in listed})
+    if lines > ORDINARY_LINES or count > ORDINARY_FILES:
+        why.append(f"일반 등급 크기({ORDINARY_LINES}줄·파일 {ORDINARY_FILES}개)를 넘는다: {lines}줄·파일 {count}개")
+    return why
+
+
 def outside(data):
     """The bytes around the managed block, which the project writes."""
     if data is None or block(data) is None:
@@ -2937,7 +2974,7 @@ def preflight(snap, remote):
         read = paths & (set(MANAGED) | {"AGENTS.md"})
         if ".baseline/baseline.json" in paths:  # what the upgrade exception reads; an asset it stops at is read alone
             read |= {p for p in paths if p.startswith((".baseline/", ".claude/", ".github/", "docs/agents/"))}
-        snap.prefetch(read | {"REVIEW.md"})  # base: the branch the PR merges into
+        snap.prefetch(read | {"REVIEW.md", "AGENTS.md"})  # base: the branch the PR merges into
         old, new = (lambda rel: snap.read(base, rel)), (lambda rel: snap.read(head, rel))
         patterns = sensitive_patterns(old("REVIEW.md"))
         reasons = [f"민감한 파일: {p}" for p in sorted(paths) if is_sensitive(p, patterns)]
@@ -2983,6 +3020,10 @@ def preflight(snap, remote):
             report["grade"] = "어려움" if reasons else "문서" if all(map(is_doc, paths)) else "쉬움" if not logic else "어려움"
             if not reasons:
                 reasons += [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {p}" for p in logic]
+                if logic and ordinary_on(old("AGENTS.md")):
+                    bigger = not_ordinary(logic, snap.files())
+                    report["grade"] = "어려움" if bigger else "일반"
+                    reasons += [f"일반 등급 아님: {why}" for why in bigger]
             reasons += [f"{name} 예외 아님: {problem}" for name, problem in exceptions]
         report["reasons"] = reasons
         report["review_tier"] = REVIEW_TIERS[report["grade"]]
@@ -3234,6 +3275,7 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
 
 HAND_WRITTEN = "(Review 칸은 손으로 쓰지 않고 `review-report`로 쓴다)"
 BOT_REVIEW = "coderabbit"  # shortcut: the check's name is matched, not its app id (not checked against the app's docs)
+BOT_REVIEWER = "coderabbitai[bot]"
 BOT_WAIT = timedelta(minutes=15)  # a bot review running longer than this is no longer waited for
 CROSS_WAIT = timedelta(minutes=30)  # a cross-family review app silent this long after the ask has failed (POLICY §3)
 # A bot's own status notice (review skipped, rate limit) holds no finding. The first marker is read from a real
@@ -3337,15 +3379,15 @@ def cmd_review_status(args):
         grade = pr_grade(report, fields)
         reported, extra = fields["리뷰한 head"], None  # extra: the commits after the reviewed head (POLICY §5 exception check below)
         docs = None  # easy PRs: why the commits after the reviewed head are not docs only; None counts as reviewed (POLICY §5)
-        same = grade == "어려움" and reported != head and snap.same_change(reported)
+        same = grade in FULL_REVIEW and reported != head and snap.same_change(reported)
         if same:  # POLICY §5: only merges of the base branch came after the review, so the review stands at head
             same, reported = reported, head
-        if grade == "어려움" and reported != head:
+        if grade in FULL_REVIEW and reported != head:
             extra, _ = snap.compare(reported)
         if grade == "쉬움" and reported != head:
             docs = docs_after_review(snap, reported)
         requested, bot_config = False, False
-        if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
+        if grade in FULL_REVIEW and not any(state in BOT_RAN for _, state, _ in runs):
             bot_config = snap.read(report["base"], ".coderabbit.yaml") is not None
             requested = bot_review_requested(issue_comments)
         moved = snap.moved()  # read again after the last call: a push during the reads above is caught too
@@ -3394,7 +3436,7 @@ def cmd_review_status(args):
     if len(crossed) > 1:
         left.append("다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(crossed.items()))
                     + ". PR마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
-    if grade == "어려움":  # POLICY §3: a reviewer of an implementer's family needs a review app or the 「없음」 line
+    if grade in FULL_REVIEW:  # POLICY §3: a reviewer of an implementer's family needs a review app or the 「없음」 line
         lines = section((pr.get("body") or "").encode("utf-8"), "Review")
         none_line = has_no_cross_reason(lines)
         families = implementation_families(commits, lines)
@@ -3430,9 +3472,9 @@ def cmd_review_status(args):
         notes.append("CodeRabbit이 실패로 끝났다(무료 계정 한도일 수 있다). 막지 않는다")
     if any(state == "리뷰 없음" for _, state, _ in runs):
         notes.append("CodeRabbit이 리뷰하지 않았다(한도 초과일 수 있다). 막지 않는다. 리뷰 없이 병합 준비여도 봇 리뷰를 거친 것은 아니다")
-    if grade == "어려움" and not any(state in BOT_RAN for _, state, _ in runs):
+    if grade in FULL_REVIEW and not any(state in BOT_RAN for _, state, _ in runs):
         if bot_config and not requested:  # .coderabbit.yaml turns the automatic review off: the bot runs only when asked
-            left.append("어려움 PR인데 CodeRabbit 리뷰 요청이 없다. `python3 -I .baseline/baseline.py bot-review <PR>`로 "
+            left.append(f"{grade} PR인데 CodeRabbit 리뷰 요청이 없다. `python3 -I .baseline/baseline.py bot-review <PR>`로 "
                         "`@coderabbitai review` 한 줄을 한 번 단다(POLICY §3)")
         else:
             notes.append("CodeRabbit이 이 head를 리뷰하지 않았다(check가 없거나 건너뜀). 요청했는데도 리뷰가 없으면 "
@@ -3483,17 +3525,22 @@ def cmd_review_status(args):
                 return 2
             if late:
                 left.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
-    blocks, soft = findings_block(pr.get("body") or "", covered, grade == "쉬움", grade == "어려움")
+    blocks, soft = findings_block(pr.get("body") or "", covered, grade == "쉬움", grade in FULL_REVIEW)
     owner = [] if blocks else [item for item in soft if OWNER_ITEM.match(item)]
     if blocks:
         left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다(막지 않는 지적 P2"
-                    + (", 재리뷰 예외가 덮은 P1" if covered else "") + (", 어려움 PR의 `[소유자 판단] P1`" if grade == "어려움" else "")
+                    + (", 재리뷰 예외가 덮은 P1" if covered else "") + (", 어려움 PR의 `[소유자 판단] P1`" if grade in FULL_REVIEW else "")
                     + "뿐인 목록도 아니다). 고친 뒤 `review-report`로 다시 쓴다" + HAND_WRITTEN)
     elif len(soft) > len(owner):
         notes.append(f"「남은 지적」에 막지 않는 지적이 {len(soft) - len(owner)}개 있다(P2는 개선 제안이다. 재리뷰 예외가 덮은 P1은 소유자가 diff로 고쳤는지 본다)")
     for note in notes:
         print(f"알림: {note}")
     print("병합 준비: " + ("아니요" if left else "소유자 판단 대기" if owner else "예"))
+    if grade == "일반" and not left and not owner:  # ready like a hard PR; who queues it is another question
+        why = ordinary_problems(snap, fields, pr.get("body") or "", commits, reviews, issue_comments, checks)
+        print("큐에 넣는 사람: " + ("소유자(GitHub 화면)" if why else f"에이전트(`enqueue {number} {head}`)"))
+        for item in why:
+            print(f"  - 에이전트가 넣지 못하는 까닭: {show(item)}")
     for item in left:
         print(f"  - {show(item)}")
     if owner and not left:  # POLICY §3: the owner decides these, reads the diff and merges; the session reports this state
@@ -3516,7 +3563,7 @@ CROSS_MARK = re.compile(r"<!-- baseline:cross-review head=([0-9a-f]{40}) app=(\w
 # Model families, read only from model names and session links in commit trailers (not the message text, which may
 # name an app it is about, nor email domains or the author, whose names may be a person's). A trailer from a bot,
 # Cursor or Grok Build without a model name leaves the family unknown.
-FAMILY_SIGNS = {"anthropic": re.compile(r"\bclaude(?:-|\s+(?:opus|sonnet|haiku|fable|mythos)\b)|claude\.ai/", re.I),
+FAMILY_SIGNS = {"anthropic": re.compile(r"\bclaude(?:-|\s+(?:opus|sonnet|haiku|fable|mythos|code)\b)|claude\.ai/", re.I),
                 "openai": re.compile(r"\bgpt-|\bcodex\b|chatgpt\.com/codex", re.I),
                 "google": re.compile(r"\bgemini\b", re.I),
                 "xai": re.compile(r"\bgrok[\s-]*\d", re.I)}
@@ -3546,6 +3593,37 @@ def implementation_families(commits, review_lines):
     families = [(commit["sha"], commit_families(commit)) for commit in commits]
     implementers = [models for sha, models in families if sha not in reviewed_fixes or len(models or ()) != 1]
     return implementers or [models for _, models in families]
+
+
+def ordinary_problems(snap, fields, body, commits, reviews, comments, checks):
+    """Why an agent may not queue a 일반 PR (POLICY §3). The owner then queues it like a hard PR.
+
+    No person reads this diff, so nothing here rests on 「the owner sees it」: no 재리뷰 예외, no finding left, a reviewer
+    of another model family at this very head, and a review by an app account, which the PR's session cannot write."""
+    why = []
+    if not ordinary_on(snap.read(snap.base, "AGENTS.md")):
+        why.append(f"base의 AGENTS.md에 `{ORDINARY_STANDING}` 줄이 없다")
+    if fields["등급"] != "일반":
+        why.append("리뷰 보고의 「등급」이 일반이 아니다")
+    if fields["리뷰한 head"] != snap.head:
+        why.append("리뷰 보고의 「리뷰한 head」가 지금 head가 아니다(일반 등급은 재리뷰 예외를 받지 않는다)")
+    blocks, soft = findings_block(body, required=True)
+    if blocks or soft:
+        why.append("「남은 지적」이 「없음」이 아니다(일반 등급은 P2도 소유자가 본다)")
+    lines = section(body.encode("utf-8"), "Review")
+    families, reviewer = implementation_families(commits, lines), reviewer_family(lines)
+    if reviewer is None or not families or not all(families):
+        why.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다")
+    elif reviewer in set().union(*families):
+        why.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자와 같다")
+    shas = {c["sha"] for c in commits}
+    bots = {bot for _, _, bot, _ in CROSS_APPS.values()} | {BOT_REVIEWER}
+    if not (any((r.get("user") or {}).get("login") in bots and r.get("commit_id") in shas for r in reviews)
+            or any(state_comment_apps(sha, comments, "completed") for sha in shas)
+            or any(BOT_REVIEW in (run.get("name") or "").lower() and run.get("status") == "completed"
+                   and run.get("conclusion") == "success" for run in checks[0])):
+        why.append("이 PR의 커밋을 본 리뷰 앱·봇의 리뷰가 없다")
+    return why
 
 
 NO_CROSS = re.compile(r"(?:[-*] )?다른 회사 모델 리뷰 없음:\s*(\S.*)")
@@ -3775,8 +3853,8 @@ def cmd_cross_review(args):
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"cross-review: 실행 실패: {error}", file=sys.stderr)
         return 2
-    if grade != "어려움":
-        print(f"cross-review: 달지 않는다: {grade} 등급이다. 다른 모델 패밀리 리뷰는 어려움 PR만 한다(POLICY §3)", file=sys.stderr)
+    if grade not in FULL_REVIEW:
+        print(f"cross-review: 달지 않는다: {grade} 등급이다. 다른 모델 패밀리 리뷰는 일반·어려움 PR만 한다(POLICY §3)", file=sys.stderr)
         return 1
     if None in families:
         print("cross-review: 달지 않는다: 구현자 패밀리를 알 수 없다(봇이나 Cursor·Grok Build 커밋에 모델 표시가 없다). "
@@ -3847,8 +3925,8 @@ def cmd_bot_review(args):
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"bot-review: 실행 실패: {error}", file=sys.stderr)
         return 2
-    if grade != "어려움":
-        print(f"bot-review: 달지 않는다: {grade} 등급이다. 리뷰 봇은 어려움 PR만 요청한다(POLICY §3)", file=sys.stderr)
+    if grade not in FULL_REVIEW:
+        print(f"bot-review: 달지 않는다: {grade} 등급이다. 리뷰 봇은 일반·어려움 PR만 요청한다(POLICY §3)", file=sys.stderr)
         return 1
     if asked:
         print(f"bot-review: 달지 않는다: 이 PR에 이미 요청이 있다(댓글 {asked[0]}). 리뷰 봇은 PR마다 한 번만 요청한다(POLICY §3)")
@@ -3958,7 +4036,10 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
     blocked = changes_requested(reviews)
     if blocked:
         problems.append("변경 요청: " + ", ".join(blocked))
-    if grade == "쉬움":  # docs PRs have no reviewer to judge bot comments: CI only (POLICY §3)
+    if grade == "일반":
+        problems += [f"일반 등급: {why}(소유자가 GitHub 화면에서 넣는다)" for why in ordinary_problems(
+            snap, fields, pr["body"] or "", snap.commits(), reviews, pages(f"repos/{repo}/issues/{number}/comments"), checks)]
+    if grade in ("쉬움", "일반"):  # docs PRs have no reviewer to judge bot comments: CI only (POLICY §3)
         late = late_external_reviews(repo, number, pr, reviews)
         if late:
             problems.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
@@ -4311,7 +4392,7 @@ def exception_problems(snap, text, given, grade):
     """(why `review-report --exception` cannot add these lines to the report text, {full SHA: reason} to write).
 
     given: {SHA as typed: reason}. grade: the higher of the diff's grade and the report's, as review-status reads it."""
-    if grade != "어려움":
+    if grade not in FULL_REVIEW:
         return ["재리뷰 예외는 어려움 PR만 쓴다. 쉬움 PR은 리뷰한 head 뒤 변경이 문서뿐이면 도구가 리뷰한 것으로 보고, "
                 "아니면 새 head를 다시 리뷰받는다(POLICY §5)"], {}
     reported = review_fields("## Review\n" + text)["리뷰한 head"]
@@ -4391,7 +4472,7 @@ def cmd_review_report(args):
             problems, resolved = exception_problems(snap, text, given, grade) if given else ([], {})
             if args.owner_decision:
                 text, moved = owner_decision(text)
-                problems += (["소유자 판단은 어려움 PR만 쓴다(쉬움·문서 PR은 소유자가 diff를 읽지 않는다, POLICY §3)"] if grade != "어려움"
+                problems += (["소유자 판단은 어려움 PR만 쓴다(쉬움·문서 PR은 소유자가 diff를 읽지 않는다, POLICY §3)"] if grade not in FULL_REVIEW
                              else [] if moved else ["「남은 지적」에 소유자 판단으로 옮길 `- [Spec|Standards] P1:` 항목이 없다"])
             problems += [] if problems else report_problems(text, fields["리뷰한 head"])
             text = "\n".join(line for line in text.split("\n")  # a rerun replaces the line of that commit, not repeats it
@@ -6191,7 +6272,7 @@ def main(argv=None):
     preflight_parser.add_argument("pr", help="PR URL 또는 번호")
     preflight_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
     preflight_parser.add_argument("--json", action="store_true", help="JSON 한 개로 출력한다")
-    enqueue_parser = sub.add_parser("enqueue", help="문서·쉬움 PR을 다시 확인하고 머지 큐에 넣는다(클라우드는 enqueue workflow에 댓글로 요청한다)")
+    enqueue_parser = sub.add_parser("enqueue", help="문서·쉬움·일반 PR을 다시 확인하고 머지 큐에 넣는다(클라우드는 enqueue workflow에 댓글로 요청한다)")
     enqueue_parser.add_argument("pr", help="PR URL 또는 번호")
     enqueue_parser.add_argument("sha", help="리뷰한 head(40자 SHA)")
     enqueue_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")

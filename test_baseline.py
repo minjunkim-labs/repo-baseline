@@ -3190,6 +3190,88 @@ def main_baseline(test):
     return main
 
 
+class OrdinaryGradeTests(unittest.TestCase):
+    """POLICY §3 「일반 등급」: opt-in, reviewed like 어려움, queued by the agent only when nothing rests on the owner."""
+
+    LINE = "\n- 상시 지시(일반 등급): `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`\n".encode()
+    CODE = {"src/a.py": b"x = 1\n"}
+
+    def gh(self, changes=None, on=True, left="없음", grade="일반", reviewed=HEAD, model="Gemini 4 Neon"):
+        tree = core_tree()
+        if on:
+            tree["AGENTS.md"] += self.LINE
+        body = REPORT.format(head=reviewed, grade=grade, left=left).replace("고친 것:", f"리뷰한 모델: {model}\n고친 것:", 1)
+        gh = EnqueueGitHub(tree, dict(tree, **(changes or self.CODE)), body=body)
+        for path, data in (changes or self.CODE).items():
+            gh.patches.setdefault(path, "@@ -0,0 +1 @@\n" + "".join(f"+{x}\n" for x in data.decode().splitlines()))
+        commit = {"sha": HEAD, "commit": {"message": "x\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>",
+                                         "author": {"name": "o", "email": "someone@example.com"}},
+                  "author": {"login": "owner"}, "committer": {"login": "owner"}}
+        gh.pr_commits = lambda: [commit]
+        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 3, "user": {"login": "coderabbitai[bot]", "type": "Bot"}, "state": "COMMENTED",
+                                                  "commit_id": HEAD, "submitted_at": "2026-01-01T00:05:00Z", "body": ""}]
+        return gh
+
+    def grade(self, gh):
+        code, report, err = PreflightTests.preflight(self, gh)
+        return report["grade"], " ".join(report["reasons"])
+
+    def test_code_is_ordinary_only_in_a_repo_that_opted_in(self):
+        self.assertEqual(self.grade(self.gh())[0], "일반")
+        self.assertEqual(self.grade(self.gh(on=False))[0], "어려움")
+        gh = self.gh(on=False)  # the PR itself cannot turn it on
+        gh.head["AGENTS.md"] += self.LINE
+        gh.raw[("o/r", "AGENTS.md", HEAD)] = gh.head["AGENTS.md"]
+        self.assertEqual(self.grade(gh)[0], "어려움")
+
+    def test_sensitive_instruction_large_and_unreadable_changes_stay_hard(self):
+        for path in (".github/workflows/x.yml", "package.json", "sub/notes.md", "prompts/a.txt", "skills/a.py", ".hooks/pre-push"):
+            with self.subTest(path=path):
+                self.assertEqual(self.grade(self.gh({path: b"x\n", **self.CODE}))[0], "어려움")
+        self.assertEqual(self.grade(self.gh({"src/a.py": b"x\n" * 300}))[0], "일반")
+        self.assertIn("301줄", self.grade(self.gh({"src/a.py": b"x\n" * 301}))[1])
+        self.assertEqual(self.grade(self.gh({f"src/{i}.py": b"x\n" for i in range(15)}))[0], "일반")
+        self.assertEqual(self.grade(self.gh({f"src/{i}.py": b"x\n" for i in range(16)}))[0], "어려움")
+        gh = self.gh()
+        gh.patches["src/a.py"] = ""
+        self.assertIn("읽을 수 없는", self.grade(gh)[1])
+
+    def test_a_fully_reviewed_ordinary_pr_is_queued(self):
+        code, out = EnqueueTests.enqueue(self, self.gh())
+        self.assertEqual(code, 0, out)
+
+    def test_enqueue_and_status_name_the_owner_when_a_condition_is_missing(self):
+        def no_app(gh):
+            gh.extra["repos/o/r/pulls/7/reviews"] = []
+        def foreign(gh):
+            gh.extra["repos/o/r/pulls/7/reviews"][0]["commit_id"] = "e" * 40
+        def person(gh):
+            gh.extra["repos/o/r/pulls/7/reviews"][0]["user"] = {"login": "owner", "type": "User"}
+        cases = [({"left": "\n- [Spec] P2: src/a.py:1 이름"}, None, "남은 지적"), ({"model": "Claude Opus 5.6"}, None, "구현자와 같다"),
+                 ({"model": "모름"}, None, "패밀리를 알 수 없다"), ({}, no_app, "앱·봇의 리뷰가 없다"),
+                 ({}, foreign, "앱·봇의 리뷰가 없다"), ({}, person, "앱·봇의 리뷰가 없다")]
+        for kwargs, change, reason in cases:
+            with self.subTest(reason=reason, change=change and change.__name__):
+                gh = self.gh(**kwargs)
+                if change:
+                    change(gh)
+                code, out = EnqueueTests.enqueue(self, gh)
+                self.assertEqual((code, gh.mutations), (1, []), out)
+                self.assertIn(reason, out)
+        gh = self.gh()
+        no_app(gh)
+        code, out = ReviewStatusTests.status(self, gh)
+        self.assertEqual(code, 0, out)
+        self.assertIn("큐에 넣는 사람: 소유자", out)
+        code, out = ReviewStatusTests.status(self, self.gh())
+        self.assertIn("큐에 넣는 사람: 에이전트", out)
+
+    def test_an_older_reviewed_head_or_a_raised_grade_is_refused(self):
+        self.assertEqual(EnqueueTests.enqueue(self, self.gh(reviewed="d" * 40))[0], 1)
+        self.assertEqual(EnqueueTests.enqueue(self, self.gh(grade="어려움"))[0], 1)
+        self.assertEqual(EnqueueTests.enqueue(self, self.gh(on=False))[0], 1)
+
+
 class ReviewStatusTests(unittest.TestCase):
     def gh(self, reviewed=HEAD, changes=None, grade="쉬움", left="없음"):
         tree = core_tree()
