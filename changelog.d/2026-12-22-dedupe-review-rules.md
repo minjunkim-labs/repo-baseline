@@ -1,0 +1,1 @@
+- 소비 레포가 할 일은 없다. 어려움 리뷰어를 고르는 순서, headless 60분 제한, 리뷰 앱 규칙을 POLICY §3에 모으고 `WORKFLOW.md`·`prompts/review.md`는 그 절을 가리킨다. 규칙은 바뀌지 않았다.
