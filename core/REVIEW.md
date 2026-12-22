@@ -5,7 +5,7 @@
 <!-- baseline:start -->
 ## 입력
 
-변경분(diff), 이 파일, PR 본문 Summary의 완료 기준, `review-preflight`의 출력(등급, 민감한 파일).
+변경분(diff), 이 파일, PR 본문 Summary의 완료 기준과 「깨지면 안 되는 것」, `review-preflight`의 출력(등급, 민감한 파일).
 
 ## 실패로 보는 것
 
