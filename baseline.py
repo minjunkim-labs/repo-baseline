@@ -24,7 +24,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-VERSION = "2.13.5"
+VERSION = "2.13.6"
 START, END = b"<!-- baseline:start -->\n", b"<!-- baseline:end -->\n"
 ENV_IGNORE = (".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12")  # the v1 core gitignore had the same
 ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
@@ -67,7 +67,7 @@ MANAGED = {
     "AGENTS.md": {"block_sha256": "7b74de9d3c8b57bbaf9621e7f6f7b87a3374c5dd4995e658f30ae76d8aeeb588"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "12c242d9401ef946001ad68dc2cf84769a10517f4f583414dacff01db8c0ced1"},
-    ".github/pull_request_template.md": {"sha256": "c9ee28e6defb4c2baf9410b2ea6c9e74517168a627d940f9092051619ef6fa2c"},
+    ".github/pull_request_template.md": {"sha256": "aef8593d614584e0ca349e65fd8b301a97d6908a88d4e6a6a98ba880c9b53511"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "3ae75d0eed6fa26a512c1dc891a7d76120bd0bec86881fde3a13a6d8daa6aae4"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
