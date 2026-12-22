@@ -64,7 +64,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "c71e1bc549d49a25630d0c73894af19ffe7be495c03686c08c5ed056dabc8700"},
+    "AGENTS.md": {"block_sha256": "35b0d0f7a36b7618d3992c54459cbd83d4ce327115252e7cf97649216f55b07a"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "0b57fb2d13ead35645e809881e928be552765c4056ed8b6bb5efb72263c1fcd6"},
     ".github/pull_request_template.md": {"sha256": "a6b5cdf74237db873adabe5162c4d2290ff7ca2af85100bd9a10d0580b8e76bf"},

@@ -1,6 +1,6 @@
 # 리뷰 프롬프트
 
-리뷰어에게 이 파일 경로와 PR 링크만 준다. 리뷰 중에는 head가 바뀌었다는 한 줄 말고는 메시지를 보내지 않는다. 어려움 리뷰어는 POLICY §3에 따라 층 표의 도구 우선순위에서 구현자와 다른 패밀리이면서 층 바닥을 지킬 수 있는 첫 도구로 띄운다. 다른 패밀리 도구가 모두 안 되거나, 층 표 또는 도구 우선순위가 없거나, 세션에서 다른 회사 도구를 실행할 수 없으면 같은 패밀리 리뷰어를 띄운다. 일회성 headless 실행으로 띄우면 60분 제한을 건다. 제한에 걸리거나 보고 없이 끝나면 어려움에서 다른 패밀리 도구를 쓴 경우에는 다음 도구로 간다. 쉬움 리뷰어와 같은 패밀리의 어려움 리뷰어는 이때 한 번 다시 띄운다. 그 재시도에서도 제한에 걸리거나 보고 없이 끝나면 "병합 준비"라고 보고하지 않고 소유자에게 "리뷰 미완(시간 초과)"를 알린다(POLICY §3). 리뷰어는 하위 에이전트나 새 세션이고, 구현 대화를 통째로 물려받는 세션 fork가 아니다. 기준은 리뷰할 저장소 `main`의 `REVIEW.md`다. `.baseline/`이 없는 v1 저장소는 [v1 판](https://github.com/minjunkim-labs/repo-baseline/blob/a5e3139979aa97059c1434cb1c2d106aec4fed14/prompts/review.md)을 쓴다.
+리뷰어에게 이 파일 경로와 PR 링크만 준다. 리뷰 중에는 head가 바뀌었다는 한 줄 말고는 메시지를 보내지 않는다. 띄우는 세션은 먼저 POLICY §3에서 리뷰어를 고르는 순서와 headless 60분 제한을 읽는다. 리뷰어는 하위 에이전트나 새 세션이고, 구현 대화를 통째로 물려받는 세션 fork가 아니다. 기준은 리뷰할 저장소 `main`의 `REVIEW.md`다. `.baseline/`이 없는 v1 저장소는 [v1 판](https://github.com/minjunkim-labs/repo-baseline/blob/a5e3139979aa97059c1434cb1c2d106aec4fed14/prompts/review.md)을 쓴다.
 
 ---
 
@@ -10,7 +10,7 @@
    - 종료 코드 1: `.env*` 이름이 바뀌었다. diff와 외부 리뷰를 열지 않고 「남은 지적」에 "리뷰 미완(비밀값 파일)"과 출력한 경로만 적고 끝낸다.
    - 2이거나 `head:` 줄이 없으면 다시 돌린다. 세 번 실패하면 「남은 지적」에 "리뷰 미완(preflight 실패)"과 마지막 출력 줄을 적고 끝낸다.
    - `미검토(.env.example)`의 경로는 「남은 지적」에 "미검토"로 옮긴다.
-   - `등급: 어려움`이고 저장소에 리뷰 봇이 연결되어 있는데 PR을 연 세션이 아직 요청하지 않았으면 `python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) bot-review <PR 번호>`로 봇에 리뷰를 한 번 요청한다(이미 요청이 있으면 명령이 달지 않는다. 명령이 없는 옛 판이면 PR 댓글 `@coderabbitai review` 한 줄). 2라운드부터는 다시 요청하지 않는다. 리뷰어는 이 리뷰 봇만 요청하고 리뷰 앱(Claude·Codex·Gemini·Bugbot) 트리거는 달지 않는다. 리뷰어가 구현자와 같은 모델 패밀리일 때만 PR을 연 세션이 리뷰 앱을 `cross-review`로 요청하고, 쓸 수 있는 앱을 다 썼을 때(앱마다 없음·실패·건너뜀. 30분 넘게 답이 없는 앱은 실패다. 앞 head에 요청한 앱이 끝났거나 30분 안이면 이 PR의 리뷰로 센다)만 그 세션이 「외부 리뷰 판정」 줄에 「다른 회사 모델 리뷰 없음: <이유>」를 적는다. 이유는 짧은 한 구절이다.
+   - `등급: 어려움`이고 저장소에 리뷰 봇이 연결되어 있는데 PR을 연 세션이 아직 요청하지 않았으면 `python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) bot-review <PR 번호>`로 봇에 리뷰를 한 번 요청한다(이미 요청이 있으면 명령이 달지 않는다. 명령이 없는 옛 판이면 PR 댓글 `@coderabbitai review` 한 줄). 2라운드부터는 다시 요청하지 않는다. 리뷰어는 이 리뷰 봇만 요청하고 리뷰 앱(Claude·Codex·Gemini·Bugbot) 트리거는 달지 않는다. 리뷰 앱을 부르는 일은 PR을 연 세션이 한다(POLICY §3).
 2. 변경분은 출력의 `fetch:`·`diff:` 명령으로만 본다. 2라운드부터는 직전에 리뷰한 head부터 지금 head까지를 같은 pathspec(`':!.env*' ':!**/.env*'`)으로 본다.
 3. fork PR(`fork: 예`)이면 checkout하지 않고 check·test를 돌리지 않고 고치지 않는다. 검사 결과는 `gh api repos/<owner>/<repo>/commits/<head>/check-runs`로 본다. fork가 아니면 구현 에이전트와 다른 작업 폴더에서 head를 연다. 늘 새 폴더를 만든다: `git worktree add --detach <새 경로> <head>`나 임시 clone. 리뷰 세션에 자기 worktree가 있어도 그 안에서 `git switch --detach`를 쓰지 않는다. Claude Code는 이미 있는 `.claude/settings.json`을 덮어쓰지 못하게 막아 `unable to unlink old '.claude/settings.json': Operation not permitted`로 멈춘다. 새 worktree는 파일을 새로 만들어 이 문제를 피한다고 보지만 확인하지 않았다. 그다음 `AGENTS.md`의 check·test를 돌린다. 고친 커밋은 `git push origin HEAD:<branch>`로 올린다.
 4. Spec(PR 본문 `완료 기준:`)과 Standards(`git show origin/main:REVIEW.md`)를 따로 본다. 새 세션 리뷰어이고 fork PR이 아니고 Matt Pocock `code-review` 스킬이 있으면 두 축을 그 스킬에 맡긴다. 기준점은 `base:`(2라운드부터 직전에 리뷰한 head), spec은 완료 기준 줄, 기준 문서는 `REVIEW.md`의 「실패로 보는 것」·「코딩 기준」(스멜 목록보다 먼저)이다. 스킬 지적은 `[Spec]`·`[Standards]`로 옮기고 심각도는 `REVIEW.md`로 정한다. 지적마다 `REVIEW.md` 「보고와 수정」대로 `재현함:`이나 `불확실:`을 붙인다(고칠 수 있는 확실한 결함은 7번에서 고치므로 남는 것은 주로 불확실한 지적이다).
