@@ -3208,7 +3208,7 @@ class OrdinaryGradeTests(unittest.TestCase):
                                          "author": {"name": "o", "email": "someone@example.com"}},
                   "author": {"login": "owner"}, "committer": {"login": "owner"}}
         gh.pr_commits = lambda: [commit]
-        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 3, "user": {"login": "coderabbitai[bot]", "type": "Bot"}, "state": "COMMENTED",
+        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 3, "user": {"login": "gemini-code-assist[bot]", "type": "Bot"}, "state": "COMMENTED",
                                                   "commit_id": HEAD, "submitted_at": "2026-01-01T00:05:00Z", "body": ""}]
         return gh
 
@@ -3240,16 +3240,38 @@ class OrdinaryGradeTests(unittest.TestCase):
         code, out = EnqueueTests.enqueue(self, self.gh())
         self.assertEqual(code, 0, out)
 
+    def test_a_handled_p2_and_an_other_family_app_are_enough(self):
+        for handling in ("#12로 옮김", "넘김, 화면에 드러나지 않는다"):
+            code, out = EnqueueTests.enqueue(self, self.gh(left=f"\n- [Spec] P2: src/a.py:1 이름 (처리: {handling})"))
+            self.assertEqual(code, 0, out)
+        for login, queued in (("gemini-code-assist[bot]", 0), ("claude[bot]", 1), ("coderabbitai[bot]", 1)):  # a same-family reviewer
+            gh = self.gh(model="Claude Opus 5.6")
+            gh.extra["repos/o/r/pulls/7/reviews"][0]["user"]["login"] = login
+            code, out = EnqueueTests.enqueue(self, gh)
+            self.assertEqual(code, queued, out)
+
     def test_enqueue_and_status_name_the_owner_when_a_condition_is_missing(self):
         def no_app(gh):
             gh.extra["repos/o/r/pulls/7/reviews"] = []
         def foreign(gh):
             gh.extra["repos/o/r/pulls/7/reviews"][0]["commit_id"] = "e" * 40
+        def earlier(gh):  # the app saw only an earlier commit of the PR
+            first = dict(gh.pr_commits()[0], sha="9" * 40)
+            commits = [first] + gh.pr_commits()
+            gh.pr_commits = lambda: commits
+            gh.extra["repos/o/r/pulls/7/reviews"][0]["commit_id"] = "9" * 40
+            gh.commits["9" * 40] = ["src/a.py"]
+        def unsigned(gh):
+            gh.pr_commits()[0]["commit"]["message"] = "x"
+        def rabbit(gh):  # an optional bot is not an independent review
+            gh.extra["repos/o/r/pulls/7/reviews"][0]["user"]["login"] = "coderabbitai[bot]"
         def person(gh):
             gh.extra["repos/o/r/pulls/7/reviews"][0]["user"] = {"login": "owner", "type": "User"}
-        cases = [({"left": "\n- [Spec] P2: src/a.py:1 이름"}, None, "남은 지적"), ({"model": "Claude Opus 5.6"}, None, "구현자와 같다"),
-                 ({"model": "모름"}, None, "패밀리를 알 수 없다"), ({}, no_app, "앱·봇의 리뷰가 없다"),
-                 ({}, foreign, "앱·봇의 리뷰가 없다"), ({}, person, "앱·봇의 리뷰가 없다")]
+        cases = [({"left": "\n- [Spec] P2: src/a.py:1 이름"}, None, "남은 지적"), ({"left": "\n- [Spec] P2: src/a.py:1 이름 (처리: 소유자가 정한다)"}, None, "남은 지적"),
+                 ({"left": "\n- [Spec] P2: src/a.py:1 이름 (처리: <까닭>)"}, None, "남은 지적"),
+                 ({"left": "\n- [Spec] P1: src/a.py:1 깨짐 (처리: 넘김, 드물다)"}, None, "남은 지적"),
+                 ({}, unsigned, "패밀리를 알 수 없다"), ({}, rabbit, "앱이 없다"), ({}, no_app, "앱이 없다"),
+                 ({}, foreign, "앱이 없다"), ({}, earlier, "앱이 없다"), ({}, person, "앱이 없다")]
         for kwargs, change, reason in cases:
             with self.subTest(reason=reason, change=change and change.__name__):
                 gh = self.gh(**kwargs)
@@ -3265,6 +3287,39 @@ class OrdinaryGradeTests(unittest.TestCase):
         self.assertIn("큐에 넣는 사람: 소유자", out)
         code, out = ReviewStatusTests.status(self, self.gh())
         self.assertIn("큐에 넣는 사람: 에이전트", out)
+
+    def test_status_and_enqueue_agree_on_a_late_review(self):
+        late = [{"id": 8, "user": {"login": "coderabbitai[bot]", "type": "Bot"}, "created_at": "2026-01-01T00:20:00Z",
+                 "updated_at": "2026-01-01T00:20:00Z", "body": "새 지적"}]
+        for call in (EnqueueTests.enqueue, ReviewStatusTests.status):
+            gh = self.gh()
+            gh.extra["repos/o/r/issues/7/comments"] = late
+            code, out = call(self, gh)
+            self.assertEqual(code, 1, out)
+            self.assertIn("판정하지 않은 외부 리뷰", out)
+
+    def test_a_new_head_may_ask_the_same_app_again(self):
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        import baseline as b
+        old = "9" * 40
+        for grade, seen, asks in (("일반", old, True), ("일반", HEAD, False), ("어려움", old, False)):
+            with self.subTest(grade=grade, seen=seen[:1]):
+                gh = self.gh(grade=grade)
+                commits = [dict(gh.pr_commits()[0], sha=old)] + gh.pr_commits()
+                gh.pr_commits = lambda: commits
+                gh.commits[old] = ["src/a.py"]
+                gh.extra["user"] = {"login": "owner"}
+                gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "state": "COMMENTED",
+                                                          "commit_id": seen, "submitted_at": "2026-01-01T00:05:00Z"}]
+                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 5, "user": {"login": "owner"}, "author_association": "OWNER",
+                                                            "created_at": "2026-01-01T00:04:00Z",
+                                                            "body": f"@codex review\n\n<!-- baseline:cross-review head={seen} app=codex effort=- why=x -->"}]
+                out = StringIO()
+                with mock.patch.object(b.subprocess, "run", gh.run), redirect_stdout(out), redirect_stderr(out):
+                    b.main(["cross-review", PR_URL, "--app", "codex", "--why", "x", "--dry-run"])
+                self.assertEqual("달 댓글" in out.getvalue(), asks, out.getvalue())
 
     def test_an_older_reviewed_head_or_a_raised_grade_is_refused(self):
         self.assertEqual(EnqueueTests.enqueue(self, self.gh(reviewed="d" * 40))[0], 1)

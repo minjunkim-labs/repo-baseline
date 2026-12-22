@@ -64,7 +64,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "50261478009f53cbeda7a21d4589bb1f86f7aa0b550dabbbf248a422e48ea348"},
+    "AGENTS.md": {"block_sha256": "7b74de9d3c8b57bbaf9621e7f6f7b87a3374c5dd4995e658f30ae76d8aeeb588"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "12c242d9401ef946001ad68dc2cf84769a10517f4f583414dacff01db8c0ced1"},
     ".github/pull_request_template.md": {"sha256": "c9ee28e6defb4c2baf9410b2ea6c9e74517168a627d940f9092051619ef6fa2c"},
@@ -3118,6 +3118,10 @@ BOT_MARK = re.compile(r"<!--(?:(?!-->).)*coderabbit(?:(?!-->).)*-->\s*")  # a bo
 OWNER_ITEM = re.compile(r"\[소유자 판단\] P1:")  # a hard PR's P1 left to the owner (POLICY §3): not 예, not 아니요
 
 
+# A P2 whose handling is written down: `… (처리: #12로 옮김)` or `… (처리: 넘김, <까닭>)` at the end of the item (POLICY §3 일반).
+HANDLED = re.compile(r"\(처리: *(?!<)[^()\s][^()]*\)$")
+
+
 def findings_block(body, relax=False, required=False, owner=False):
     """(blocks, soft): whether the 「남은 지적」 keeps the PR from merging, and the items that print but do not.
 
@@ -3275,7 +3279,6 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
 
 HAND_WRITTEN = "(Review 칸은 손으로 쓰지 않고 `review-report`로 쓴다)"
 BOT_REVIEW = "coderabbit"  # shortcut: the check's name is matched, not its app id (not checked against the app's docs)
-BOT_REVIEWER = "coderabbitai[bot]"
 BOT_WAIT = timedelta(minutes=15)  # a bot review running longer than this is no longer waited for
 CROSS_WAIT = timedelta(minutes=30)  # a cross-family review app silent this long after the ask has failed (POLICY §3)
 # A bot's own status notice (review skipped, rate limit) holds no finding. The first marker is read from a real
@@ -3514,7 +3517,7 @@ def cmd_review_status(args):
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         left.append(f"Review 칸의 「등급」이 {'·'.join(GRADES)} 중 하나가 아니다" + HAND_WRITTEN)
     left += body_problems(pr.get("body"), report)
-    if grade == "쉬움":  # the same check as enqueue: a review nobody judged after the report
+    if grade in ("쉬움", "일반"):  # the same check as enqueue: a review nobody judged after the report
         if node is None:
             notes.append("클라우드는 본문 수정 시각을 읽지 못해 보고 뒤의 외부 리뷰를 판정하지 않는다. enqueue workflow가 판정한다")
         else:
@@ -3537,7 +3540,7 @@ def cmd_review_status(args):
         print(f"알림: {note}")
     print("병합 준비: " + ("아니요" if left else "소유자 판단 대기" if owner else "예"))
     if grade == "일반" and not left and not owner:  # ready like a hard PR; who queues it is another question
-        why = ordinary_problems(snap, fields, pr.get("body") or "", commits, reviews, issue_comments, checks)
+        why = ordinary_problems(snap, fields, pr.get("body") or "", commits, reviews, issue_comments)
         print("큐에 넣는 사람: " + ("소유자(GitHub 화면)" if why else f"에이전트(`enqueue {number} {head}`)"))
         for item in why:
             print(f"  - 에이전트가 넣지 못하는 까닭: {show(item)}")
@@ -3595,11 +3598,15 @@ def implementation_families(commits, review_lines):
     return implementers or [models for _, models in families]
 
 
-def ordinary_problems(snap, fields, body, commits, reviews, comments, checks):
+def ordinary_problems(snap, fields, body, commits, reviews, comments):
     """Why an agent may not queue a 일반 PR (POLICY §3). The owner then queues it like a hard PR.
 
-    No person reads this diff, so nothing here rests on 「the owner sees it」: no 재리뷰 예외, no finding left, a reviewer
-    of another model family at this very head, and a review by an app account, which the PR's session cannot write."""
+    No person reads this diff, so nothing here rests on 「the owner sees it」: no 재리뷰 예외, no P2 without a written
+    handling, and at this very head both the independent reviewer's report and a review by an app of a model family other
+    than the implementer's. The report is text the PR's session can write; the app's account it cannot. CodeRabbit is an
+    optional bot, not an independent review: it never counts. An app's review of an earlier commit does not count: the
+    real change may have come after it. The Claude app does not count: its state comment is written by
+    github-actions[bot], as any workflow can."""
     why = []
     if not ordinary_on(snap.read(snap.base, "AGENTS.md")):
         why.append(f"base의 AGENTS.md에 `{ORDINARY_STANDING}` 줄이 없다")
@@ -3608,21 +3615,14 @@ def ordinary_problems(snap, fields, body, commits, reviews, comments, checks):
     if fields["리뷰한 head"] != snap.head:
         why.append("리뷰 보고의 「리뷰한 head」가 지금 head가 아니다(일반 등급은 재리뷰 예외를 받지 않는다)")
     blocks, soft = findings_block(body, required=True)
-    if blocks or soft:
-        why.append("「남은 지적」이 「없음」이 아니다(일반 등급은 P2도 소유자가 본다)")
-    lines = section(body.encode("utf-8"), "Review")
-    families, reviewer = implementation_families(commits, lines), reviewer_family(lines)
-    if reviewer is None or not families or not all(families):
-        why.append("리뷰어나 구현자의 모델 패밀리를 알 수 없다")
-    elif reviewer in set().union(*families):
-        why.append(f"리뷰어의 모델 패밀리({reviewer})가 구현자와 같다")
-    shas = {c["sha"] for c in commits}
-    bots = {bot for _, _, bot, _ in CROSS_APPS.values()} | {BOT_REVIEWER}
-    if not (any((r.get("user") or {}).get("login") in bots and r.get("commit_id") in shas for r in reviews)
-            or any(state_comment_apps(sha, comments, "completed") for sha in shas)
-            or any(BOT_REVIEW in (run.get("name") or "").lower() and run.get("status") == "completed"
-                   and run.get("conclusion") == "success" for run in checks[0])):
-        why.append("이 PR의 커밋을 본 리뷰 앱·봇의 리뷰가 없다")
+    waiting = [item for item in soft if "소유자" in item or not HANDLED.search(item.strip())]
+    if blocks or waiting:
+        why.append("「남은 지적」에 처리를 적지 않았거나 소유자가 정할 항목이 있다(P2 끝에 `(처리: <Issue 번호나 넘기는 까닭>)`을 적는다)")
+    families = implementation_families(commits, section(body.encode("utf-8"), "Review"))
+    if not families or not all(families):
+        why.append("구현자의 모델 패밀리를 알 수 없다(커밋 trailer에 모델 이름이 없다)")
+    elif not {CROSS_APPS[app][0] for app in cross_heard_on(snap.head, comments, reviews) - {"claude"}} - set().union(*families):
+        why.append("지금 head를 리뷰한 다른 모델 패밀리 앱이 없다(`cross-review`로 부른다. 리뷰 봇의 리뷰는 세지 않는다)")
     return why
 
 
@@ -3878,7 +3878,8 @@ def cmd_cross_review(args):
         print(f"cross-review: 달지 않는다: Bugbot은 PR 작성자가 트리거를 다는 gh 계정({login})일 때만 부른다(작성자 {pr['user']['login']})",
               file=sys.stderr)
         return 1
-    if found:
+    # 일반: only a review of the last head counts (ordinary_problems), so a new head may ask the same app again.
+    if found and (grade != "일반" or cross_reviews_on(head, comments, reviews)):
         print("cross-review: 달지 않는다: 이 PR에 이미 다른 모델 패밀리 리뷰가 있다(PR마다 앱 하나. 앞 head에서 끝났거나 "
               "기다리는 앱도 센다. 뒤 커밋은 소유자가 diff로 본다): " + ", ".join(f"{app}({how})" for app, how in sorted(found.items())))
         return 0
@@ -4038,7 +4039,7 @@ def enqueue_problems(repo, number, sha, remote, notes=None):
         problems.append("변경 요청: " + ", ".join(blocked))
     if grade == "일반":
         problems += [f"일반 등급: {why}(소유자가 GitHub 화면에서 넣는다)" for why in ordinary_problems(
-            snap, fields, pr["body"] or "", snap.commits(), reviews, pages(f"repos/{repo}/issues/{number}/comments"), checks)]
+            snap, fields, pr["body"] or "", snap.commits(), reviews, pages(f"repos/{repo}/issues/{number}/comments"))]
     if grade in ("쉬움", "일반"):  # docs PRs have no reviewer to judge bot comments: CI only (POLICY §3)
         late = late_external_reviews(repo, number, pr, reviews)
         if late:
