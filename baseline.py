@@ -5185,7 +5185,10 @@ def doctor_problems(facts):
     org = facts.get("org") if isinstance(facts.get("org"), str) else None
     environment = facts.get("environment") if isinstance(facts.get("environment"), list) else []
     if org and not facts.get("settings_unreadable") and not org_allowed(org, environment):
-        snippet = json.dumps({"autoMode": {"environment": [f"github.com/{org}"]}}, ensure_ascii=False, separators=(", ", ": "))
+        # A list without the literal "$defaults" replaces the built-in entries, so the example keeps them
+        # (code.claude.com auto-mode-config, 2026-12-22).
+        entries = ["$defaults", f"Source control: github.com/{org} and all repos under it"]
+        snippet = json.dumps({"autoMode": {"environment": entries}}, ensure_ascii=False, separators=(", ", ": "))
         problems.append(f"doctor: autoMode.environment에 조직 {org}이 없다. 사용자 설정에만 넣는다. 자동으로 쓰지 않는다\n"
                         f"doctor: 고치는 명령: {snippet}")
     if facts.get("mise_unreadable"):

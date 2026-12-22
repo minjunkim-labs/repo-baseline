@@ -7109,7 +7109,12 @@ class DoctorTests(unittest.TestCase):
     def test_a_missing_org_prints_json_and_does_not_write(self):
         text = self.problems(org="acme", environment=["github.com/other"])
         self.assertIn("자동으로 쓰지 않는다", text)
-        self.assertIn('고치는 명령: {"autoMode": {"environment": ["github.com/acme"]}}', text)
+        self.assertIn('고치는 명령: {"autoMode": {"environment": ["$defaults", "Source control: github.com/acme and all repos under it"]}}', text)
+        # The printed advice must resolve the warning, and must keep the built-in entries ("$defaults").
+        snippet = next(line.split("고치는 명령: ", 1)[1] for line in text.splitlines() if line.startswith("doctor: 고치는 명령: {"))
+        environment = json.loads(snippet)["autoMode"]["environment"]
+        self.assertIn("$defaults", environment)
+        self.assertNotIn("autoMode", self.problems(org="acme", environment=environment))
 
     def test_a_missing_claude_or_mise_does_not_require_itself(self):
         missing = {"python": "3.12.0", "git": "2.39.0", "gh": "2.40.0", "claude": None, "mise": "2026.1.0"}
