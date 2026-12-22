@@ -3222,8 +3222,8 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
             if path == "issues" and enqueue_traffic(c):  # the cloud's request and the workflow's answer hold no finding
                 continue
             if path == "issues" and (c.get("user") or {}).get("login") == ACTIONS_BOT \
-                    and (c.get("body") or "").startswith("<!-- claude-review-state:v1 "):
-                continue  # the claude-review workflow's state comment holds no finding (claude[bot]'s tracking comment may)
+                    and (c.get("body") or "").startswith(("<!-- claude-review-state:v1 ", "<!-- merge-queue-dequeued:v1 -->")):
+                continue  # the claude-review workflow's state comment and the merge-queue-dequeued workflow's notice hold no finding (claude[bot]'s tracking comment may)
             if path == "issues" and bot_notice(c):
                 continue  # "review skipped", "rate limit": the bot says it did not review, so there is nothing to judge
             # shortcut: a finding added only by editing a bot's old comment (by the bot, or by a person with

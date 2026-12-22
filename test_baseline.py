@@ -3121,6 +3121,29 @@ class EnqueueTests(unittest.TestCase):
             {"id": 1, "body": state, "user": {"login": "owner"}, "created_at": "2026-01-01T00:20:00Z"}]
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
+    def test_merge_queue_dequeued_notice_is_not_an_unjudged_external_review(self):
+        marker = "<!-- merge-queue-dequeued:v1 -->"
+        workflow = (ROOT / "github/merge-queue-dequeued.yml").read_text(encoding="utf-8")
+        self.assertIn(f'echo "{marker}"', workflow)  # the comment the workflow writes starts with this line
+        late = "2026-01-01T00:20:00Z"
+        notice = f"{marker}\nPR이 머지 큐에서 빠졌다. 이유: CI 실패"
+        gh = self.gh()
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 1, "body": notice, "user": {"login": "github-actions[bot]"}, "created_at": late}]
+        self.assertQueued(gh)
+        for comment in ({"body": notice, "user": {"login": "owner"}},  # not from the workflow's bot
+                        {"body": notice, "user": {"login": "coderabbitai[bot]"}},  # another bot
+                        {"body": f"새 지적\n{marker}", "user": {"login": "github-actions[bot]"}},  # not at the start
+                        {"body": f" {marker}", "user": {"login": "github-actions[bot]"}}):
+            gh = self.gh()
+            gh.extra["repos/o/r/issues/7/comments"] = [dict(comment, id=1, created_at=late)]
+            self.assertRefused(gh, "판정하지 않은 외부 리뷰")
+        gh = self.gh()  # a real late comment beside the notice still counts
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 1, "body": notice, "user": {"login": "github-actions[bot]"}, "created_at": late},
+            {"id": 2, "body": "이 줄은 틀렸다", "user": {"login": "owner"}, "created_at": late}]
+        self.assertRefused(gh, "판정하지 않은 외부 리뷰")
+
     def test_open_threads_are_listed_by_comment_id_with_the_review_report_command(self):
         gh = self.gh()
         gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}},
@@ -3244,6 +3267,20 @@ class ReviewStatusTests(unittest.TestCase):
                 self.assertIn(text, said)
             else:
                 self.assertIn("병합 준비: 예", out)
+
+    def test_review_status_and_enqueue_agree_on_the_merge_queue_dequeued_notice(self):
+        notice = "<!-- merge-queue-dequeued:v1 -->\nPR이 머지 큐에서 빠졌다."
+        enq = EnqueueTests()
+        for login, body, ready in (("github-actions[bot]", notice, True), ("owner", notice, False),
+                                   ("github-actions[bot]", "새 지적\n" + notice, False)):
+            gh = self.resolved(self.gh())
+            gh.extra["repos/o/r/issues/7/comments"] = [
+                {"id": 1, "body": body, "user": {"login": login}, "created_at": "2026-01-01T00:20:00Z"}]
+            code, out = self.status(gh)
+            enqueued, said = enq.enqueue(gh)
+            self.assertEqual(code, enqueued, (login, out, said))
+            self.assertEqual(code, 0 if ready else 1, out)
+            self.assertIn("병합 준비: 예" if ready else "판정하지 않은 외부 리뷰", out)
 
     def test_shows_each_open_thread_once_without_the_comment_text(self):
         gh = self.gh()
