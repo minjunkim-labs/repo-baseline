@@ -1956,7 +1956,7 @@ def needs_no_review(path):
 def ordinary_on(agents):
     """Did the repo opt in to the 일반 grade? agents: the base AGENTS.md bytes, or None."""
     return any(line.startswith(ORDINARY_STANDING) and STANDING_COMMAND in line
-               for line in (agents or b"").decode("utf-8", "replace").splitlines())
+               for line in (outside(agents) or b"").decode("utf-8", "replace").splitlines())
 
 
 def not_ordinary(logic, files):
@@ -3436,8 +3436,10 @@ def cmd_review_status(args):
                      f"{wait}분 안이면 기다린다. 넘도록 답이 없으면 실패로 보고 다음 순서 앱을 지금 head에 "
                      "`cross-review`로 부른다. 쓸 수 있는 앱을 다 썼을 때만 「외부 리뷰 판정」에 "
                      "「다른 회사 모델 리뷰 없음: <이유>」를 적는다. 막지 않는다")
-    if len(crossed) > 1:
-        left.append("다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(crossed.items()))
+    active_crossed = ({a: h for a, h in crossed.items() if a not in cross_failed_on(head, issue_comments, reviews)}
+                      if grade == "일반" else crossed)
+    if len(active_crossed) > 1:
+        left.append("다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: " + ", ".join(f"{app}({how})" for app, how in sorted(active_crossed.items()))
                     + ". PR마다 앱 하나만 `cross-review`로 부른다(POLICY §3)")
     if grade in FULL_REVIEW:  # POLICY §3: a reviewer of an implementer's family needs a review app or the 「없음」 line
         lines = section((pr.get("body") or "").encode("utf-8"), "Review")
@@ -3615,7 +3617,7 @@ def ordinary_problems(snap, fields, body, commits, reviews, comments):
     if fields["리뷰한 head"] != snap.head:
         why.append("리뷰 보고의 「리뷰한 head」가 지금 head가 아니다(일반 등급은 재리뷰 예외를 받지 않는다)")
     blocks, soft = findings_block(body, required=True)
-    waiting = [item for item in soft if "소유자" in item or not HANDLED.search(item.strip())]
+    waiting = [item for item in soft if not (m := HANDLED.search(item.strip())) or "소유자" in m[0]]
     if blocks or waiting:
         why.append("「남은 지적」에 처리를 적지 않았거나 소유자가 정할 항목이 있다(P2 끝에 `(처리: <Issue 번호나 넘기는 까닭>)`을 적는다)")
     families = implementation_families(commits, section(body.encode("utf-8"), "Review"))
@@ -3878,20 +3880,31 @@ def cmd_cross_review(args):
         print(f"cross-review: 달지 않는다: Bugbot은 PR 작성자가 트리거를 다는 gh 계정({login})일 때만 부른다(작성자 {pr['user']['login']})",
               file=sys.stderr)
         return 1
-    # 일반: only a review of the last head counts (ordinary_problems), so a new head may ask the same app again.
-    if found and (grade != "일반" or cross_reviews_on(head, comments, reviews)):
+    # 일반: only a review of the last head counts (ordinary_problems), so a new head may ask the same app again (max 3 rounds)
+    # or fall back if it failed on head. Claude's state comment is written by github-actions[bot], so 일반 skips claude.
+    shas = {c["sha"] for c in commits}
+    heads = cross_pr_heads(head, shas, comments)
+    pr_marks = [m for sha in heads for m in cross_marks_on(sha, comments)]
+    head_failed = cross_failed_on(head, comments, reviews, pr_marks=pr_marks)
+    head_active = {app: how for app, how in cross_reviews_on(head, comments, reviews).items()
+                   if app not in head_failed and (grade != "일반" or app != "claude")}
+    if found and (grade != "일반" or head_active):
         print("cross-review: 달지 않는다: 이 PR에 이미 다른 모델 패밀리 리뷰가 있다(PR마다 앱 하나. 앞 head에서 끝났거나 "
               "기다리는 앱도 센다. 뒤 커밋은 소유자가 diff로 본다): " + ", ".join(f"{app}({how})" for app, how in sorted(found.items())))
         return 0
-    order = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in implementers and app not in failed]
+    skip = (failed | head_failed | {"claude"}) if grade == "일반" else failed
+    order = [app for app, (f, _, _, _) in CROSS_APPS.items() if f not in implementers and app not in skip]
     if not order:
         print("cross-review: 달지 않는다: 네 앱이 모두 안 된다(구현자 패밀리 " + ", ".join(implementers) + (
-              "를 건너뛰었고, 실패한 앱: " + ", ".join(sorted(failed)) if failed else "를 건너뛰었다") + "). "
+              "를 건너뛰었고, 실패한 앱: " + ", ".join(sorted(failed | head_failed)) if (failed | head_failed) else "를 건너뛰었다") + "). "
               "「다른 회사 모델 리뷰 없음: <이유>」를 적는다", file=sys.stderr)
         return 1
     if args.app != order[0]:
         print(f"cross-review: 달지 않는다: 우선순위상 이 PR의 앱은 {order[0]}이다(순서 {' → '.join(CROSS_APPS)}, "
               "구현자 패밀리와 이 PR에서 실패한 앱은 건너뛴다, POLICY §3)", file=sys.stderr)
+        return 1
+    if grade == "일반" and sum(1 for sha in heads for app, _ in cross_marks_on(sha, comments) if app == args.app) >= 3:
+        print(f"cross-review: 달지 않는다: 일반 PR에서 같은 앱({args.app})은 최대 3라운드까지만 다시 부른다(POLICY §3)", file=sys.stderr)
         return 1
     marker = (f"<!-- baseline:cross-review head={head} app={args.app} effort={effort or '-'} "
               f"implementers={','.join(implementers)} why={json.dumps(why, ensure_ascii=False)} -->")

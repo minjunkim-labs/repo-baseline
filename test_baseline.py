@@ -3223,6 +3223,10 @@ class OrdinaryGradeTests(unittest.TestCase):
         gh.head["AGENTS.md"] += self.LINE
         gh.raw[("o/r", "AGENTS.md", HEAD)] = gh.head["AGENTS.md"]
         self.assertEqual(self.grade(gh)[0], "어려움")
+        inside = self.gh(on=False)  # a line inside the managed block does not opt in (POLICY §3)
+        inside.base["AGENTS.md"] = inside.base["AGENTS.md"].replace(b"<!-- baseline:end -->", self.LINE + b"<!-- baseline:end -->")
+        inside.raw[("o/r", "AGENTS.md", BASE)] = inside.base["AGENTS.md"]
+        self.assertEqual(self.grade(inside)[0], "어려움")
 
     def test_sensitive_instruction_large_and_unreadable_changes_stay_hard(self):
         for path in (".github/workflows/x.yml", "package.json", "sub/notes.md", "prompts/a.txt", "skills/a.py", ".hooks/pre-push"):
@@ -3244,6 +3248,9 @@ class OrdinaryGradeTests(unittest.TestCase):
         for handling in ("#12로 옮김", "넘김, 화면에 드러나지 않는다"):
             code, out = EnqueueTests.enqueue(self, self.gh(left=f"\n- [Spec] P2: src/a.py:1 이름 (처리: {handling})"))
             self.assertEqual(code, 0, out)
+        # Mentioning 소유자 in the finding text is still allowed when (처리: ...) does not defer to the owner.
+        code, out = EnqueueTests.enqueue(self, self.gh(left="\n- [Spec] P2: src/a.py:1 소유자 안내 문구 (처리: #12로 옮김)"))
+        self.assertEqual(code, 0, out)
         for login, queued in (("gemini-code-assist[bot]", 0), ("claude[bot]", 1), ("coderabbitai[bot]", 1)):  # a same-family reviewer
             gh = self.gh(model="Claude Opus 5.6")
             gh.extra["repos/o/r/pulls/7/reviews"][0]["user"]["login"] = login
@@ -3320,6 +3327,70 @@ class OrdinaryGradeTests(unittest.TestCase):
                 with mock.patch.object(b.subprocess, "run", gh.run), redirect_stdout(out), redirect_stderr(out):
                     b.main(["cross-review", PR_URL, "--app", "codex", "--why", "x", "--dry-run"])
                 self.assertEqual("달 댓글" in out.getvalue(), asks, out.getvalue())
+
+    def test_ordinary_cross_review_skips_claude_falls_back_and_caps_at_three_rounds(self):
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        from unittest import mock
+        import baseline as b
+
+        def ask(gh, app):
+            out = StringIO()
+            with mock.patch.object(b.subprocess, "run", gh.run), redirect_stdout(out), redirect_stderr(out):
+                code = b.main(["cross-review", PR_URL, "--app", app, "--why", "x", "--dry-run"])
+            return code, out.getvalue()
+
+        # Non-Anthropic implementer (openai): 일반 skips claude and picks gemini directly.
+        gh = self.gh()
+        gh.pr_commits()[0]["commit"]["message"] = "x\n\nCo-Authored-By: Codex <noreply@openai.com>"
+        gh.extra["user"] = {"login": "owner"}
+        gh.extra["repos/o/r/pulls/7/reviews"] = []
+        self.assertEqual(ask(gh, "claude")[0], 1)
+        code, out = ask(gh, "gemini")
+        self.assertEqual((code, "달 댓글" in out), (0, True), out)
+
+        # codex succeeded on an earlier head, then failed on head: falls back to gemini on head, and review-status passes.
+        old = "9" * 40
+        gh = self.gh()
+        commits = [dict(gh.pr_commits()[0], sha=old)] + gh.pr_commits()
+        gh.pr_commits = lambda: commits
+        gh.commits[old] = ["src/a.py"]
+        gh.extra["user"] = {"login": "owner"}
+        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "state": "COMMENTED",
+                                                  "commit_id": old, "submitted_at": "2026-01-01T00:05:00Z"}]
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": 5, "user": {"login": "owner"}, "author_association": "OWNER", "created_at": "2026-01-01T00:04:00Z",
+             "body": f"@codex review\n\n<!-- baseline:cross-review head={old} app=codex effort=- why=x -->"},
+            {"id": 6, "user": {"login": "owner"}, "author_association": "OWNER", "created_at": "2026-01-01T00:06:00Z",
+             "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=x -->"},
+            {"id": 7, "user": {"login": "chatgpt-codex-connector[bot]"}, "created_at": "2026-01-01T00:07:00Z",
+             "body": f'<!-- codex-review-state:v1 {{"code_review": {{"commit_sha": "{HEAD}", "status": "failed"}}}} -->'},
+        ]
+        code, out = ask(gh, "gemini")
+        self.assertEqual((code, "달 댓글" in out), (0, True), out)
+        gh.extra["repos/o/r/pulls/7/reviews"].append({"id": 8, "user": {"login": "gemini-code-assist[bot]"}, "state": "COMMENTED",
+                                                      "commit_id": HEAD, "submitted_at": "2026-01-01T00:08:00Z"})
+        code, out = ReviewStatusTests.status(self, gh)
+        self.assertEqual(code, 0, out)
+        self.assertIn("큐에 넣는 사람: 에이전트", out)
+
+        # Max 3 rounds for the same app on 일반 PRs (POLICY §3).
+        shas = ["7" * 40, "8" * 40, "9" * 40]
+        gh = self.gh()
+        head_commit = gh.pr_commits()[0]
+        commits = [dict(head_commit, sha=s) for s in shas] + [head_commit]
+        gh.pr_commits = lambda: commits
+        for s in shas:
+            gh.commits[s] = ["src/a.py"]
+        gh.extra["user"] = {"login": "owner"}
+        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": i, "user": {"login": "chatgpt-codex-connector[bot]"}, "state": "COMMENTED",
+                                                  "commit_id": s, "submitted_at": "2026-01-01T00:05:00Z"} for i, s in enumerate(shas, 10)]
+        gh.extra["repos/o/r/issues/7/comments"] = [
+            {"id": i, "user": {"login": "owner"}, "author_association": "OWNER", "created_at": "2026-01-01T00:04:00Z",
+             "body": f"@codex review\n\n<!-- baseline:cross-review head={s} app=codex effort=- why=x -->"} for i, s in enumerate(shas, 20)]
+        code, out = ask(gh, "codex")
+        self.assertEqual(code, 1, out)
+        self.assertIn("최대 3라운드", out)
 
     def test_an_older_reviewed_head_or_a_raised_grade_is_refused(self):
         self.assertEqual(EnqueueTests.enqueue(self, self.gh(reviewed="d" * 40))[0], 1)
