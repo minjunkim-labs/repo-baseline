@@ -92,7 +92,7 @@ PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge
 
 - 소비 레포는 `.github/workflows/merge-queue-dequeued.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/merge-queue-dequeued.yml .github/workflows/merge-queue-dequeued.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다.
 - 권한은 `actions: read`(실행·job 조회), `checks: read`(job의 annotation 조회), `pull-requests: write`(댓글)다. 이슈 댓글 API는 Issues 쓰기와 Pull requests 쓰기 중 하나면 되고, `contents`는 체크아웃이 없어 쓰지 않는다. 실행 조회가 실패해도 이유는 댓글로 단다. annotation 조회가 실패하면 그 job 줄만 단다.
-- 이 댓글은 `enqueue`·`review-status`가 판정하지 않은 외부 리뷰로 세지 않는다(`github-actions[bot]`이 쓰고 첫 줄이 `<!-- merge-queue-dequeued:v1 -->`일 때만이다). 그래서 PR을 큐에 다시 넣으려고 Review 칸을 다시 쓸 필요가 없다.
+- 이 댓글은 `enqueue`·`review-status`가 판정하지 않은 외부 리뷰로 세지 않는다(`github-actions[bot]`이 쓰고 첫 줄이 `<!-- merge-queue-dequeued:v1 -->`와 같을 때만이다). 그래서 PR을 큐에 다시 넣으려고 Review 칸을 다시 쓸 필요가 없다.
 - 병합으로 큐를 떠난 PR에는 댓글을 달지 않는다. GitHub은 병합할 PR도 큐에서 빼고, 이 저장소 PR #325·#334의 타임라인은 `removed_from_merge_queue` 1초 뒤에 `merged`를 적는다. 그래서 payload의 `pull_request.merged`가 아직 거짓일 수 있다. step은 PR을 5·10·15초 뒤 세 번 다시 읽어 병합됐으면 끝낸다. 진짜로 빠진 PR은 댓글이 약 30초 늦다. 읽기가 실패하면 병합되지 않은 것으로 본다(2026-12-05 타임라인으로 확인했고, workflow를 돌려 보지는 않았다).
 - 충돌로 빠진 PR에는 댓글이 없다. `pull_request` workflow는 PR에 merge conflict가 있으면 돌지 않는다([워크플로 트리거](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) `pull_request` 메모, 2026-12-05 확인).
 - 실행 찾기는 `event=merge_group` 최근 100건에서 `head_branch`가 `gh-readonly-queue/<base>/pr-<번호>-`로 시작하는 것 중 가장 늦은 group의 실행(최대 10개)이다. 한 쪽만 읽으므로 실행이 아주 많은 저장소에서는 못 찾을 수 있고, 그러면 job 목록 없이 이유만 단다.

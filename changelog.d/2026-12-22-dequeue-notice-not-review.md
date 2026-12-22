@@ -1,1 +1,1 @@
-- 소비 레포가 손으로 할 일은 없다. 큐에서 빠진 PR에 `merge-queue-dequeued.yml`이 다는 이유 댓글(`github-actions[bot]`이 쓰고 `<!-- merge-queue-dequeued:v1 -->`로 시작한다)을 `enqueue`·`review-status`가 판정하지 않은 외부 리뷰로 세지 않는다. 그래서 Review 칸을 다시 쓰지 않고도 PR을 큐에 다시 넣는다.
+- 소비 레포가 손으로 할 일은 없다. 큐에서 빠진 PR에 `merge-queue-dequeued.yml`이 다는 이유 댓글(`github-actions[bot]`이 쓰고 첫 줄이 `<!-- merge-queue-dequeued:v1 -->`와 같을 때만이다)을 `enqueue`·`review-status`가 판정하지 않은 외부 리뷰로 세지 않는다. 그래서 Review 칸을 다시 쓰지 않고도 PR을 큐에 다시 넣는다.

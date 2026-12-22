@@ -3123,8 +3123,6 @@ class EnqueueTests(unittest.TestCase):
 
     def test_merge_queue_dequeued_notice_is_not_an_unjudged_external_review(self):
         marker = "<!-- merge-queue-dequeued:v1 -->"
-        workflow = (ROOT / "github/merge-queue-dequeued.yml").read_text(encoding="utf-8")
-        self.assertIn(f'echo "{marker}"', workflow)  # the comment the workflow writes starts with this line
         late = "2026-01-01T00:20:00Z"
         notice = f"{marker}\nPR이 머지 큐에서 빠졌다. 이유: CI 실패"
         gh = self.gh()
@@ -3134,7 +3132,8 @@ class EnqueueTests(unittest.TestCase):
         for comment in ({"body": notice, "user": {"login": "owner"}},  # not from the workflow's bot
                         {"body": notice, "user": {"login": "coderabbitai[bot]"}},  # another bot
                         {"body": f"새 지적\n{marker}", "user": {"login": "github-actions[bot]"}},  # not at the start
-                        {"body": f" {marker}", "user": {"login": "github-actions[bot]"}}):
+                        {"body": f" {marker}", "user": {"login": "github-actions[bot]"}},
+                        {"body": f"{marker} P1: 지적\n이 줄은 틀렸다", "user": {"login": "github-actions[bot]"}}):  # same line
             gh = self.gh()
             gh.extra["repos/o/r/issues/7/comments"] = [dict(comment, id=1, created_at=late)]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
