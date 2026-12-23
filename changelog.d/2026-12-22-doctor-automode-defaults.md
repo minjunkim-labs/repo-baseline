@@ -1,1 +1,0 @@
-- doctor가 보여 주는 `autoMode.environment` 예시에 `"$defaults"`가 들어간다. `$defaults`가 없는 목록은 내장 항목을 대체하므로, 이전 예시를 그대로 붙여 넣었다면 `~/.claude/settings.json`의 그 목록에 `"$defaults"`를 손으로 더한다.

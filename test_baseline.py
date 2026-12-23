@@ -5973,7 +5973,13 @@ class SettingsFixTests(unittest.TestCase):
                         "gh api -X PUT agents/repos/o/r/pulls/1/agent-merge",
                         "gh api graphql -F query=@m.graphql", "gh api graphql --input body.json",
                         "gh api -F query=@m.graphql graphql", "gh api --input body.json graphql",
-                        "gh api graphql -F query='@m.graphql'", 'gh api graphql -F query="@m.graphql"'):  # no narrow v1 line
+                        "gh api graphql -F query='@m.graphql'", 'gh api graphql -F query="@m.graphql"',
+                        "gh api -F query='@m.graphql' graphql", 'gh api -F query="@m.graphql" graphql',
+                        "gh api --input body.json 'graphql'", 'gh api --input body.json "graphql"',
+                        "gh api --input body.json /graphql", "gh api --input body.json '/graphql'",
+                        'gh api --input body.json "/graphql"',
+                        "gh api --input body.json https://api.github.com/graphql",
+                        "gh api --input body.json 'https://api.github.com/graphql'"):  # no narrow v1 line
             with self.subTest(command=command):
                 self.assertEqual(self.verdict(after, command), "deny")
         for command in self.NARROW_QUIET:
