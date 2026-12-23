@@ -139,4 +139,4 @@ PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge
 | Settings → Actions → General | 외부 기여자 workflow는 모두 승인, Workflow permissions는 Read, Actions의 PR 만들기·승인은 끈다 |
 | Settings → Authentication security | 2FA 필수. 켜기 전에 2FA가 없는 외부 협력자를 본다(조직에서 빠진다) |
 
-개인 계정 저장소는 `gh api --method POST repos/<개인>/<이름>/transfer -f new_owner=<조직>`으로 옮긴다(소유자만). 옮기면 시크릿 스캔, push 보호, CodeQL default setup이 꺼지므로 `github apply`로 다시 켠다.
+개인 계정 저장소는 `gh api --method POST repos/<개인>/<이름>/transfer -f new_owner=<조직>`으로 옮긴다(소유자만). 코어 deny가 에이전트 세션에서 이 명령을 막으므로 소유자가 자기 터미널에서 돌린다. 옮기면 시크릿 스캔, push 보호, CodeQL default setup이 꺼지므로 `github apply`로 다시 켠다.
