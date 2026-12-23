@@ -5910,6 +5910,11 @@ class SettingsFixTests(unittest.TestCase):
              "gh api repos/o/r/issues/7/comments -F body=@file.md",
              "gh api -X PATCH repos/o/r/issues/7 -f state=closed"]
     DENIED = ["gh api repos/o/r/pulls/1/merge -X PUT", "gh api -X DELETE repos/o/r/issues/comments/1",
+              'gh api -X "DELETE" repos/o/r/keys/1', "gh api -X 'DELETE' repos/o/r/keys/1",
+              'gh api -X"DELETE" repos/o/r/keys/1', 'gh api repos/o/r/keys/1 -iX="delete"',
+              "gh api -X 'delete' repos/o/r/keys/1", 'gh api --method "DELETE" repos/o/r/keys/1',
+              "gh api --method='DELETE' repos/o/r/keys/1", 'gh api --method="delete" repos/o/r/keys/1',
+              "gh api repos/o/r/keys/1 --method 'delete'",
               "gh api -iX DELETE repos/o/r/issues/comments/1", "gh api repos/o/r/issues/comments/1 -iXDELETE",
               "gh api -X=DELETE repos/o/r/issues/comments/1", "gh api -X delete repos/o/r/issues/comments/1",
               "gh api --method=delete repos/o/r/issues/comments/1", "gh api --method delete repos/o/r/issues/comments/1",

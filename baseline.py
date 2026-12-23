@@ -74,6 +74,11 @@ CORE_DENY = (
     "Bash(gh api *--input* 'graphql*)", 'Bash(gh api *--input* "graphql*)',
     "Bash(gh api *--input* /graphql*)", "Bash(gh api *--input* '/graphql*)", 'Bash(gh api *--input* "/graphql*)',
     "Bash(gh api *--input*api.github.com/graphql*)",
+    # The same DELETE with the method in quotes.
+    "Bash(gh api *X*'DELETE'*)", "Bash(gh api *X*'delete'*)",
+    'Bash(gh api *X*"DELETE"*)', 'Bash(gh api *X*"delete"*)',
+    "Bash(gh api *method*'DELETE'*)", "Bash(gh api *method*'delete'*)",
+    'Bash(gh api *method*"DELETE"*)', 'Bash(gh api *method*"delete"*)',
 )
 # The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
 # v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
