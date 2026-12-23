@@ -129,7 +129,11 @@
       "Bash(gh api *--input*/transfer*)",
       "Bash(gh api *agent-merge*)",
       "Bash(gh api *graphql*query=@*)",
-      "Bash(gh api *graphql*--input*)"
+      "Bash(gh api *graphql*--input*)",
+      "Bash(gh api *query=@*graphql*)",
+      "Bash(gh api *--input* graphql*)",
+      "Bash(gh api *graphql*query='@*)",
+      "Bash(gh api *graphql*query=\"@*)"
     ]
   }
 }
