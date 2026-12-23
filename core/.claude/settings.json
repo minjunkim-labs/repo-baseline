@@ -133,7 +133,11 @@
       "Bash(gh api *query=@*graphql*)",
       "Bash(gh api *--input* graphql*)",
       "Bash(gh api *graphql*query='@*)",
-      "Bash(gh api *graphql*query=\"@*)"
+      "Bash(gh api *graphql*query=\"@*)",
+      "Bash(gh api *query='@*graphql*)",
+      "Bash(gh api *query=\"@*graphql*)",
+      "Bash(gh api *--input* 'graphql*)",
+      "Bash(gh api *--input* \"graphql*)"
     ]
   }
 }
