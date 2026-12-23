@@ -5869,6 +5869,8 @@ class SettingsFixTests(unittest.TestCase):
         "Bash(gh api */secrets*)": ["gh api -X PUT repos/o/r/actions/secrets/A -f encrypted_value=x"],
         "Bash(gh api */variables*)": ["gh api -X PATCH repos/o/r/actions/variables/A -f value=1",
                                       "gh api orgs/o/actions/variables -f name=A -f value=1",
+                                      "gh api repos/o/r/agents/variables -f name=A -f value=1",
+                                      "gh api -X PATCH orgs/o/agents/variables/A -f value=1",
                                       "gh api repos/o/r/environments/prod/variables -f name=A -f value=1"],
         "Bash(gh api */hooks*)": ["gh api repos/o/r/hooks -f name=web"],
         "Bash(gh api */keys*)": ["gh api repos/o/r/keys -f title=x -f key=y", "gh api user/keys -f title=x -f key=y"],
@@ -5881,7 +5883,7 @@ class SettingsFixTests(unittest.TestCase):
         "Bash(gh api *Repository*)": ["gh api graphql -f query='mutation{%s(input:{})}'" % name for name in (
             "createRepository", "updateRepository", "archiveRepository", "unarchiveRepository", "cloneTemplateRepository",
             "setRepositoryInteractionLimit", "deleteRepositoryCustomProperty", "dismissRepositoryVulnerabilityAlert",
-            "startRepositoryMigration", "updateTeamsRepository",
+            "startRepositoryMigration", "updateTeamsRepository", "accessUserNamespaceRepository",
             "updateOrganizationAllowPrivateRepositoryForkingSetting",
             "updateEnterpriseDefaultRepositoryPermissionSetting")],
         "Bash(gh api *BranchProtection*)": ["gh api graphql -f query='mutation{updateBranchProtectionRule(input:{})}'"],
