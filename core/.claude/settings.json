@@ -141,7 +141,15 @@
       "Bash(gh api *--input* /graphql*)",
       "Bash(gh api *--input* '/graphql*)",
       "Bash(gh api *--input* \"/graphql*)",
-      "Bash(gh api *--input*api.github.com/graphql*)"
+      "Bash(gh api *--input*api.github.com/graphql*)",
+      "Bash(gh api *X*'DELETE'*)",
+      "Bash(gh api *X*'delete'*)",
+      "Bash(gh api *X*\"DELETE\"*)",
+      "Bash(gh api *X*\"delete\"*)",
+      "Bash(gh api *method*'DELETE'*)",
+      "Bash(gh api *method*'delete'*)",
+      "Bash(gh api *method*\"DELETE\"*)",
+      "Bash(gh api *method*\"delete\"*)"
     ]
   }
 }
