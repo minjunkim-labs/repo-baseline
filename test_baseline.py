@@ -5838,7 +5838,8 @@ class ReviewReportTests(unittest.TestCase):
 @slow
 class SettingsFixTests(unittest.TestCase):
     """upgrade and fix-settings drop the v1 gh api ask lines that core deny replaces, never a deny line.
-    rule() models a Claude Code Bash rule as a glob over the whole command (`*` is any text); it is not Claude Code."""
+    rule() models a Claude Code Bash rule as a glob over the whole command (`*` is any text); it is not Claude Code.
+    Single commands only: Claude Code also splits compound commands and strips wrappers before it matches."""
     PIN = "a" * 64
     # What a v1 consumer has after merging the v2.0.0 fields into its v1 profile file (docs/releases/v2.0.0.md).
     V1_DENY = ["Read(./.env)", "Read(./.env.*)", "Read(**/.env)", "Read(**/.env.*)", "Bash(git push * main)",
@@ -5873,13 +5874,16 @@ class SettingsFixTests(unittest.TestCase):
                                       "gh api -X PATCH orgs/o/agents/variables/A -f value=1",
                                       "gh api repos/o/r/environments/prod/variables -f name=A -f value=1"],
         "Bash(gh api */hooks*)": ["gh api repos/o/r/hooks -f name=web"],
-        "Bash(gh api */keys*)": ["gh api repos/o/r/keys -f title=x -f key=y", "gh api user/keys -f title=x -f key=y"],
+        "Bash(gh api */keys*)": ["gh api repos/o/r/keys -f title=x -f key=y", "gh api user/keys -f title=x -f key=y",
+                                 "gh api -f key=y repos/o/r/keys", "gh api repos/o/r/keys --input body.json",
+                                 "gh api --input body.json repos/o/r/keys"],
         "Bash(gh api */collaborators*)": ["gh api -X PUT repos/o/r/collaborators/someone"],
         "Bash(gh api */invitations*)": ["gh api -X PATCH repos/o/r/invitations/1 -f permissions=admin",
                                         "gh api orgs/o/invitations -f email=a@example.com"],
         "Bash(gh api */actions/permissions*)": ["gh api -X PUT repos/o/r/actions/permissions -F enabled=true"],
         "Bash(gh api */environments*)": ["gh api -X PUT repos/o/r/environments/prod"],
-        "Bash(gh api */transfer*)": ["gh api repos/o/r/transfer -f new_owner=x"],
+        "Bash(gh api */transfer*)": ["gh api repos/o/r/transfer -f new_owner=x", "gh api repos/o/r/transfer --input body.json",
+                                     "gh api --input body.json repos/o/r/transfer"],
         "Bash(gh api *Repository*)": ["gh api graphql -f query='mutation{%s(input:{})}'" % name for name in (
             "createRepository", "updateRepository", "archiveRepository", "unarchiveRepository", "cloneTemplateRepository",
             "setRepositoryInteractionLimit", "deleteRepositoryCustomProperty", "dismissRepositoryVulnerabilityAlert",
@@ -5894,7 +5898,10 @@ class SettingsFixTests(unittest.TestCase):
                                        for verb in ("create", "update", "delete")],
     }
     # The narrow ask lines asked about these too. No core deny line may match them.
-    NARROW_QUIET = ["gh api 'repos/o/r/code-scanning/alerts?ref=refs/pull/1/merge'",
+    NARROW_QUIET = ["gh api repos/o/r/keys", "gh api repos/o/r/contents/src/keys/a.ts",
+                    "gh api repos/o/r/compare/main...fix/keys", "gh api repos/o/r/branches/fix/transfer-fix",
+                    "gh api repos/o/r/pulls/1/comments -f body=x -f path=src/keys/a.ts",
+                    "gh api 'repos/o/r/code-scanning/alerts?ref=refs/pull/1/merge'",
                     "gh api repos/o/r/contents/.github/workflows/merge-queue-dequeued.yml",
                     "gh api graphql -f query='{node(id:\"x\"){... on Repository{name}}}'",
                     "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){pullRequest(number:1){isCrossRepository}}}'",
@@ -5962,8 +5969,11 @@ class SettingsFixTests(unittest.TestCase):
                 with self.subTest(rule=rule, command=command):
                     self.assertTrue(self.rule(rule, command))
                     self.assertEqual(self.verdict(after, command), "deny")
-        agent_merge = "gh api graphql -f query='mutation{enablePullRequestAgentMerge(input:{})}'"
-        self.assertEqual(self.verdict(after, agent_merge), "deny")  # v1 had no line for it
+        for command in ("gh api graphql -f query='mutation{enablePullRequestAgentMerge(input:{})}'",
+                        "gh api -X PUT agents/repos/o/r/pulls/1/agent-merge",
+                        "gh api graphql -F query=@m.graphql", "gh api graphql --input body.json"):  # no narrow v1 line
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict(after, command), "deny")
         for command in self.NARROW_QUIET:
             with self.subTest(command=command):
                 self.assertEqual(self.verdict(before, command), "ask")

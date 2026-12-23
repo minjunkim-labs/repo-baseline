@@ -96,10 +96,8 @@
       "Bash(gh api *--input*.aws/*)",
       "Bash(gh api *actions/variables*)",
       "Bash(gh api */environments*)",
-      "Bash(gh api */keys*)",
       "Bash(gh api */invitations*)",
       "Bash(gh api *actions/permissions*)",
-      "Bash(gh api */transfer*)",
       "Bash(gh api */merges*)",
       "Bash(gh api */merge-upstream*)",
       "Bash(gh api *BranchProtectionRule*)",
@@ -121,7 +119,17 @@
       "Bash(gh api *updateOrganization*)",
       "Bash(gh api *updateEnterprise*)",
       "Bash(gh api *agents/variables*)",
-      "Bash(gh api *accessUserNamespaceRepository*)"
+      "Bash(gh api *accessUserNamespaceRepository*)",
+      "Bash(gh api */keys*key=*)",
+      "Bash(gh api *key=*/keys*)",
+      "Bash(gh api */keys*--input*)",
+      "Bash(gh api *--input*/keys*)",
+      "Bash(gh api *new_owner*)",
+      "Bash(gh api */transfer*--input*)",
+      "Bash(gh api *--input*/transfer*)",
+      "Bash(gh api *agent-merge*)",
+      "Bash(gh api *graphql*query=@*)",
+      "Bash(gh api *graphql*--input*)"
     ]
   }
 }
