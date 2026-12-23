@@ -117,7 +117,9 @@
       "Bash(gh api *createEnvironment*)",
       "Bash(gh api *updateEnvironment*)",
       "Bash(gh api *deleteEnvironment*)",
-      "Bash(gh api *enablePullRequestAgentMerge*)"
+      "Bash(gh api *enablePullRequestAgentMerge*)",
+      "Bash(gh api *updateOrganization*)",
+      "Bash(gh api *updateEnterprise*)"
     ]
   }
 }

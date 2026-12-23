@@ -59,6 +59,7 @@ CORE_DENY = (
     "Bash(gh api *dismissRepositoryVulnerabilityAlert*)", "Bash(gh api *RepositoryMigration*)",
     "Bash(gh api *updateTeamsRepository*)", "Bash(gh api *createEnvironment*)", "Bash(gh api *updateEnvironment*)",
     "Bash(gh api *deleteEnvironment*)", "Bash(gh api *enablePullRequestAgentMerge*)",
+    "Bash(gh api *updateOrganization*)", "Bash(gh api *updateEnterprise*)",
 )
 # The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
 # v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
@@ -66,7 +67,7 @@ CORE_DENY = (
 # or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with CORE_DENY, which
 # denies the merges, DELETE, repository settings writes and secret files they asked about. Not denied:
 # disablePullRequestAutoMerge, which can be undone, and a few GraphQL mutations *Repository* and *Environment* also
-# matched (enterprise and organization settings, project links, environment order). Other ask lines are left.
+# matched (project links, environment order, custom property promotion). Other ask lines are left.
 OLD_ASK = (
     "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
     "Bash(gh api *--input*)",

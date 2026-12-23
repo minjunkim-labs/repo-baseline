@@ -5881,7 +5881,9 @@ class SettingsFixTests(unittest.TestCase):
         "Bash(gh api *Repository*)": ["gh api graphql -f query='mutation{%s(input:{})}'" % name for name in (
             "createRepository", "updateRepository", "archiveRepository", "unarchiveRepository", "cloneTemplateRepository",
             "setRepositoryInteractionLimit", "deleteRepositoryCustomProperty", "dismissRepositoryVulnerabilityAlert",
-            "startRepositoryMigration", "updateTeamsRepository")],
+            "startRepositoryMigration", "updateTeamsRepository",
+            "updateOrganizationAllowPrivateRepositoryForkingSetting",
+            "updateEnterpriseDefaultRepositoryPermissionSetting")],
         "Bash(gh api *BranchProtection*)": ["gh api graphql -f query='mutation{updateBranchProtectionRule(input:{})}'"],
         "Bash(gh api *Ruleset*)": ["gh api graphql -f query='mutation{createRepositoryRuleset(input:{})}'",
                                    "gh api graphql -f query='mutation{deleteRepositoryRuleset(input:{})}'"],
