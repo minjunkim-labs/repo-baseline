@@ -47,15 +47,34 @@ CORE_DENY = (
     "Bash(gh api *--input*.env*)", "Bash(gh api *--input*.pem*)", "Bash(gh api *--input*.key*)",
     "Bash(gh api *--input*.p12*)", "Bash(gh api *--input*.ssh/*)",
     "Bash(gh api *--input*.aws/*)",
+    # Repository writes the narrow lines of OLD_ASK asked about: REST paths, then GraphQL mutation names (schema of
+    # 2026-12-23; no v1 line matched enablePullRequestAgentMerge). Broader words (/merge,
+    # Repository, Environment) also match reads such as ?ref=refs/pull/1/merge, "... on Repository" and isCrossRepository.
+    "Bash(gh api *actions/variables*)", "Bash(gh api */environments*)", "Bash(gh api */keys*)",
+    "Bash(gh api */invitations*)", "Bash(gh api *actions/permissions*)", "Bash(gh api */transfer*)",
+    "Bash(gh api */merges*)", "Bash(gh api */merge-upstream*)", "Bash(gh api *BranchProtectionRule*)",
+    "Bash(gh api *RepositoryRuleset*)", "Bash(gh api *mergeBranch*)", "Bash(gh api *createRepository*)",
+    "Bash(gh api *updateRepository*)", "Bash(gh api *archiveRepository*)", "Bash(gh api *cloneTemplateRepository*)",
+    "Bash(gh api *setRepository*)", "Bash(gh api *deleteRepository*)",
+    "Bash(gh api *dismissRepositoryVulnerabilityAlert*)", "Bash(gh api *RepositoryMigration*)",
+    "Bash(gh api *updateTeamsRepository*)", "Bash(gh api *createEnvironment*)", "Bash(gh api *updateEnvironment*)",
+    "Bash(gh api *deleteEnvironment*)", "Bash(gh api *enablePullRequestAgentMerge*)",
 )
-# Five lines of the v1 profile's ask list (removed in #256) that match every `gh api` write: an issue comment
-# (`-F body=@file`), closing an issue (`-X PATCH`). A consumer that merged the v2 fields into its v1 settings.json
-# kept them. upgrade and fix-settings drop them only together with CORE_DENY,
-# which denies the merges, DELETE, settings writes and secret files they also asked about. The narrower v1 ask lines
-# (variables, keys, environments, ...) are left: they do not fire on issue and comment writes.
+# The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
+# v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
+# every `gh api` write: an issue comment (`-F body=@file`), closing an issue (`-X PATCH`). The other 16 name a path
+# or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with CORE_DENY, which
+# denies the merges, DELETE, repository settings writes and secret files they asked about. Not denied:
+# disablePullRequestAutoMerge, which can be undone, and a few GraphQL mutations *Repository* and *Environment* also
+# matched (enterprise and organization settings, project links, environment order). Other ask lines are left.
 OLD_ASK = (
     "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
     "Bash(gh api *--input*)",
+    "Bash(gh api *PullRequestAutoMerge*)", "Bash(gh api */merge*)", "Bash(gh api */secrets*)",
+    "Bash(gh api */variables*)", "Bash(gh api */hooks*)", "Bash(gh api */keys*)", "Bash(gh api */collaborators*)",
+    "Bash(gh api */invitations*)", "Bash(gh api */actions/permissions*)", "Bash(gh api */environments*)",
+    "Bash(gh api */transfer*)", "Bash(gh api *Repository*)", "Bash(gh api *BranchProtection*)",
+    "Bash(gh api *Ruleset*)", "Bash(gh api *mergeBranch*)", "Bash(gh api *Environment*)",
 )
 # The hashes of this version. check trusts these, not only baseline.json, so editing a managed
 # file together with baseline.json still fails. test_baseline.py keeps them equal to core/.
@@ -2301,7 +2320,7 @@ def settings_problems(root):
     problems = []
     left = [rule for rule in ask if rule in OLD_ASK]
     if left:
-        problems.append(f"{rel}: v1 ask 줄이 남아 gh api 쓰기마다 확인을 묻는다: {', '.join(left)}. {fix}")
+        problems.append(f"{rel}: v1 ask 줄이 남아 여기에 걸리는 gh api 명령마다 확인을 묻는다: {', '.join(left)}. {fix}")
     missing = [rule for rule in CORE_DENY if rule not in deny]
     if missing:
         problems.append(f"{rel}: 코어 deny 줄이 없다: {', '.join(missing)}. {fix}")

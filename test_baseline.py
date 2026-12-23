@@ -2351,13 +2351,13 @@ class UpgradeTests(unittest.TestCase):
         extra.parent.mkdir(parents=True, exist_ok=True)
         extra.write_bytes(b"local\n")
         settings = (b'{"args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
-                    b'"Bash(gh api */variables*)"], "deny": ["Bash(git push)"]}}\n')  # v1 leftovers
+                    b'"Bash(gh api */variables*)", "Bash(npm publish *)"], "deny": ["Bash(git push)"]}}\n')  # v1 leftovers and a project rule
         (self.repo / ".claude/settings.json").write_bytes(settings)
         code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)
         rules = json.loads((self.repo / ".claude/settings.json").read_bytes())["permissions"]
         self.assertEqual((rules["ask"], rules["deny"]),
-                         (["Bash(gh api */variables*)"], ["Bash(git push)"] + list(self.b.CORE_DENY)))
+                         (["Bash(npm publish *)"], ["Bash(git push)"] + list(self.b.CORE_DENY)))
         agents = (self.repo / "AGENTS.md").read_bytes()
         self.assertIn("# 내 앱".encode(), agents)
         self.assertEqual(self.b.digest(agents, "block_sha256"), self.after_managed["AGENTS.md"]["block_sha256"])
@@ -5837,7 +5837,7 @@ class ReviewReportTests(unittest.TestCase):
 
 @slow
 class SettingsFixTests(unittest.TestCase):
-    """upgrade and fix-settings drop the v1 ask lines that fire on every gh api write, never a deny line.
+    """upgrade and fix-settings drop the v1 gh api ask lines that core deny replaces, never a deny line.
     rule() models a Claude Code Bash rule as a glob over the whole command (`*` is any text); it is not Claude Code."""
     PIN = "a" * 64
     # What a v1 consumer has after merging the v2.0.0 fields into its v1 profile file (docs/releases/v2.0.0.md).
@@ -5852,8 +5852,49 @@ class SettingsFixTests(unittest.TestCase):
               "Bash(gh api */actions/permissions*)", "Bash(gh api */environments*)", "Bash(gh api */transfer*)",
               "Bash(gh api *Repository*)", "Bash(gh api *BranchProtection*)", "Bash(gh api *Ruleset*)",
               "Bash(gh api *mergeBranch*)", "Bash(gh api *Environment*)", "Bash(npm publish *)"]
-    FIVE = ("Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
-            "Bash(gh api *--input*)")
+    DROPPED = ("Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
+               "Bash(gh api *--input*)", "Bash(gh api *PullRequestAutoMerge*)", "Bash(gh api */merge*)",
+               "Bash(gh api */secrets*)", "Bash(gh api */variables*)", "Bash(gh api */hooks*)", "Bash(gh api */keys*)",
+               "Bash(gh api */collaborators*)", "Bash(gh api */invitations*)", "Bash(gh api */actions/permissions*)",
+               "Bash(gh api */environments*)", "Bash(gh api */transfer*)", "Bash(gh api *Repository*)",
+               "Bash(gh api *BranchProtection*)", "Bash(gh api *Ruleset*)", "Bash(gh api *mergeBranch*)",
+               "Bash(gh api *Environment*)")
+    KEPT = ["Bash(gh pr merge *)", "Bash(gh pr merge)", "Bash(gh api *enqueuePullRequest*)",
+            "Bash(gh api *mergePullRequest*)", "Bash(npm publish *)"]
+    # A write each narrow ask line asked about. Each is denied now.
+    NARROW_WRITES = {
+        "Bash(gh api *PullRequestAutoMerge*)": ["gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{})}'"],
+        "Bash(gh api */merge*)": ["gh api repos/o/r/pulls/1/merge -X PUT", "gh api repos/o/r/merges -f base=main -f head=x",
+                                  "gh api repos/o/r/merge-upstream -f branch=main"],
+        "Bash(gh api */secrets*)": ["gh api -X PUT repos/o/r/actions/secrets/A -f encrypted_value=x"],
+        "Bash(gh api */variables*)": ["gh api -X PATCH repos/o/r/actions/variables/A -f value=1",
+                                      "gh api orgs/o/actions/variables -f name=A -f value=1",
+                                      "gh api repos/o/r/environments/prod/variables -f name=A -f value=1"],
+        "Bash(gh api */hooks*)": ["gh api repos/o/r/hooks -f name=web"],
+        "Bash(gh api */keys*)": ["gh api repos/o/r/keys -f title=x -f key=y", "gh api user/keys -f title=x -f key=y"],
+        "Bash(gh api */collaborators*)": ["gh api -X PUT repos/o/r/collaborators/someone"],
+        "Bash(gh api */invitations*)": ["gh api -X PATCH repos/o/r/invitations/1 -f permissions=admin",
+                                        "gh api orgs/o/invitations -f email=a@example.com"],
+        "Bash(gh api */actions/permissions*)": ["gh api -X PUT repos/o/r/actions/permissions -F enabled=true"],
+        "Bash(gh api */environments*)": ["gh api -X PUT repos/o/r/environments/prod"],
+        "Bash(gh api */transfer*)": ["gh api repos/o/r/transfer -f new_owner=x"],
+        "Bash(gh api *Repository*)": ["gh api graphql -f query='mutation{%s(input:{})}'" % name for name in (
+            "createRepository", "updateRepository", "archiveRepository", "unarchiveRepository", "cloneTemplateRepository",
+            "setRepositoryInteractionLimit", "deleteRepositoryCustomProperty", "dismissRepositoryVulnerabilityAlert",
+            "startRepositoryMigration", "updateTeamsRepository")],
+        "Bash(gh api *BranchProtection*)": ["gh api graphql -f query='mutation{updateBranchProtectionRule(input:{})}'"],
+        "Bash(gh api *Ruleset*)": ["gh api graphql -f query='mutation{createRepositoryRuleset(input:{})}'",
+                                   "gh api graphql -f query='mutation{deleteRepositoryRuleset(input:{})}'"],
+        "Bash(gh api *mergeBranch*)": ["gh api graphql -f query='mutation{mergeBranch(input:{})}'"],
+        "Bash(gh api *Environment*)": ["gh api graphql -f query='mutation{%sEnvironment(input:{})}'" % verb
+                                       for verb in ("create", "update", "delete")],
+    }
+    # The narrow ask lines asked about these too. No core deny line may match them.
+    NARROW_QUIET = ["gh api 'repos/o/r/code-scanning/alerts?ref=refs/pull/1/merge'",
+                    "gh api repos/o/r/contents/.github/workflows/merge-queue-dequeued.yml",
+                    "gh api graphql -f query='{node(id:\"x\"){... on Repository{name}}}'",
+                    "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){pullRequest(number:1){isCrossRepository}}}'",
+                    "gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{})}'"]  # reversible write
     QUIET = ["gh api repos/o/r/issues -X POST -F body=@file.md",
              "gh api repos/o/r/issues/7/comments -F body=@file.md",
              "gh api -X PATCH repos/o/r/issues/7 -f state=closed"]
@@ -5892,7 +5933,7 @@ class SettingsFixTests(unittest.TestCase):
     def test_core_deny_is_core_settings(self):
         core = json.loads((ROOT / "core/.claude/settings.json").read_text(encoding="utf-8"))
         self.assertEqual(core["permissions"]["deny"], list(self.b.CORE_DENY))
-        self.assertEqual(self.b.OLD_ASK, self.FIVE)  # only these go; a sixth needs its own review
+        self.assertEqual(self.b.OLD_ASK, self.DROPPED)  # only these go; another line needs its own review
 
     def test_v1_leftovers_ask_on_every_write_and_the_fix_stops_only_that(self):
         before = self.v1()
@@ -5903,11 +5944,26 @@ class SettingsFixTests(unittest.TestCase):
             self.assertEqual(self.verdict(after, command), "평소 흐름", command)
         for command in self.DENIED:
             self.assertEqual(self.verdict(after, command), "deny", command)
-        # Narrow v1 asks stay; another repo's write gets no rule and goes to the mode, as in a v2 consumer.
-        self.assertEqual(self.verdict(after, "gh api -X PUT repos/o/r/actions/variables/A -f value=1"), "ask")
+        # Another repo's write gets no rule and goes to the mode, as in a v2 consumer.
         self.assertEqual(self.verdict(after, "gh api repos/other/repo/issues -X POST -f title=x"), "평소 흐름")
         core = json.loads((ROOT / "core/.claude/settings.json").read_text(encoding="utf-8"))
         self.assertEqual(self.verdict(core, "gh api repos/other/repo/issues -X POST -f title=x"), "평소 흐름")
+
+    def test_core_deny_replaces_each_narrow_v1_ask_and_leaves_reads_alone(self):
+        before = self.v1()
+        after = json.loads(self.b.settings_fix(self.b.dump_json(before), self.PIN, self.b.CORE_DENY))
+        self.assertEqual(list(self.NARROW_WRITES), list(self.DROPPED[5:]))
+        for rule, commands in self.NARROW_WRITES.items():
+            for command in commands:
+                with self.subTest(rule=rule, command=command):
+                    self.assertTrue(self.rule(rule, command))
+                    self.assertEqual(self.verdict(after, command), "deny")
+        agent_merge = "gh api graphql -f query='mutation{enablePullRequestAgentMerge(input:{})}'"
+        self.assertEqual(self.verdict(after, agent_merge), "deny")  # v1 had no line for it
+        for command in self.NARROW_QUIET:
+            with self.subTest(command=command):
+                self.assertEqual(self.verdict(before, command), "ask")
+                self.assertEqual(self.verdict(after, command), "평소 흐름")
 
     def test_fix_keeps_every_deny_and_project_rule_and_pins_the_hook(self):
         before = self.v1()
@@ -5915,8 +5971,7 @@ class SettingsFixTests(unittest.TestCase):
         rules = after["permissions"]
         self.assertEqual(rules["deny"][:len(self.V1_DENY)], self.V1_DENY)  # never fewer, old order first
         self.assertLessEqual(set(self.b.CORE_DENY), set(rules["deny"]))
-        self.assertEqual(rules["ask"], [r for r in self.V1_ASK if r not in self.FIVE])  # the rest, in order
-        self.assertIn("Bash(npm publish *)", rules["ask"])
+        self.assertEqual(rules["ask"], self.KEPT)  # the rest, the project's own line too, in order
         self.assertEqual(rules["allow"], ["Bash(npm test)"])
         self.assertEqual(after["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
 
