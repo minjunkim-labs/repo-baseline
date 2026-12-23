@@ -8,7 +8,7 @@
               "-I",
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py",
               "--sha256",
-              "2e155e39d5fc7d7e3139efbeb4f17ed00a61907b6925718d560941a1de7c3f88",
+              "34ac354a23c46fcfe2166b310b2851b24049d132e0a5cda6a0d39dfda1a852e5",
               "--repo",
               "minjunkim-labs/repo-baseline"
             ],
@@ -139,7 +139,11 @@
       "Bash(gh api *query='@*graphql*)",
       "Bash(gh api *query=\"@*graphql*)",
       "Bash(gh api *--input* 'graphql*)",
-      "Bash(gh api *--input* \"graphql*)"
+      "Bash(gh api *--input* \"graphql*)",
+      "Bash(gh api *--input* /graphql*)",
+      "Bash(gh api *--input* '/graphql*)",
+      "Bash(gh api *--input* \"/graphql*)",
+      "Bash(gh api *--input*api.github.com/graphql*)"
     ]
   }
 }
