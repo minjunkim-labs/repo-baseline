@@ -24,7 +24,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-VERSION = "2.14.0"
+VERSION = "2.14.1"
 START, END = b"<!-- baseline:start -->\n", b"<!-- baseline:end -->\n"
 ENV_IGNORE = (".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12")  # the v1 core gitignore had the same
 ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
@@ -47,15 +47,47 @@ CORE_DENY = (
     "Bash(gh api *--input*.env*)", "Bash(gh api *--input*.pem*)", "Bash(gh api *--input*.key*)",
     "Bash(gh api *--input*.p12*)", "Bash(gh api *--input*.ssh/*)",
     "Bash(gh api *--input*.aws/*)",
+    # Repository writes the narrow lines of OLD_ASK asked about: REST paths, then GraphQL mutation names (schema of
+    # 2026-12-23; no v1 line matched enablePullRequestAgentMerge). Broader words (/merge,
+    # Repository, Environment) also match reads such as ?ref=refs/pull/1/merge, "... on Repository" and isCrossRepository.
+    # updateOrganization and updateEnterprise are wider than the v1 lines on purpose: every such name is a settings write.
+    "Bash(gh api *actions/variables*)", "Bash(gh api */environments*)",
+    "Bash(gh api */invitations*)", "Bash(gh api *actions/permissions*)",
+    "Bash(gh api */merges*)", "Bash(gh api */merge-upstream*)", "Bash(gh api *BranchProtectionRule*)",
+    "Bash(gh api *RepositoryRuleset*)", "Bash(gh api *mergeBranch*)", "Bash(gh api *createRepository*)",
+    "Bash(gh api *updateRepository*)", "Bash(gh api *archiveRepository*)", "Bash(gh api *cloneTemplateRepository*)",
+    "Bash(gh api *setRepository*)", "Bash(gh api *deleteRepository*)",
+    "Bash(gh api *dismissRepositoryVulnerabilityAlert*)", "Bash(gh api *RepositoryMigration*)",
+    "Bash(gh api *updateTeamsRepository*)", "Bash(gh api *createEnvironment*)", "Bash(gh api *updateEnvironment*)",
+    "Bash(gh api *deleteEnvironment*)", "Bash(gh api *enablePullRequestAgentMerge*)",
+    "Bash(gh api *updateOrganization*)", "Bash(gh api *updateEnterprise*)",
+    "Bash(gh api *agents/variables*)", "Bash(gh api *accessUserNamespaceRepository*)",
+    # Keys and transfers by a field only their writes have: /keys and /transfer alone also match file and branch names.
+    "Bash(gh api */keys*key=*)", "Bash(gh api *key=*/keys*)", "Bash(gh api */keys*--input*)",
+    "Bash(gh api *--input*/keys*)", "Bash(gh api *new_owner*)", "Bash(gh api */transfer*--input*)",
+    "Bash(gh api *--input*/transfer*)", "Bash(gh api *agent-merge*)",
+    # A query read from a file hides the mutation name from every line above.
+    "Bash(gh api *graphql*query=@*)", "Bash(gh api *graphql*--input*)",
+    "Bash(gh api *query=@*graphql*)", "Bash(gh api *--input* graphql*)",
+    "Bash(gh api *graphql*query='@*)", 'Bash(gh api *graphql*query="@*)',
 )
-# Five lines of the v1 profile's ask list (removed in #256) that match every `gh api` write: an issue comment
-# (`-F body=@file`), closing an issue (`-X PATCH`). A consumer that merged the v2 fields into its v1 settings.json
-# kept them. upgrade and fix-settings drop them only together with CORE_DENY,
-# which denies the merges, DELETE, settings writes and secret files they also asked about. The narrower v1 ask lines
-# (variables, keys, environments, ...) are left: they do not fire on issue and comment writes.
+# The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
+# v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
+# every `gh api` write: an issue comment (`-F body=@file`), closing an issue (`-X PATCH`). The other 16 name a path
+# or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with CORE_DENY, which
+# denies the merges, DELETE, secret files and most of the settings writes they asked about. Not denied: a REST PATCH of
+# the repository or organization itself (repos/o/r -f visibility=public), which only the first five matched;
+# disablePullRequestAutoMerge, which can be undone; and a few GraphQL mutations *Repository* and *Environment* also
+# matched (project links, environment order, custom property promotion). A rule sees only the text of the command.
+# Other ask lines are left.
 OLD_ASK = (
     "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
     "Bash(gh api *--input*)",
+    "Bash(gh api *PullRequestAutoMerge*)", "Bash(gh api */merge*)", "Bash(gh api */secrets*)",
+    "Bash(gh api */variables*)", "Bash(gh api */hooks*)", "Bash(gh api */keys*)", "Bash(gh api */collaborators*)",
+    "Bash(gh api */invitations*)", "Bash(gh api */actions/permissions*)", "Bash(gh api */environments*)",
+    "Bash(gh api */transfer*)", "Bash(gh api *Repository*)", "Bash(gh api *BranchProtection*)",
+    "Bash(gh api *Ruleset*)", "Bash(gh api *mergeBranch*)", "Bash(gh api *Environment*)",
 )
 # The hashes of this version. check trusts these, not only baseline.json, so editing a managed
 # file together with baseline.json still fails. test_baseline.py keeps them equal to core/.
@@ -885,7 +917,7 @@ WORKFLOWS = {
     ".github/workflows/ci.yml": "c38fcd970d47fa11437a188dabaf49298f56adcd21aeb57e1b2b5f34a98fa381",
     ".github/workflows/claude-review.yml": "6b8bff12dae8e860f97b7cbd6c986dddf67b7b4d7252cf7eb9166079d4bdf23d",
     ".github/workflows/enqueue.yml": "57ee176b7a481d985763e1ada9f423650a4ee0d15227eacf6f43aaf087ce8818",
-    ".github/workflows/merge-queue-dequeued.yml": "23ddfd21c213159c134467d4e64aa4df33203cf62e2a9f34347e581df6ebc096",
+    ".github/workflows/merge-queue-dequeued.yml": "a82c84646edf1a13eefaa48778d91090a96e3eae4a8a4866d72c85e6fd9b0ce6",
 }
 SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.
@@ -2301,7 +2333,7 @@ def settings_problems(root):
     problems = []
     left = [rule for rule in ask if rule in OLD_ASK]
     if left:
-        problems.append(f"{rel}: v1 ask 줄이 남아 gh api 쓰기마다 확인을 묻는다: {', '.join(left)}. {fix}")
+        problems.append(f"{rel}: v1 ask 줄이 남아 여기에 걸리는 gh api 명령마다 확인을 묻는다: {', '.join(left)}. {fix}")
     missing = [rule for rule in CORE_DENY if rule not in deny]
     if missing:
         problems.append(f"{rel}: 코어 deny 줄이 없다: {', '.join(missing)}. {fix}")
@@ -5185,7 +5217,10 @@ def doctor_problems(facts):
     org = facts.get("org") if isinstance(facts.get("org"), str) else None
     environment = facts.get("environment") if isinstance(facts.get("environment"), list) else []
     if org and not facts.get("settings_unreadable") and not org_allowed(org, environment):
-        snippet = json.dumps({"autoMode": {"environment": [f"github.com/{org}"]}}, ensure_ascii=False, separators=(", ", ": "))
+        # A list without the literal "$defaults" replaces the built-in entries, so the example keeps them
+        # (code.claude.com auto-mode-config, 2026-12-22).
+        entries = ["$defaults", f"Source control: github.com/{org} and all repos under it"]
+        snippet = json.dumps({"autoMode": {"environment": entries}}, ensure_ascii=False, separators=(", ", ": "))
         problems.append(f"doctor: autoMode.environment에 조직 {org}이 없다. 사용자 설정에만 넣는다. 자동으로 쓰지 않는다\n"
                         f"doctor: 고치는 명령: {snippet}")
     if facts.get("mise_unreadable"):
