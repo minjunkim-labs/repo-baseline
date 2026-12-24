@@ -3938,8 +3938,8 @@ def exception_problems(snap, text, given, kind):
     for typed, reason in given.items():
         hits = [sha for sha in commits if sha.startswith(typed)]
         if len(hits) != 1:
-            problems.append(f"--exception {typed}는 리뷰한 head 뒤 커밋이 아니다" if not hits else
-                            f"--exception {typed}가 리뷰한 head 뒤 커밋 {len(hits)}개와 겹친다. 더 긴 SHA를 준다")
+            problems.append(f"--exception {typed}는 리뷰나 보안 리뷰가 본 head 뒤 커밋이 아니다" if not hits else
+                            f"--exception {typed}가 리뷰나 보안 리뷰가 본 head 뒤 커밋 {len(hits)}개와 겹친다. 더 긴 SHA를 준다")
         elif hits[0] in resolved:
             problems.append(f"--exception으로 커밋 {hits[0][:7]}를 두 번 줬다")
         else:
@@ -3947,7 +3947,7 @@ def exception_problems(snap, text, given, kind):
     written = excepted(commits, exception_reasons(section(("## Review\n" + text).encode("utf-8"), "Review")))
     missing = [sha[:7] for sha in commits if sha not in resolved and sha not in written]
     if missing:
-        problems.append("리뷰한 head 뒤 커밋마다 까닭이 있어야 한다. 빠진 커밋: " + ", ".join(missing))
+        problems.append("리뷰나 보안 리뷰가 본 head 뒤 커밋마다 까닭이 있어야 한다. 빠진 커밋: " + ", ".join(missing))
     return problems, resolved
 
 

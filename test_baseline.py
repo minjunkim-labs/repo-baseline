@@ -4602,8 +4602,8 @@ class ReviewReportTests(unittest.TestCase):
         other, twin = "e" * 40, HEAD[:7] + "0" * 33  # twin: a different commit with the same first 7 characters
         for gh, given, reason in (
                 (self.hard(commits=(other, HEAD)), [f"{HEAD[:7]}=문서"], f"빠진 커밋: {other[:7]}"),
-                (self.hard(), [f"{other[:7]}=문서", f"{HEAD[:7]}=문서"], f"--exception {other[:7]}는 리뷰한 head 뒤 커밋이 아니다"),
-                (self.hard(), [f"{twin}=문서"], f"--exception {twin}는 리뷰한 head 뒤 커밋이 아니다"),
+                (self.hard(), [f"{other[:7]}=문서", f"{HEAD[:7]}=문서"], f"--exception {other[:7]}는 리뷰나 보안 리뷰가 본 head 뒤 커밋이 아니다"),
+                (self.hard(), [f"{twin}=문서"], f"--exception {twin}는 리뷰나 보안 리뷰가 본 head 뒤 커밋이 아니다"),
                 (self.hard(commits=(twin, HEAD)), [f"{HEAD[:7]}=문서"], "커밋 2개와 겹친다"),
                 (self.hard(grade="자동 병합"), [f"{HEAD[:7]}=문서"], "소유자 병합 PR만"),
                 (self.hard(status="diverged"), [f"{HEAD[:7]}=문서"], "조상이 아니다")):
