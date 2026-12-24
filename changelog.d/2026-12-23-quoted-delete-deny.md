@@ -1,1 +1,0 @@
-- 코어 deny가 메서드를 따옴표로 감싼 `gh api` 삭제(`-X "DELETE"`, `--method 'delete'` 등)도 막는다(새 8줄). 손으로 옮길 일은 없다. `upgrade`가 더한다.

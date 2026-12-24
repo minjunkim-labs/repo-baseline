@@ -104,7 +104,7 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 
 ### 외부 리뷰 입력(선택): open-code-review
 
-필수가 아니다. 등급, `enqueue`, `review-report`는 그대로이고 `ocr`이 없어도 흐름은 막히지 않는다. 소유자 병합 PR에 관점을 더하고 싶을 때 소유자나 구현 세션이 부를 수 있다. POLICY §3의 리뷰를 대신하지 않는다.
+필수가 아니다. 등급, `enqueue`, `review-report`는 그대로이고 `ocr`이 없어도 흐름은 막히지 않는다. 소유자가 이름을 대어 시킬 때만 부른다. 에이전트가 먼저 부르거나 권하지 않는다. POLICY §3의 리뷰를 대신하지 않는다.
 
 - 설치: `npm install -g @alibaba-group/open-code-review`(Git 2.41 이상 필요).
 - 기본은 delegate 모드다. `ocr delegate preview`·`ocr delegate rule`이 대상 파일과 규칙을 고르고 호스트 에이전트가 리뷰하므로 OCR 모델 키가 필요 없다(호스트 에이전트의 인증과 사용량은 그대로 든다). native 모드(`ocr review`)는 OCR 자체 모델 설정에 키가 필요하므로 소유자 기기에서만 쓴다(POLICY §7).

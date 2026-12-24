@@ -38,7 +38,7 @@ _피할 말_: 난이도, 레벨, 리뷰 등급
 
 **자동 병합**:
 에이전트가 `enqueue`로 머지 큐에 넣는 등급이다. 필수 CI와 큐는 그대로 거친다.
-_피할 말_: auto-merge(GitHub의 다른 기능이고 쓰지 않는다)
+_피할 말_: auto-merge(GitHub의 다른 기능이다. 에이전트는 쓰지 않고, 예외는 POLICY §5의 「Merge when ready」뿐이다)
 
 **소유자 병합**:
 소유자가 diff를 읽고 GitHub 화면에서 머지 큐에 넣는 등급이다. `enqueue`는 늘 거부한다.
