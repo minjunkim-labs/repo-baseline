@@ -4,7 +4,7 @@
 
 | 무엇 | 어디 |
 | --- | --- |
-| CI | [ci.yml](ci.yml)을 `.github/workflows/ci.yml`로 복사한다. 고칠 칸이 없다. ubuntu·macOS가 `.mise.toml`의 같은 판으로 돌고(큐의 `merge_group` 실행은 ubuntu만 돈다), `ci` job이 결과를 모은다 |
+| CI | [ci.yml](ci.yml)을 `.github/workflows/ci.yml`로 복사한다. PR과 큐(`merge_group`)는 ubuntu만, `main` push는 ubuntu·macOS가 `.mise.toml`의 같은 판으로 돌고, `ci` job이 결과를 모은다. macOS에서 돌거나 배포하는 제품이면 `matrix.os`의 조건을 바꿔 PR에서도 macOS를 돌린다. 그 밖에는 고칠 칸이 없다 |
 | 클라우드의 큐 넣기 | [enqueue.yml](enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다. 아래 「클라우드에서 큐에 넣기」 |
 | 저장소 설정·상태 라벨 | `.baseline/baseline.py github plan`과 `github apply`. 공통값은 `baseline.py`의 `GITHUB_SETTINGS`·`LABELS`에 있다 |
 | Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다. 복사한 workflow만 쓰는 action(`actions/create-github-app-token`)은 `ignore`로 뺀다. 그 action은 이 저장소에서만 올리고 `upgrade`로 받는다 |
@@ -129,7 +129,7 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 
 권한은 `actions: write`(실행·job 조회, 다시 돌리기), `checks: read`(annotation 조회), `contents: read`(기본 브랜치의 head 조회), `pull-requests: read`(열린 PR의 head 조회)다. 체크아웃도 PR 코드 실행도 없다. 이벤트 값은 `env:`로만 셸에 넘기고, PR 작성자가 정하는 브랜치 이름은 `gh api`의 필드로만 보낸다.
 
-변경과 무관한 플랫폼 job을 건너뛰는 일은 프로젝트의 CI가 정한다. 공통 [ci.yml](ci.yml)은 건너뛰지 않는다. 건너뛸 때는 아래를 지킨다.
+변경과 무관한 플랫폼 job을 건너뛰는 일은 프로젝트의 CI가 정한다. 공통 [ci.yml](ci.yml)은 macOS를 `main` push에서만 돌리고, 바뀐 파일을 보고 고르지는 않는다. 건너뛸 때는 아래를 지킨다.
 
 - 바뀐 파일이 모두 그 플랫폼 job이 읽지 않는 파일일 때만 건너뛴다. 모르는 경로가 있거나 변경 목록을 읽지 못하면 돌린다. 경로 목록은 그 프로젝트가 정한다.
 - 결과를 모으는 job은, 건너뛸지 고르는 job이 성공했고 그 job이 건너뛰라고 했을 때만 `skipped`를 받아들인다. 그 밖의 `skipped`는 실패다.
