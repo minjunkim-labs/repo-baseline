@@ -23,6 +23,7 @@
 | --- | --- |
 | `baseline.py`, `core/`, `skills/` | v2 도구, 코어, 스킬 사본 원본 |
 | `WORKFLOW.md`, `docs/agents/` | 단계별 스킬 표, Matt 스킬 설정 |
+| `docs/skills.md`, `docs/environments.md` | 스킬 사본 갱신, 실행 위치별 적용 범위와 클라우드·샌드박스 설정 |
 | `github/`, `ops/`, `team/` | v2 프로필 |
 | `prompts/` | 셋업·리뷰·회고 프롬프트 |
 | `REVIEW.md` | 리뷰 기준. 리뷰할 때만 읽는다 |

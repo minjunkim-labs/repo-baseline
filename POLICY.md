@@ -113,7 +113,7 @@ PR 본문 Merge Danger에 영향 범위, revert로 돌아오지 않는 것(예: 
 - `enqueue`는 리뷰 보고의 글을 읽을 뿐이다. 보고는 구현 세션이 쓰므로 새 컨텍스트가 실제로 리뷰했는지는 기계로 증명하지 못한다. 자동 병합하는 코드는 소유자도 다른 모델도 읽지 않는다. 필수 CI·머지 큐·revert가 뒤를 받친다.
 - 클라우드의 `/enqueue` 댓글은 쓰기 권한자의 계정으로 달린다. 에이전트가 그 계정으로 직접 달아도 workflow가 같은 검사를 하므로 `enqueue` 명령과 다르지 않다. 큐 호출만 GitHub App 토큰으로 한다. `GITHUB_TOKEN`으로 넣으면 `merge_group` CI가 돌지 않는다(`github/README.md` 「큐 토큰」).
 - "소유자 병합 PR은 사람이 병합"은 서버가 막지 않는다. 에이전트가 소유자 계정의 `gh` 토큰을 쓰기 때문이다. 로컬 deny와 `enqueue`의 거부가 막지만 우회할 수 있고, 일부러 한 우회는 규칙 위반이다. 훅의 고정값도 Bash가 `.claude/`에 쓰는 명령(`git checkout -- .claude`, `cp`)으로는 바뀔 수 있다. 서버에서 막아야 하면 에이전트용 봇 계정과 `CODEOWNERS` 필수 리뷰를 쓴다.
-- Projects 스레드는 저장소 deny·훅을 적용하지 않는다. 대책은 [WORKFLOW.md](WORKFLOW.md) 「Projects 스레드의 deny」.
+- Projects 스레드는 저장소 deny·훅을 적용하지 않는다. 대책은 [docs/environments.md](docs/environments.md) 「Projects 스레드의 deny」.
 
 ## 6. 회고
 
@@ -126,7 +126,7 @@ PR 본문 Merge Danger에 영향 범위, revert로 돌아오지 않는 것(예: 
 
 - 비밀값(`.env*`, 키, 토큰, 인증서)은 읽거나 커밋하지 않는다. 에이전트 설정의 거부 규칙에 넣는다. GitHub에서는 push protection이 2차 방어다.
 - 장기 키는 소유자 기기에만 둔다.
-- 비밀값이 커밋되면 먼저 키를 폐기하고 새로 발급한다.
+- 비밀값이 커밋되면 먼저 키를 폐기하고 새로 발급한다. 그 뒤 소유자가 할 일은 [docs/incident.md](docs/incident.md)에 있다.
 - 취약점 제보는 비공개 경로(예: GitHub 비공개 취약점 보고)로 받는다.
 
 ## 8. 작업 추적
