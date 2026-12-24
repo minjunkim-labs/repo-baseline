@@ -27,7 +27,7 @@ Claude Code 클라우드의 프록시는 GitHub GraphQL을 막아서 `enqueue`�
 4. workflow가 `<!-- baseline-enqueue:<요청 댓글 id> result=queued|refused|error -->`로 시작하는 댓글에 결과와 이유를 쓴다. `enqueue`는 `github-actions[bot]`이 쓴 그 댓글만 믿고 100초까지 기다려(에이전트 셸의 기본 제한 120초 안) 출력하고 종료 코드(0 넣음, 1 거절, 2 오류)로 돌려준다.
 5. 요청 댓글과 workflow의 답은 「리뷰 보고 뒤의 판정하지 않은 외부 리뷰」로 세지 않는다. 요청 댓글은 `/enqueue <SHA>` 한 줄(과 위 서명)일 때만 그렇다. 다른 글이 붙으면 지적으로 센다.
 
-- 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다. 권한은 `contents: read`(체크아웃, 파일 읽기, 협업자 권한 조회), `pull-requests: read`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다. 큐 호출은 아래 「큐 토큰」의 App 토큰으로 한다.
+- 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다. 권한은 `contents: read`(체크아웃, 파일 읽기, 협업자 권한 조회), `pull-requests: write`(답 댓글), `issues: read`, `checks: read`, `statuses: read`다. 큐 호출은 아래 「큐 토큰」의 App 토큰으로 한다.
 - 소비 레포는 이 workflow를 설치하기 전에 `upgrade`로 App 토큰을 지원하는 [v2.6.0](../docs/releases/v2.6.0.md) 이상을 받아야 한다.
 - 에이전트가 쓰기 권한자의 계정으로 `/enqueue` 댓글을 직접 달아도 같은 검사를 거친다. `main`·큐·필수 CI는 그대로 막는다.
 - 소유자 병합 PR, fork PR은 이 길로도 넣어지지 않는다.
@@ -145,10 +145,10 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 
 ## CodeRabbit 설정
 
-[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고, 자동 리뷰를 끈다(`reviews.auto_review.enabled: false`). 별이 10개 미만인 공개 저장소는 켜 두어도 자동 리뷰를 받지 못하므로, PR을 연 세션이 PR마다 한 번 댓글 `@coderabbitai review`로 요청한다. 이 리뷰는 선택이다. 요청·판정 규칙은 POLICY §3의 「외부 리뷰」다. 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다.
+[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고, 자동 리뷰와 PR 본문 검사를 끈다(`reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`). 리뷰를 요청할 때는 Review 칸이 아직 비어 있어 본문 검사가 늘 그 칸을 지적한다. 별이 10개 미만인 공개 저장소는 켜 두어도 자동 리뷰를 받지 못하므로, PR을 연 세션이 PR마다 한 번 댓글 `@coderabbitai review`로 요청한다. 이 리뷰는 선택이다. 요청·판정 규칙은 POLICY §3의 「외부 리뷰」다. 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다.
 
 - 저장소 루트에 CodeRabbit 설정 파일이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.coderabbit.yaml .coderabbit.yaml`이 아무것도 출력하지 않아야 한다.
-- `.coderabbit.yaml`이 이미 있으면 `language` 줄, `reviews.auto_review.enabled: false`, `reviews.path_filters`의 세 줄을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 이 파일을 보지 않는다.
+- `.coderabbit.yaml`이 이미 있으면 `language` 줄, `reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`, `reviews.path_filters`의 세 줄을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 이 파일을 보지 않는다.
 - `.coderabbit.yml`이나 `.coderabbit.config.ts`가 있으면 넣지 않고 PR 본문에 적어 소유자에게 남긴다. YAML 파일이 있으면 CodeRabbit은 `.coderabbit.config.ts`를 무시한다([configuration-overview](https://docs.coderabbit.ai/guides/configuration-overview), 2026-11-16 확인).
 - 설정대로 돌지 않으면 CodeRabbit 웹의 조직 global override를 소유자가 본다. 그 값이 저장소 YAML보다 우선한다(같은 문서).
 

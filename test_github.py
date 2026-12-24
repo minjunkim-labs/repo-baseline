@@ -1104,14 +1104,15 @@ def workflow_step(text, name):
 
 
 class WorkflowPermissionAndGateTests(unittest.TestCase):
-    def test_enqueue_token_cannot_write_contents_or_pull_requests(self):
-        # The queue call uses the App token; GITHUB_TOKEN only reads and writes the answer comment.
+    def test_enqueue_token_writes_only_the_answer_comment(self):
+        # The queue call uses the App token; GITHUB_TOKEN only reads and writes the answer comment, which on a PR needs
+        # pull-requests: write (issues: write alone failed).
         for rel in ("github/enqueue.yml", ".github/workflows/enqueue.yml"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             block = text.split("\n    permissions:", 1)[1].split("\n    steps:", 1)[0]
             self.assertNotIn("write-all", block, rel)
             grants = [line.partition("#")[0].strip() for line in block.splitlines()]
-            self.assertEqual([line for line in grants if line.endswith(": write")], ["issues: write"], rel)
+            self.assertEqual([line for line in grants if line.endswith(": write")], ["pull-requests: write"], rel)
 
     def test_ci_gates_fail_closed(self):
         cases = (("github/ci.yml", "require every OS to pass", ("RESULT",)),

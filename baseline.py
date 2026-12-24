@@ -109,7 +109,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "8315bca503bb24a81e8d6a3cf68cf5977c41898b04c6ab6ff07352d9c2a6a662"},
     ".github/pull_request_template.md": {"sha256": "cddc144a2122f56e0745789dbc9ea27a3bbcb8b6b88f71962dd33dd27694c6c8"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "b55887484f0a98c52cf45b9ae63717401ae3d9252a00ecd71ac399445c5520a7"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "68bb4cf05ea598b71e120f4aef9bdad9914b928d23daf174b35461a9392f145b"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
     "docs/agents/triage-labels.md": {"seed_sha256": "c628a76f84db7988ac9a98806cb3a8b8da690aa884b20da07a6f2dd3511dab05"},
@@ -924,7 +924,7 @@ MANAGED = {
 # does not need them. upgrade swaps a copy that still has these bytes for the tag's. test_baseline.py keeps them equal to github/.
 WORKFLOWS = {
     ".github/workflows/ci.yml": "c38fcd970d47fa11437a188dabaf49298f56adcd21aeb57e1b2b5f34a98fa381",
-    ".github/workflows/enqueue.yml": "57ee176b7a481d985763e1ada9f423650a4ee0d15227eacf6f43aaf087ce8818",
+    ".github/workflows/enqueue.yml": "6170e7efd21334531df451b9e74f253bc8a968d3477f0a7138614f111be3bab9",
     ".github/workflows/merge-queue-dequeued.yml": "a82c84646edf1a13eefaa48778d91090a96e3eae4a8a4866d72c85e6fd9b0ce6",
     ".github/workflows/rerun-unacquired.yml": "bdba7ed94af89854a1c66a09f3193a9ec6d132852ca2d7ebb07c5a626b63a955",
 }
@@ -2473,7 +2473,11 @@ def upgrade(root, tag_name, worktree=False):
             continue
         if have == want:
             continue
-        if have != old_flows.get(rel):
+        if rel not in old_flows:  # the recorded version had no such file, so this is no copy of it
+            print(f"upgrade: {rel}: 판 {recorded.get('version')}에는 없던 이름이라 그대로 둔다. 이 저장소가 만든 파일이면 그대로 쓰고, "
+                  f"github/{rel.rsplit('/', 1)[1]}의 사본이면 손으로 맞춘다", file=sys.stderr)
+            continue
+        if have != old_flows[rel]:
             print(f"upgrade: {rel}: 판 {recorded.get('version')}의 사본과 달라 그대로 둔다. 손으로 맞춘다", file=sys.stderr)
             continue
         data = fetch("github/" + rel.rsplit("/", 1)[1])
@@ -2687,7 +2691,7 @@ def dependabot_problem(repo, pr, fork, files):
 
 
 # The same pattern is in core/.claude/hooks/allow_enqueue.py: keep the two in step.
-GITHUB_REMOTE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+GITHUB_REMOTE = re.compile(r"^(?:(?:https?|ssh)://(?:[^\s/@?#\\]*@)?github\.com/|(?:[\w.-]+@)?github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
 
 def remote_repo(remote="origin", cwd=None):
@@ -3306,13 +3310,17 @@ BOT_STATUS = re.compile(
     r"(?: > Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits\."
     r" This command is applicable only when automatic reviews are paused\.)?")
 
+# Gemini Code Assist's whole comment when its quota is used up (BGLike PR 1159, 2026-12-24).
+GEMINI_QUOTA = re.compile(r"> \[!WARNING\]\s+> You have reached your daily quota limit\. Please wait up to \d+ hours"
+                          r" and I will start processing your requests again!")
+
 
 def bot_notice(comment):
     """True when a bot's comment only says how its review went (skipped, rate limited, finished): nothing to judge."""
     body = comment.get("body") or ""
     if not is_bot(comment.get("user")):
         return False
-    return bool(BOT_NOTICE.search(body)
+    return bool(BOT_NOTICE.search(body) or GEMINI_QUOTA.fullmatch(body.strip())
                 or (BOT_REPLY in body and BOT_STATUS.fullmatch(" ".join(BOT_FRAME.sub(" ", body.replace(BOT_REPLY, " ")).split()))))
 
 
@@ -3686,7 +3694,8 @@ def cmd_enqueue_comment(args):
         github_post(f"repos/{repo}/issues/{number}/comments",
                     {"body": ENQUEUE_MARK.format(id=comment["id"], result=result) + "\n" + "\n".join(lines)})
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"enqueue-comment: 답 댓글을 쓰지 못했다: {error}", file=sys.stderr)
+        why = (getattr(error, "stderr", None) or "").strip()  # gh's own message: the HTTP status and the reason
+        print(f"enqueue-comment: 답 댓글을 쓰지 못했다: {error} {why}".rstrip(), file=sys.stderr)
         return 2
     return code
 

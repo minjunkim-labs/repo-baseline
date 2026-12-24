@@ -1917,6 +1917,20 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual((self.repo / self.FLOW).read_bytes(), edited)
         self.assertIn(f"upgrade: {self.FLOW}: 판 2.0.0의 사본과 달라 그대로 둔다", out)
 
+    def test_upgrade_leaves_a_workflow_the_recorded_version_did_not_have(self):
+        b = self.b
+        self.new_workflow(b"name: mine\n")
+        copy = self.repo / ".baseline/baseline.py"
+        data = copy.read_bytes()
+        line = f'    "{self.FLOW}": "{b.WORKFLOWS[self.FLOW]}",\n'.encode()
+        self.assertIn(line, data)
+        copy.write_bytes(data.replace(line, b""))
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.repo / self.FLOW).read_bytes(), b"name: mine\n")
+        self.assertIn(f"upgrade: {self.FLOW}: 판 2.0.0에는 없던 이름이라 그대로 둔다", out)
+        self.assertNotIn("사본과 달라", out)
+
     def test_upgrade_writes_no_missing_workflow(self):
         self.new_workflow(None)
         code, out = self.run_upgrade()
@@ -3163,6 +3177,17 @@ class EnqueueTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 gh = self.gh()
                 gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "user": bot, "created_at": late, "body": answer}]
+                if queued:
+                    self.assertQueued(gh)
+                else:
+                    self.assertRefused(gh, "판정하지 않은 외부 리뷰")
+        quota = ("> [!WARNING]\n> You have reached your daily quota limit. Please wait up to 24 hours and I will start "
+                 "processing your requests again!")
+        for answer, queued in ((quota, True), (quota + "\n\n여기가 틀렸다", False), ("여기가 틀렸다\n" + quota, False)):
+            with self.subTest(answer=answer):
+                gh = self.gh()
+                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "user": {"login": "gemini-code-assist[bot]", "type": "Bot"},
+                                                             "created_at": late, "body": answer}]
                 if queued:
                     self.assertQueued(gh)
                 else:
@@ -5384,6 +5409,19 @@ class AllowEnqueueHookTests(unittest.TestCase):
         import baseline as b
         hook = re.search(r'^GITHUB_REMOTE = re\.compile\((r".*")\)$', self.HOOK.read_text(encoding="utf-8"), re.M)
         self.assertEqual(ast.literal_eval(hook.group(1)), b.GITHUB_REMOTE.pattern)
+
+    def test_origin_pattern_reads_only_github_addresses(self):
+        import baseline as b
+        for url in ("https://github.com/acme/app", "https://github.com/acme/app.git", "https://github.com/acme/app/",
+                    "https://user:x@github.com/acme/app.git", "ssh://git@github.com/acme/app.git",
+                    "git@github.com:acme/app.git", "github.com:acme/app"):
+            match = b.GITHUB_REMOTE.search(url)
+            self.assertEqual(match and match.group(1), "acme/app", url)
+        for url in ("https://notgithub.com/acme/app", "https://example.com/github.com/acme/app", "git@notgithub.com:acme/app",
+                    "https://example.com?@github.com/acme/app", "https://example.com#@github.com/acme/app",
+                    "https://example.com\\@github.com/acme/app", "example.com:x@github.com:acme/app",
+                    "https://example.com/x@github.com/acme/app", "/tmp/github.com/acme/app", "file:///github.com/acme/app"):
+            self.assertIsNone(b.GITHUB_REMOTE.search(url), url)
 
     def test_a_command_with_a_pr_needs_origin_to_be_the_pinned_repository(self):
         commands = (self.COMMAND, "python3 -I .baseline/baseline.py review-report 7 --remote origin --thread 5=x",

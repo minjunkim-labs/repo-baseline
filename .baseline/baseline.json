@@ -7,7 +7,7 @@
       "sha256": "369065b46c217a5898cb1a400652c3399449252f4d5dbf8937eb8d4922d3cf6b"
     },
     ".claude/hooks/allow_enqueue.py": {
-      "sha256": "b55887484f0a98c52cf45b9ae63717401ae3d9252a00ecd71ac399445c5520a7"
+      "sha256": "68bb4cf05ea598b71e120f4aef9bdad9914b928d23daf174b35461a9392f145b"
     },
     ".claude/hooks/check.py": {
       "sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"
