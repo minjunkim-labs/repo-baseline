@@ -118,7 +118,7 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 - 포크 PR.
 - GitHub API가 오류를 내거나 응답이 온전하지 않을 때. 이때는 이 workflow의 실행이 실패로 끝난다.
 
-판정과 이유는 이 workflow 실행의 요약(job summary)과 로그에 남는다. 두 번째 확인과 다시 돌리기 요청 사이에 새 push가 오는 일은 막지 못한다. 공통 [ci.yml](ci.yml)은 다시 돌린 실행이 아무것도 취소하지 않게 해서(`cancel-in-progress: ${{ github.run_attempt == 1 }}`) 새 커밋의 실행이 그대로 돈다. 직접 만든 CI workflow도 `concurrency`를 쓰면 같은 조건을 넣는다.
+판정과 이유는 이 workflow 실행의 요약(job summary)과 로그에 남는다. 두 번째 확인과 다시 돌리기 요청 사이에 새 push가 오는 일은 막지 못한다. 공통 [ci.yml](ci.yml)은 다시 돌린 실행이 돌고 있는 실행을 취소하지 않게 해서(`cancel-in-progress: ${{ github.run_attempt == 1 }}`) 새 커밋의 실행이 그대로 돈다. 새 커밋의 실행이 아직 `pending`이면 GitHub이 그것을 취소할 수 있다. 그때는 손으로 다시 돌린다. 직접 만든 CI workflow도 `concurrency`를 쓰면 같은 조건을 넣는다.
 
 복사하는 법은 아래와 같다.
 

@@ -3813,6 +3813,14 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
 
+    def test_a_changed_file_missing_from_both_trees_is_not_the_same_change(self):  # its mode is unknown
+        gh = self.merged()
+        answer = gh.answer
+        gh.answer = lambda path: ({"truncated": False, "tree": []} if path.startswith("repos/o/r/git/trees/") else answer(path))
+        code, out = self.status(gh)
+        self.assertNotEqual(code, 0, out)
+        self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
+
     def test_a_change_after_the_review_still_needs_lines_for_the_pr_s_own_commits_only(self):
         main = "e" * 40
         code, out = self.status(self.merged("@@ -0,0 +1 @@\n+y", (main,)))
