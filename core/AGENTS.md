@@ -31,8 +31,8 @@
 - 규칙은 repo-baseline의 [POLICY.md](https://github.com/minjunkim-labs/repo-baseline/blob/main/POLICY.md)다. 이 블록은 그 요약이다.
 - 시작 전에 열린 PR과 Issue에서 같은 일을 찾는다. 있으면 그 PR을 잇거나 소유자에게 묻는다.
 - 시작 전에 완료 기준(사용자나 호출자가 보게 될 결과)과 깨지면 안 되는 것을 정해 PR 본문 Summary에 쓴다. 완료 주장은 명령의 실제 출력이다.
-- 구현은 `/implement #<Issue>`, 스펙 전체는 `/implement-spec`으로 한다. 스킬은 있는 그대로 쓴다.
-  - `code-review`를 부르기 전에 커밋하고, 커밋 메시지에 Issue 번호를 쓴다. 리뷰 기준 문서는 `REVIEW.md`다.
+- 구현은 `/implement #<Issue>`, 스펙 전체는 `/implement-spec`으로 한다. 지금 세션이 PR 하나로 끝내는 일은 Issue 없이 `/implement <할 일>`로 해도 된다(POLICY §8). 스킬은 있는 그대로 쓴다.
+  - `code-review`를 부르기 전에 커밋한다. Issue가 있으면 커밋 메시지에 번호를 쓴다. 없으면 완료 기준과 깨지면 안 되는 것을 저장소 밖 임시 파일에 적고, 그 경로를 스펙으로 넘긴다. 리뷰 기준 문서는 `REVIEW.md`다.
   - 리뷰 에이전트는 구현 대화를 물려받지 않는 새 컨텍스트로 시작하고 구현 세션의 모델을 물려받는다. 모델은 구현 세션을 시작할 때 고른다. 구현과 리뷰에 가벼운 모델을 쓰지 않고, 되돌리기 어려운 변경(POLICY §4)에는 무거운 모델을 쓴다.
   - 최대 3라운드다. 2라운드부터는 바뀐 부분만 본다.
 - 등급은 둘이고 `review-preflight <PR>`가 정한다(POLICY §3). 리뷰는 올릴 수만 있다.
