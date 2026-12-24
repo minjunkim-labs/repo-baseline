@@ -126,7 +126,7 @@ PR 본문 Merge Danger에 영향 범위, revert로 돌아오지 않는 것(예: 
 
 - 비밀값(`.env*`, 키, 토큰, 인증서)은 읽거나 커밋하지 않는다. 에이전트 설정의 거부 규칙에 넣는다. GitHub에서는 push protection이 2차 방어다.
 - 장기 키는 소유자 기기에만 둔다.
-- 비밀값이 커밋되면 먼저 키를 폐기하고 새로 발급한다. 그 뒤 소유자가 할 일은 [docs/incident.md](docs/incident.md)에 있다.
+- 비밀값이 커밋되면 먼저 키를 폐기하고 새로 발급한다. 소유자가 따를 전체 순서는 [docs/incident.md](docs/incident.md)에 있다.
 - 취약점 제보는 비공개 경로(예: GitHub 비공개 취약점 보고)로 받는다.
 
 ## 8. 작업 추적
