@@ -2714,7 +2714,8 @@ def pr_target(pr, remote):
         raise ValueError("PR은 번호나 https://github.com/<owner>/<repo>/pull/<번호>다")
     repo, _ = remote_repo(remote)
     if not repo:
-        raise ValueError(f"remote {remote}가 GitHub 저장소가 아니다. `git remote get-url {remote}`로 본다")  # the URL can hold a token
+        raise ValueError(f"remote {remote}가 GitHub 저장소가 아니다. https://github.com/<owner>/<repo>나 "
+                         "git@github.com:<owner>/<repo> 꼴이어야 한다")  # the URL can hold a token
     return repo, pr
 
 
