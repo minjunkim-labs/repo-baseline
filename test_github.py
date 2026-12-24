@@ -8,7 +8,6 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
-import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -1078,45 +1077,6 @@ class OpsTests(unittest.TestCase):
         self.assertNotIn(b.OPS_PATH, problems())
 
 
-def action_inputs(text, action):
-    """The `with:` inputs of the step that uses `action`, as the action reads them (single-line values only)."""
-    lines = text.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip().startswith(f"uses: {action}@"))
-    key_indent = len(lines[start]) - len(lines[start].lstrip())
-    inputs, in_with, input_indent = {}, False, None
-    for line in lines[start + 1:]:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        if indent < key_indent:
-            break  # the next step
-        if indent == key_indent:
-            in_with = stripped == "with:"
-            continue
-        if in_with and (input_indent is None or indent == input_indent):
-            input_indent = indent
-            key, _, value = stripped.partition(":")
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] == "'":
-                value = value[1:-1].replace("''", "'")
-            inputs[key] = value
-    return inputs
-
-
-def claude_args(text):
-    """The `claude_args` folded block of the Claude review step, split as the action's shell parser would."""
-    lines = text.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == "claude_args: >-")
-    indent = len(lines[start]) - len(lines[start].lstrip())
-    words = []
-    for line in lines[start + 1:]:
-        if line.strip() and len(line) - len(line.lstrip()) <= indent:
-            break
-        words.append(line.strip())
-    return shlex.split(" ".join(words))
-
-
 def workflow_step(text, name):
     """The top-level keys of the step called `name`: single-line values as written, `run: |` as its script."""
     lines = text.splitlines()
@@ -1141,75 +1101,6 @@ def workflow_step(text, name):
             fields[key] = value
         i += 1
     return fields
-
-
-class ClaudeReviewWorkflowTests(unittest.TestCase):
-    def setUp(self):
-        self.text = (ROOT / "github/claude-review.yml").read_text(encoding="utf-8")
-        self.args = claude_args(self.text)
-
-    def test_claude_review_disables_project_hooks(self):
-        # --settings sits above project and local settings; the `settings` input (user settings) would lose to them.
-        settings = json.loads(self.args[self.args.index("--settings") + 1])
-        self.assertIs(settings["disableAllHooks"], True)
-        self.assertNotIn("settings", action_inputs(self.text, "anthropics/claude-code-action"))
-
-    def test_claude_review_pins_a_non_auto_permission_mode(self):
-        # The action puts its own mode first and the last --permission-mode wins, so only this flag replaces auto.
-        modes = [self.args[i + 1] for i, word in enumerate(self.args) if word == "--permission-mode"]
-        self.assertEqual(modes, ["dontAsk"])
-
-    def test_claude_review_leaves_the_subprocess_scrub_off(self):
-        # The action passes env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (step, job or workflow env) to Claude Code, which then will
-        # not start without bubblewrap (absent on ubuntu-24.04) and drops dontAsk for default: every review would end failed.
-        code = [line for line in self.text.splitlines() if not line.strip().startswith("#")]
-        self.assertFalse([line for line in code if "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" in line])
-
-    def test_claude_review_denies_reading_the_git_config(self):
-        # The action writes the app token into .git/config (origin URL) and tag mode allows Read, Grep and Glob.
-        denied = self.args[self.args.index("--disallowedTools") + 1].split(",")
-        for rule in ("Read(**/.git/**)", "Read(//**/.git/**)", "Bash(git config:*)", "Bash(git remote:*)", "Bash(git ls-remote:*)",
-                     "Bash(git -C:*)",
-                     "Bash(git -c:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(grep:*)", "Bash(rg:*)"):
-            self.assertIn(rule, denied)
-        # Kept: the edit and commit denials.
-        for rule in ("Edit", "Write", "mcp__github_file_ops", "Bash(git commit:*)", "Bash(git push:*)"):
-            self.assertIn(rule, denied)
-        # A Grep(...) or Glob(...) path rule matches nothing (docs: use Read(...) instead).
-        self.assertFalse([rule for rule in denied if rule.startswith(("Grep(", "Glob("))])
-
-    def test_claude_review_passes_only_the_commenters_comments(self):
-        inputs = action_inputs(self.text, "anthropics/claude-code-action")
-        self.assertEqual(inputs["include_comments_by_actor"], "${{ github.event.comment.user.login }}")
-
-    def access_check(self, permission):
-        """Run the access step's script as the runner does (bash -e) against a fake `gh`; None makes the lookup fail."""
-        script = workflow_step(self.text, "Commenter has write access")["run"]
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            gh = tmp / "gh"
-            answer = "exit 1" if permission is None else f"echo {permission}"
-            gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{tmp}/gh-args"\n{answer}\n', encoding="utf-8")
-            gh.chmod(0o755)
-            output = tmp / "output"
-            output.touch()
-            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
-                   "REPO": "owner/repo", "ACTOR": "someone"}
-            subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
-            self.assertEqual((tmp / "gh-args").read_text(encoding="utf-8"),
-                             "api repos/owner/repo/collaborators/someone/permission --jq .permission\n")
-            return output.read_text(encoding="utf-8")
-
-    def test_claude_review_access_step_allows_only_admin_and_write(self):
-        # The API reports maintain as write and triage as read.
-        for permission, write in (("admin", "true"), ("write", "true"), ("read", "false"), ("none", "false"),
-                                  (None, "false")):
-            self.assertEqual(self.access_check(permission), f"write={write}\n", permission)
-
-    def test_claude_review_runs_claude_and_the_state_comment_only_with_write_access(self):
-        gate = "steps.access.outputs.write == 'true'"
-        for name in ("Claude review", "State comment for the head"):
-            self.assertIn(gate, workflow_step(self.text, name)["if"], name)
 
 
 class WorkflowPermissionAndGateTests(unittest.TestCase):

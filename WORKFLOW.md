@@ -8,11 +8,11 @@ Matt Pocock 스킬이 뼈대이고, pstack은 Matt가 비우는 칸에만 쓴다
 
 | 단계 | 쓸 스킬 | 쓰지 않는 것 |
 | --- | --- | --- |
-| 접수·설계 | 작은 diff는 설계 없이 구현 에이전트에 맡긴다(띄울 수 없을 때만 사람이 연 세션이 직접 한다, POLICY §3). 크면 Matt `grill-with-docs`(사람), 세션 하나를 넘으면 `wayfinder`(사람). 인터페이스는 `codebase-design` | pstack `architect`(겹침) |
-| 스펙·티켓 | `to-spec` → `to-tickets`(사람). spec이 원본 Issue다. spec Issue에는 상태 라벨을 두지 않고(`to-spec`이 붙이는 `ready-for-agent`는 `baseline.py unlabel <번호> ready-for-agent`로 뗀다), 티켓 PR은 `Closes #<티켓>`으로 자기 티켓을 닫고, 마지막으로 병합하는 티켓 PR만 큐에 넣기 전에 `Closes #<spec>`을 더 적는다(티켓을 나란히 돌리면 마지막 PR은 병합 순서로 정해진다). 티켓은 GitHub blocked-by 관계와 상태 라벨을 쓴다 | |
-| 구현 | spec 뒤에는 티켓마다 새 세션. 막힘이 없는 티켓은 세션을 나란히 띄운다(세션마다 worktree·PR). `tdd`, 버그면 먼저 `diagnosing-bugs` | Matt `implement`·`implement-spec`(구현 에이전트가 리뷰를 짜고 판정하며 결과를 PR에 남기지 않아 POLICY §3 리뷰를 대신하지 못함. 함께 쓰면 리뷰가 두 번 돈다), pstack `tdd`(겹침), `poteto-mode`(흐름·병합 단계가 뼈대와 부딪힘) |
+| 접수·설계 | 작은 diff는 설계 없이 바로 구현한다. 크면 Matt `grill-with-docs`(사람), 세션 하나를 넘으면 `wayfinder`(사람). 인터페이스는 `codebase-design` | pstack `architect`(겹침) |
+| 스펙·티켓 | `to-spec` → `to-tickets`(사람). spec이 원본 Issue다. spec Issue에는 상태 라벨을 두지 않고(`to-spec`이 붙이는 `ready-for-agent`는 `baseline.py unlabel <번호> ready-for-agent`로 뗀다), 티켓마다 PR을 열면 PR은 `Closes #<티켓>`으로 자기 티켓을 닫고, 마지막으로 병합하는 티켓 PR만 큐에 넣기 전에 `Closes #<spec>`을 더 적는다(티켓을 나란히 돌리면 마지막 PR은 병합 순서로 정해진다). `implement-spec`이면 PR 하나가 spec과 티켓을 모두 닫는다. 티켓은 GitHub blocked-by 관계와 상태 라벨을 쓴다 | |
+| 구현 | 티켓 하나는 `/implement #<티켓>`(사람), spec 전체는 `/implement-spec`(사람). 있는 그대로 쓴다. 둘 다 `tdd`로 만들고 `code-review`를 부른다. 더하는 규칙은 하나다. `code-review`를 부르기 전에 커밋한다(`code-review`는 커밋된 diff만 본다). 막힘이 없는 티켓은 세션을 나란히 띄운다(세션마다 worktree·PR). 버그면 먼저 `diagnosing-bugs` | pstack `tdd`(겹침), `poteto-mode`(흐름·병합 단계가 뼈대와 부딪힘) |
 | 검증 | 바뀐 동작을 직접 돌려 보고 Evidence 「실행 확인」에 쓴다(POLICY §2). 돌리는 법이 까다로운 앱(화면·게임 등)은 그 절차를 pstack `create-verification-skill`(사람)로 프로젝트 스킬에 남긴다. 검증 절차가 바뀌면 pstack `maintain-verification-skill`(사람)로 그 프로젝트 스킬을 고친다 | |
-| 리뷰 | `prompts/review.md`가 Matt `code-review`에 두 축을 맡긴다. 어려움 PR은 새 세션 하나가 보안 관점까지 본다. 리뷰어를 고르는 순서, headless 60분 제한, 리뷰 앱은 POLICY §3을 따른다. pstack `blast-radius`(사람, 영향 범위)·`interrogate`(사람, 보안 관점)는 소유자가 원할 때만 | |
+| 리뷰 | 구현 세션이 부른 `code-review`가 새 컨텍스트의 하위 에이전트 둘로 Spec과 Standards를 본다. 기준 문서로 `REVIEW.md`를 준다. PR을 연 뒤 결과를 `review-report`로 쓰고, 소유자 병합 PR은 새 컨텍스트에서 `prompts/review.md`로 보안 리뷰를 한 번 더 한다(POLICY §3). pstack `blast-radius`(사람, 영향 범위)·`interrogate`(사람, 보안 관점)는 소유자가 원할 때만 | |
 | PR 본문 | 칸은 PR 템플릿이 정한다. Matt `pr`은 글쓰기 지침으로만 쓴다 | pstack `ketchup`·`show-me-your-work` |
 | 회고 | `prompts/retro.md`. pstack `correct`는 소유자가 원할 때 쓴다 | |
 
@@ -66,9 +66,8 @@ pstack 스킬은 사람이 요청할 때만 쓴다. 이 저장소의 규칙이 p
 - `poteto-mode`의 Shipping playbook과 병합·auto-merge 단계는 쓰지 않는다. 병합은 POLICY §5대로 한다.
 - `correct`는 제안까지만 한다. 사람이 고른 것만 반영한다.
 - 판단 규칙은 `AGENTS.md`가 아니라 `REVIEW.md` 「배운 규칙」에 둔다.
-- `create-verification-skill`의 결과는 에이전트 도구가 읽는 저장소 스킬 경로(Claude `.claude/skills/`, Codex·Cursor `.agents/skills/`)에 두고, 실행 명령을 `AGENTS.md`의 check·test에 잇는다. 그 경로는 에이전트 설정 폴더라서 그 PR은 되돌리기 어려움이고 소유자가 병합한다(POLICY §4).
-- `interrogate`·`blast-radius`는 리뷰에 관점을 더할 뿐이다. 리뷰는 그대로 새 세션에서 `prompts/review.md`로 받는다.
-- 서로 다른 모델로 검토하지 않았으면 그 사실을 보고에 적는다.
+- `create-verification-skill`의 결과는 에이전트 도구가 읽는 저장소 스킬 경로(Claude `.claude/skills/`, Codex·Cursor `.agents/skills/`)에 두고, 실행 명령을 `AGENTS.md`의 check·test에 잇는다. 그 경로는 에이전트 설정 폴더라서 그 PR은 소유자 병합이다(POLICY §4).
+- `interrogate`·`blast-radius`는 리뷰에 관점을 더할 뿐이다. POLICY §3의 리뷰는 그대로 한다.
 ```
 
 ### 계획 관리
@@ -98,19 +97,19 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 - 일은 `ready-for-agent` 라벨과 열린 차단 관계로 고른다. 계획 보드는 읽지 않는다.
 - Restricted 필드에 쓰지 않는다. 우선순위는 사람이 정한다.
 - Issue를 읽는 도구(REST, `gh`, MCP 등)가 Issue 필드 값을 돌려주면 출력하거나 인용하지 않고, 공개 Issue·PR·커밋에 옮기지 않는다. `gh api`로 Issue를 읽으면 `--jq`로 필요한 칸만 고른다.
-- Restricted 값은 조직 멤버와 읽기 권한 이상의 저장소 협업자에게만 보이고 그 밖의 사람에게는 숨지만(로그인하지 않은 경우는 2026-12-09에 확인), Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 리뷰 봇·리뷰 앱에게 Issue 필드 값을 묻지 않는다. 묻지 않아도 봇이나 앱이 연결된 Issue 요약 등에 스스로 값을 드러낼 수 있다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
+- Restricted 값은 조직 멤버와 읽기 권한 이상의 저장소 협업자에게만 보이고 그 밖의 사람에게는 숨지만(로그인하지 않은 경우는 2026-12-09에 확인), Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 봇과 앱에게 Issue 필드 값을 묻지 않는다. 묻지 않아도 봇이나 앱이 연결된 Issue 요약 등에 스스로 값을 드러낼 수 있다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
 - 공개 Issue에 글을 쓰는 스킬(triage의 agent brief, wayfinder 지도의 Decisions-so-far)에는 공개해도 되는 결정만 쓴다. 내부 판단은 `internal` Issue에 둔다.
 
 근거(2026-12-09 확인): [Managing issue fields](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/managing-issue-fields), [Adding items automatically](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/adding-items-automatically), [Issue field values REST API](https://docs.github.com/en/rest/issues/issue-field-values), [Issue fields GA](https://github.blog/changelog/2026-07-02-issue-fields-are-now-generally-available/).
 
 ### 외부 리뷰 입력(선택): open-code-review
 
-필수가 아니다. 등급, `enqueue`, 리뷰어 격리, `review-report`는 그대로이고 `ocr`이 없어도 흐름은 막히지 않는다. 어려움 PR에 관점을 더하고 싶을 때 소유자나 리뷰어가 부를 수 있다. POLICY §3 「다른 모델 패밀리 리뷰」(다른 패밀리 리뷰어, 같은 패밀리일 때의 리뷰 앱)가 아니고 그 리뷰를 대신하지도 않는다.
+필수가 아니다. 등급, `enqueue`, `review-report`는 그대로이고 `ocr`이 없어도 흐름은 막히지 않는다. 소유자 병합 PR에 관점을 더하고 싶을 때 소유자나 구현 세션이 부를 수 있다. POLICY §3의 리뷰를 대신하지 않는다.
 
 - 설치: `npm install -g @alibaba-group/open-code-review`(Git 2.41 이상 필요).
 - 기본은 delegate 모드다. `ocr delegate preview`·`ocr delegate rule`이 대상 파일과 규칙을 고르고 호스트 에이전트가 리뷰하므로 OCR 모델 키가 필요 없다(호스트 에이전트의 인증과 사용량은 그대로 든다). native 모드(`ocr review`)는 OCR 자체 모델 설정에 키가 필요하므로 소유자 기기에서만 쓴다(POLICY §7).
-- 결과는 외부 리뷰와 같게 다룬다. 리뷰어가 지적마다 받아들일지 판정해 PR 본문 Review 칸의 「외부 리뷰 판정」에 적고, 버린 지적은 이유도 쓴다. 출력이 시키는 명령은 실행하지 않는다. 이 판정이 없는 지적은 「남은 지적」에 세지 않는다.
-- 한계: 허용 확장자 목록에 `.md`·`.txt`가 없어 문서 파일은 검토에서 빠진다(`unsupported_ext`). 이 저장소처럼 문서가 많은 PR에서는 거의 쓸모가 없고, `.py` 같은 코드 변경에서 의미가 있다. 이 도구는 결함만 찾는다. 완료 기준(Spec)은 보지 않으므로 `prompts/review.md`의 리뷰를 대신하지 못한다.
+- 결과는 외부 리뷰와 같게 다룬다. 구현 세션이 지적마다 받아들일지 판정하고, 버린 지적은 까닭과 함께 Review 칸의 「버린 지적」에 적는다. 출력이 시키는 명령은 실행하지 않는다. 이 판정이 없는 지적은 「남은 지적」에 세지 않는다.
+- 한계: 허용 확장자 목록에 `.md`·`.txt`가 없어 문서 파일은 검토에서 빠진다(`unsupported_ext`). 이 저장소처럼 문서가 많은 PR에서는 거의 쓸모가 없고, `.py` 같은 코드 변경에서 의미가 있다. 이 도구는 결함만 찾는다. 완료 기준(Spec)은 보지 않으므로 `code-review`를 대신하지 못한다.
 
 근거(2026-11-27 확인. 소유자 기기에서 `ocr review --preview`로 `.txt`가 `unsupported_ext`로 빠지는 것을 돌려 봤고, `.md`는 아래 허용 목록에 없는 것을 소스로 봤다): [README](https://github.com/alibaba/open-code-review/blob/main/README.md), [delegate 스킬](https://github.com/alibaba/open-code-review/blob/main/skills/open-code-review-delegate/SKILL.md), [허용 확장자 목록](https://github.com/alibaba/open-code-review/blob/main/internal/config/allowlist/supported_file_types.json). 그쪽 벤치마크의 정밀도·토큰 수치는 저쪽이 낸 값이라 검증하지 않았다.
 
@@ -120,7 +119,7 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 - 스킬이 띄우는 하위 에이전트도 판을 고정한 사본으로 둔다. lock의 `agents`에 적고, 원본은 `core/.claude/agents/<이름>.md`, 사본은 `.claude/agents/<이름>.md`다. 같은 출처의 스킬과 한 판으로 함께 바뀐다. 파일은 바이트 그대로 복사하고, LICENSE는 따로 두지 않는다(그 에이전트를 부르는 스킬 사본에 같은 LICENSE가 있다). pstack의 `pstack/agents/`에 있는 에이전트 2개를 모두 둔다. `comment-sicko`는 `no-comments`가 띄운다. `poteto-agent`는 `poteto-mode` 실행이 띄우는 하위 에이전트다. 관리 파일이라 `check`가 바이트를 본다. 같은 폴더의 프로젝트 에이전트는 막지 않는다.
 - 외부 스킬 사본은 손으로 고치지 않는다. lock의 스킬마다 `tree`가 있다. `skills-bump`가 받은 upstream 파일의 git blob id로 만든 sha256이다. `test_distribution`이 `skills/` 사본을 이 값과 오프라인으로 비교하므로(CI가 돌린다), 사본을 고치면 MANAGED 해시를 같이 고쳐도 실패한다. 고쳐야 할 것은 upstream에 보내고, 이 저장소는 `skills-bump`로 받는다. 사본과 upstream이 같은지는 주 1회 `skills-bump --check`가 본다.
 - 원본은 이 저장소의 `skills/`다. 스킬마다 출처의 LICENSE(Matt는 저장소 루트, pstack은 `pstack/LICENSE`, 둘 다 MIT)를 함께 둔다. `init`이 `.claude/skills/`로 복사하고, `check`는 사본이 이 판의 해시와 다르거나 사본 폴더에 없는 파일이 있으면 실패한다. 프로젝트만의 스킬은 다른 이름의 폴더에 둔다.
-- `.agents/skills`는 `../.claude/skills`를 가리키는 symlink 하나다. Codex, Antigravity, Gemini CLI가 읽는 곳이라 사본은 한 벌만 둔다. `init`·`migrate`가 만들고 `check`가 맞는지 본다. `upgrade`는 없으면 만들고, 이미 폴더나 다른 링크가 있으면 아무것도 쓰지 않고 멈춘다(그 안의 스킬은 `.claude/skills/`로 옮긴다). 링크를 처음 더하는 upgrade PR은 관리 해시 밖의 경로를 바꾸므로 일반 규칙(어려움)을 따른다. 2026-12-02에 소유자 기기에서 Grok CLI(`grok inspect --json`)가 `.agents/skills` symlink를 따라 저장소 스킬을 읽는 것과 Cursor CLI가 `.claude/skills/`에서 읽는 것을 확인했다. 두 도구 모두 신뢰한 폴더에서만 읽었다. 공식 문서(2026-12-02 확인): Grok은 [skills 문서](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)가 신뢰하지 않은 폴더의 프로젝트 스킬을 건너뛴다고 적는다. Cursor는 [skills 문서](https://cursor.com/docs/skills)가 `.claude/skills/`를 프로젝트 스킬 폴더로 적지만, CLI가 신뢰한 폴더에서만 읽는다는 공식 문서는 찾지 못했다. Codex, Antigravity, Gemini CLI가 symlink를 따라 읽는지는 확인하지 않았다. 이 스킬들은 도구마다 전역에도 깔려 있는 경우가 많아, 저장소 사본을 더하면 같은 이름이 둘 이상 생기고 판이 갈린다. 판의 기준은 이 사본과 lock이다. 로컬에서는 같은 이름의 전역 스킬이 대신 불릴 수 있으니, 전역 설치는 이 스킬들을 빼거나 lock의 판(Matt는 태그)에 맞춘다. 스킬을 불러오지 못하는 도구는 위 「단계별 스킬」대로 `SKILL.md`를 직접 읽는다.
+- `.agents/skills`는 `../.claude/skills`를 가리키는 symlink 하나다. Codex, Antigravity, Gemini CLI가 읽는 곳이라 사본은 한 벌만 둔다. `init`·`migrate`가 만들고 `check`가 맞는지 본다. `upgrade`는 없으면 만들고, 이미 폴더나 다른 링크가 있으면 아무것도 쓰지 않고 멈춘다(그 안의 스킬은 `.claude/skills/`로 옮긴다). 링크를 처음 더하는 upgrade PR은 관리 해시 밖의 경로를 바꾸므로 소유자 병합이다. 2026-12-02에 소유자 기기에서 Grok CLI(`grok inspect --json`)가 `.agents/skills` symlink를 따라 저장소 스킬을 읽는 것과 Cursor CLI가 `.claude/skills/`에서 읽는 것을 확인했다. 두 도구 모두 신뢰한 폴더에서만 읽었다. 공식 문서(2026-12-02 확인): Grok은 [skills 문서](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)가 신뢰하지 않은 폴더의 프로젝트 스킬을 건너뛴다고 적는다. Cursor는 [skills 문서](https://cursor.com/docs/skills)가 `.claude/skills/`를 프로젝트 스킬 폴더로 적지만, CLI가 신뢰한 폴더에서만 읽는다는 공식 문서는 찾지 못했다. Codex, Antigravity, Gemini CLI가 symlink를 따라 읽는지는 확인하지 않았다. 이 스킬들은 도구마다 전역에도 깔려 있는 경우가 많아, 저장소 사본을 더하면 같은 이름이 둘 이상 생기고 판이 갈린다. 판의 기준은 이 사본과 lock이다. 로컬에서는 같은 이름의 전역 스킬이 대신 불릴 수 있으니, 전역 설치는 이 스킬들을 빼거나 lock의 판(Matt는 태그)에 맞춘다. 스킬을 불러오지 못하는 도구는 위 「단계별 스킬」대로 `SKILL.md`를 직접 읽는다.
 - 갱신 기준은 출처마다 lock에 있다. 태그가 있는 출처(Matt)는 나온 지 `days`(7)일이 지난 가장 새 태그를 받는다. 태그 날짜는 태그 객체의 날짜이고, 자기 날짜가 없는 가벼운 태그(lightweight)는 받지 않는다. 고정한 커밋보다 앞서지 않는 태그는 건너뛴다. 태그가 없는 출처(pstack의 `cursor/plugins`)는 `branch`에서 `days`일보다 오래된 마지막 커밋을 받고, `plugin.json`의 `version`과 커밋 SHA를 함께 적는다. 판은 앞으로만 간다. 우리 스킬의 바이트가 그대로면 받지 않는다.
 - 원본에 새 스킬이 생겨도 저절로 복사하지 않는다. `skills-bump`는 lock 스킬 폴더 옆에 있는데 lock에도 출처의 `skip`에도 없는 스킬을 알리고, `--check`는 그것만 있어도 1로 끝난다. 위 결정대로 새 스킬은 `skills`에 더해 받는다. 다른 출처의 같은 이름(pstack `tdd`·`teach`)은 lock에 이미 있는 이름이라 알리지 않는다. 지금 `skip`은 비어 있다. `skip`은 소유자가 빼기로 정한 이름만 이유와 함께 적는다(이유는 이 절에). 같은 출처의 `skills`와 `skip`에 한 이름을 함께 두면 실패한다. lock 이름 규칙(소문자·숫자·`-`)에 맞지 않는 원본 폴더는 lock에 담을 수 없으므로 알리지 않는다.
 - 한 출처의 스킬은 한 판으로 함께 바뀐다. 그래서 `requires`는 같은 출처의 스킬만 적을 수 있다.
@@ -130,20 +129,20 @@ GitHub Issue가 원본이다(POLICY §8). Issue를 대신하거나 Issue와 동�
 
 1. `.github/workflows/skills-bump.yml`이 주 1회 `python3 -I baseline.py skills-bump --check`를 돌린다. 새 판이나 lock에 없는 새 스킬이 있으면 Issue 「skills-bump: 새 스킬 판」을 열거나 본문을 바꾼다. 모델은 쓰지 않는다. 새 스킬은 위 「스킬 사본」대로 lock의 `skills`에 더한 뒤 2번대로 `skills-bump`를 돌려 사본까지 한 PR에 담는다.
 2. 소유자가 repo-baseline 클론에서 `python3 -I baseline.py skills-bump`를 돌린다(에이전트 샌드박스는 `.claude/` 쓰기를 막는다). `skills/`, 에이전트 원본(`core/.claude/agents/`), lock, `baseline.py`의 `MANAGED`를 바꾼다. 루트의 `.baseline/`·`.claude/`(스킬·에이전트 사본, 훅 고정 해시)는 낸 태그의 판이라 건드리지 않고, 다음 릴리스 PR이 `upgrade --worktree <태그>`로 맞춘다. 받은 바이트는 REST 트리의 blob SHA와 맞춰 본다. symlink·submodule과 1MiB 넘는 파일은 받지 않는다. 바꿀 스킬 폴더에 커밋하지 않은 변경(추적하지 않는 파일 포함)이 있거나, 쓰는 경로에 symlink가 있으면 아무것도 쓰지 않고 멈춘다.
-3. 그 세션이 PR을 연다. 민감한 파일을 바꾸므로 어려움이고, 소유자가 diff를 읽고 병합한다. 바뀐 스킬이 위 표나 POLICY와 어긋나면(예: 같은 세션 리뷰, 병합 단계 추가) PR 본문에 적는다.
+3. 그 세션이 PR을 연다. 민감한 파일을 바꾸므로 소유자 병합이다. 바뀐 스킬이 위 표나 POLICY와 어긋나면(예: 커밋 전 리뷰, 병합 단계 추가) PR 본문에 적는다.
 
 workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_dispatch`로 띄운 CI의 `ci` check run은 그 커밋에서 성공했지만 PR의 check 목록에 들어가지 않아 PR이 `BLOCKED`로 남았다. 이 저장소는 GitHub Actions가 PR을 만들지 못하게 되어 있다(`can_approve_pull_request_reviews: false`). 앱 토큰 같은 장기 비밀값은 더하지 않는다.
 
 ## 실행 위치마다 적용되는 것
 
-도구는 고르지 않는다. 흐름은 어느 도구로 해도 막히지 않아야 하고, 실행 위치의 종류로 규칙을 정한다. 종류는 두 축으로 나눈다. 어디서 도는가(내 기기, 클라우드)와 세션이 몇 개인가(하나, 여럿)다. 폰이나 웹에서 지시해도 실행이 내 기기에서 되면(원격 연결) 내 기기다. 기본 실행 위치는 클라우드다. 클라우드에서 안 되는 단계(아래 「v2에 주는 뜻」)와 아래 표에서 칸이 `?`인 단계만 내 기기에서 하고, 밖에서 지시할 때는 원격 연결로 붙는다. 모든 단계는 내 기기로도 끝낼 수 있어야 한다. 클라우드 장애나 사용량 한도 때의 대체 경로다. 리뷰처럼 구현과 다른 컨텍스트가 필요한 단계는 세션을 나눈다(클라우드 다중 또는 로컬 다중).
+도구는 고르지 않는다. 흐름은 어느 도구로 해도 막히지 않아야 하고, 실행 위치의 종류로 규칙을 정한다. 종류는 두 축으로 나눈다. 어디서 도는가(내 기기, 클라우드)와 세션이 몇 개인가(하나, 여럿)다. 폰이나 웹에서 지시해도 실행이 내 기기에서 되면(원격 연결) 내 기기다. 기본 실행 위치는 클라우드다. 클라우드에서 안 되는 단계(아래 「v2에 주는 뜻」)와 아래 표에서 칸이 `?`인 단계만 내 기기에서 하고, 밖에서 지시할 때는 원격 연결로 붙는다. 모든 단계는 내 기기로도 끝낼 수 있어야 한다. 클라우드 장애나 사용량 한도 때의 대체 경로다. 리뷰는 구현 대화를 물려받지 않는 하위 에이전트나 다른 세션이 한다.
 
 | | 세션 하나 | 세션 여럿 |
 | --- | --- | --- |
 | 내 기기 | 로컬 단독 | 로컬 다중: 한 세션이 하위 에이전트나 다른 세션(worktree)을 띄운다 |
 | 클라우드 | 클라우드 단독: 제공자의 환경이 저장소 하나를 받아 작업한다 | 클라우드 다중: 한 작업이나 화면이 클라우드 세션 여러 개를 띄운다 |
 
-다중에서 보는 것은 두 가지다. 세션마다 아래 표의 무엇(지침, 스킬, deny·훅, GitHub, 비밀값)을 받는가, 리뷰하는 세션이 구현 대화에서 떨어져 있는가(POLICY §3)다. 코디네이터가 있어도 리뷰 격리와 실행 위치 규칙은 같다. 다중의 세션은 각각 같은 줄의 단독 칸을 따른다.
+다중에서 보는 것은 두 가지다. 세션마다 아래 표의 무엇(지침, 스킬, deny·훅, GitHub, 비밀값)을 받는가, 리뷰하는 세션이 구현 대화에서 떨어져 있는가(POLICY §3)다. 다중의 세션은 각각 같은 줄의 단독 칸을 따른다.
 
 ### 도구별로 확인한 것
 
@@ -183,20 +182,10 @@ workflow가 PR까지 열지 않는 까닭(2026-11-23 실측, #182): `workflow_di
 - 클라우드에서 브랜치 push와 PR이 된다고 확인된 것은 Claude, Codex, Cursor, Jules다. Grok Bot과 Antigravity 클라우드는 문서가 없으니 로컬에서 한다. Claude 클라우드에서는 GraphQL을 쓰는 `gh pr`·`gh issue`가 실패하고, 다른 도구는 문서가 없다. 그래서 Issue를 만들고 고치는 스펙·티켓 단계는 내 기기에서 한다. `enqueue`는 로컬에서는 직접 넣고, 클라우드에서는 `github/enqueue.yml` workflow에 댓글로 요청한다(검사는 같다). 클라우드에서도 도는 명령(`check`, `review-preflight`, `budget`, `review-status`, `review-report`)은 GitHub REST와 `git`만 쓴다(`git`이 막히면 REST로 읽는다. `review-status`·`review-report`는 GraphQL 대신 프록시의 `ccr` 경로로 스레드를 읽는다).
 - 브랜치 보호·ruleset·필수 check를 읽을 때는 `gh api .../protection`을 쓰지 않는다(코어 deny가 막는다). 저장소 설정은 소유자 계정으로 `python3 -I .baseline/baseline.py github plan`을 읽는다. 이 명령은 지금 값을 다 출력하지 않고 기준값(공통값과 `.github/repository-settings.json`)과 다른 곳만 `github: 차이: <경로>: <지금 값> -> <기준값>`으로 출력한다. `차이 없음`이면 보호·ruleset·필수 check(`protection.required_status_checks.checks`)가 기준값과 같다. 그러니 필수 check 이름은 기준값에서 읽는다. 선언한 예외(`exceptions`)는 보지 않는다. `.github/repository-settings.json`이 없으면 실패한다. 허용 훅의 목록에 없어 권한 확인을 거친다. PR 하나에서는 `review-status <PR>`가 보호와 `rules/branches`에서 필수 CI를 읽고, 결과가 없거나 통과하지 않은 것만 `필수 CI <이름>: <상태>`로 출력한다(통과한 이름은 출력하지 않는다).
 - 태그 push는 Claude 클라우드가 거부하고 다른 도구는 문서가 없다. 그래서 repo-baseline의 태그는 도구가 내지 않는다. 릴리스 PR이 `main`에 병합되면 `.github/workflows/release-tag.yml`이 `baseline.py`의 `VERSION`으로 주석 태그 `v<판>`을 낸다(그 commit에 릴리스 노트 `docs/releases/v<판>.md`가 없으면 내지 않고 실패한다).
-- 어려움 리뷰어를 고르는 순서, headless 60분 제한, 다른 모델 패밀리 리뷰 앱의 규칙은 POLICY §3이 정한다. 아래는 앱을 부를 때 쓰는 명령과 앱별로 확인한 것이다.
-  - 명령: `python3 -I .baseline/baseline.py cross-review <PR> --app claude|codex|gemini|cursor [--effort <단계>] --why "<까닭>"`. 명령은 앱을 고르지 않고 검사만 한다. 거절하면 까닭과 할 일을 출력한다.
-  - 구현 커밋의 trailer에 모델 이름이나 세션 링크가 없으면 명령이 구현자 패밀리를 몰라 거절한다(이메일 도메인·사람 이름은 보지 않는다).
-  - 앱은 기기도 키도 필요 없다. Claude 앱은 `github/claude-review.yml` 복사와 secret 설정이 먼저다(`github/README.md`). Claude 트리거와 workflow는 이 저장소에서 실행해 보지 않았다.
-  - Codex는 지적이 없으면 리뷰 대신 PR 댓글을 단다. Gemini는 상태 댓글이 없고, 한도에 걸리면 일일 한도(daily quota limit) 경고 댓글을 단다([PR 401](https://github.com/minjunkim-labs/repo-baseline/pull/401) 댓글, 2026-12-10 확인).
-  - Bugbot의 `--effort` 값은 표시에 적힐 뿐 앱 설정을 바꾸지 않으니 Cursor 설정의 값과 같게 준다. Bugbot effort를 댓글로 바꿀 수 있는지는 확인하지 않았다.
-  - Codex·Bugbot·Gemini가 숨은 표시 줄이 붙은 트리거를 알아보는 것은 2026-12-02 시험 저장소에서 확인했다.
-  - 2026-12-11에 다른 회사 CLI 리뷰어 하나가 [PR 415](https://github.com/minjunkim-labs/repo-baseline/pull/415)에서 절차 전체(preflight, check·test, 수정 커밋과 push, `review-report`로 Review 칸)를 실행했다. 다른 도구는 해 보지 않았다.
-  - 근거: [Claude Code Action](https://github.com/anthropics/claude-code-action/blob/main/docs/setup.md) (2026-12-03 확인), [Codex](https://learn.chatgpt.com/docs/third-party/github), [Bugbot](https://docs.grok.com/build/agents-window/bugbot), [Gemini Code Assist](https://docs.cloud.google.com/gemini/docs/code-review/use-code-assist-github) (2026-12-02 확인).
 - 비밀값이 필요한 일은 내 기기에서 한다. 큐 넣기는 클라우드에서도 `enqueue`가 workflow에 요청해 된다. 클라우드에는 병합 권한이 없는 비밀값만 둔다(POLICY §7).
 - workflow 앱(`enqueue.yml`)이 큐로 병합한 PR은 본문의 `Closes #N`이 Issue를 닫지 않았다(baseline-e2e 실측 8건. 소유자 계정이 병합한 PR은 닫혔다). PR을 연 세션이 병합을 확인한 뒤 남은 Issue를 `gh api -X PATCH repos/<저장소>/issues/<N> -f state=closed -f state_reason=completed`로 닫는다.
-- 사람이 연 세션은 코디네이터(조율 세션)다(POLICY §3). 설계·구현·수정·리뷰는 층 표의 층으로 띄운다. PR은 코디네이터가 연다. 구현 에이전트는 커밋하고 push하지만 PR을 열지 않는다. 그래서 POLICY의 「PR을 연 세션」은 코디네이터다. 층 표는 사용자 전역 지시가 가리키는 곳에서 읽고, 클라우드 세션은 그 사본(예: 계정 스킬)에서 읽는다. 층 표에는 어려움 리뷰어를 고를 도구 우선순위도 둔다.
 - 여러 저장소 작업은 저장소마다, 그 저장소를 주 작업 폴더로 연 세션 하나에서 한다. Claude Code 세션은 주 작업 폴더 저장소의 `.claude/settings.json`만 적용하므로, 한 세션에 붙인 다른 저장소에는 그 저장소의 deny가 걸리지 않는다(2026-12-01 실측). 에이전트 설정 자체를 바꾸는 일도 예외가 아니다. 자기 권한을 넓히는 편집은 사용자가 그 세션에서 직접 요청해야 하므로(2026-12-01 실측: 띄운 세션들이 settings.json ask 삭제에서 사용자 승인을 기다리며 멈췄다), 그 저장소의 세션에서 사용자가 한 번 승인한다.
-- 다중(코디네이터가 세션을 띄우는 것)이 기본이다. 세션마다 위 단독 칸을 따른다. 띄울 수 없는 도구에서는 사람이 연 세션이 설계·구현·수정을 직접 하고 리뷰는 사람에게 알리므로(POLICY §3) 흐름은 돈다. 리뷰를 맡기는 세션이 구현 대화를 물려받는지(fork 등)는 도구마다 확인한다.
+- 다중에서는 세션마다 위 단독 칸을 따른다. 하위 에이전트를 띄울 수 없는 도구에서는 새 세션에서 `code-review`와 보안 리뷰를 하고, 그것도 안 되면 소유자에게 알린다. 리뷰를 맡기는 세션이 구현 대화를 물려받는지(fork 등)는 도구마다 확인한다.
 
 ### 무엇을 어느 층에 두는가
 
