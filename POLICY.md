@@ -46,8 +46,8 @@ repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이�
 
 진행:
 
-1. `/implement #<Issue>`로 구현한다. 스펙 전체는 `/implement-spec`이다. 스킬은 있는 그대로 쓴다.
-2. `code-review`를 부르기 전에 커밋한다. 커밋 메시지에 Issue 번호를 쓴다. 기준점은 `origin/main`과의 merge-base이고 기준 문서는 `REVIEW.md`다. 리뷰 에이전트는 구현 대화를 물려받지 않는 새 컨텍스트로 시작한다.
+1. `/implement #<Issue>`로 구현한다. Issue가 필요 없는 일(§8)은 `/implement <할 일>`이다. 스펙 전체는 `/implement-spec`이다. 스킬은 있는 그대로 쓴다.
+2. `code-review`를 부르기 전에 커밋한다. 커밋 메시지에 Issue 번호를 쓴다. Issue가 없으면 §2의 완료 기준과 깨지면 안 되는 것을 `code-review`에 스펙으로 넘긴다. 기준점은 `origin/main`과의 merge-base이고 기준 문서는 `REVIEW.md`다. 리뷰 에이전트는 구현 대화를 물려받지 않는 새 컨텍스트로 시작한다.
 3. 구현 세션이 지적을 판정하고 고친다. 고쳤으면 직전에 리뷰한 head 뒤의 변경만 다시 리뷰한다. 최대 3라운드다. 버린 지적은 까닭과 함께 적는다.
 4. PR을 열고, 리뷰 봇을 쓰는 저장소면 봇에 한 번 요청한다(아래 「외부 리뷰」). 그 뒤 `review-report`로 Review 칸을 쓴다.
 5. 소유자 병합이면 새 컨텍스트에서 [prompts/review.md](prompts/review.md)로 보안 리뷰를 한 번 하고 결과를 「보안 리뷰」 칸에 더한다. 이 칸이 비었거나 본 head 뒤 커밋이 재리뷰 예외(§5)로 덮이지 않으면 병합 준비가 아니다. 결과 없이 끝나면 한 번 다시 띄운다. 또 그러면 소유자에게 "리뷰 미완"을 알린다.
@@ -132,9 +132,10 @@ PR 본문 Merge Danger에 영향 범위, revert로 돌아오지 않는 것(예: 
 ## 8. 작업 추적
 
 - 시작 전에 열린 PR과 Issue에서 같은 일을 찾는다. 있으면 그 PR을 잇거나 소유자에게 묻는다.
-- 작업의 원본은 GitHub Issue 한 곳이다. Issue를 대신하거나 Issue와 동기화하는 GitHub 밖 작업 추적 도구(예: Linear, Jira)는 쓰지 않는다. 우선순위·일정은 Restricted Issue 필드에 둔다(WORKFLOW 「계획 관리」).
+- Issue로 추적하는 작업의 원본은 GitHub Issue 한 곳이다. Issue를 대신하거나 Issue와 동기화하는 GitHub 밖 작업 추적 도구(예: Linear, Jira)는 쓰지 않는다. 우선순위·일정은 Restricted Issue 필드에 둔다(WORKFLOW 「계획 관리」).
 - 우선순위·일정·내부 판단과 취약점 설명은 공개 Issue·PR·커밋에 적지 않는다. 공개 Issue에는 Restricted Issue 필드 값이 들지 않는다([GLOSSARY 「공개 Issue」](https://github.com/minjunkim-labs/repo-baseline/blob/main/GLOSSARY.md)).
-- PR 본문에 원본 Issue를 닫는 키워드와 함께 적는다. 예: `Closes #12`.
+- 지금 세션이 PR 하나로 끝내는 일은 Issue 없이 해도 된다. 그때는 PR 본문의 완료 기준이 스펙이다. PR이 둘 이상 필요하거나, 다른 세션이나 사람에게 넘기거나, 나중으로 미루는 일은 Issue를 먼저 만든다.
+- 원본 Issue가 있으면 PR 본문에 닫는 키워드와 함께 적는다. 예: `Closes #12`. 없으면 `Closes #` 줄을 지운다.
 - 작업 중 그 PR의 완료 기준 밖에서 결함을 찾으면 그 PR에서 고치지 않고 재현 방법을 적은 Issue를 하나 남긴다. 취약점은 공개 Issue에 쓰지 않고 §7의 비공개 경로로만 알린다.
 
 ## 9. 바닥
