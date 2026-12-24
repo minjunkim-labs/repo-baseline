@@ -129,7 +129,7 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 
 권한은 `actions: write`(실행·job 조회, 다시 돌리기), `checks: read`(annotation 조회), `contents: read`(기본 브랜치의 head 조회), `pull-requests: read`(열린 PR의 head 조회)다. 체크아웃도 PR 코드 실행도 없다. 이벤트 값은 `env:`로만 셸에 넘기고, PR 작성자가 정하는 브랜치 이름은 `gh api`의 필드로만 보낸다.
 
-변경과 무관한 플랫폼 job을 건너뛰는 일은 프로젝트의 CI가 정한다. 공통 [ci.yml](ci.yml)은 건너뛰지 않는다. 건너뛸 때는 아래를 지킨다.
+변경과 무관한 플랫폼 job을 건너뛰는 일은 프로젝트의 CI가 정한다. 공통 [ci.yml](ci.yml)은 macOS를 `main` push에서만 돌리고, 바뀐 파일을 보고 고르지는 않는다. 건너뛸 때는 아래를 지킨다.
 
 - 바뀐 파일이 모두 그 플랫폼 job이 읽지 않는 파일일 때만 건너뛴다. 모르는 경로가 있거나 변경 목록을 읽지 못하면 돌린다. 경로 목록은 그 프로젝트가 정한다.
 - 결과를 모으는 job은, 건너뛸지 고르는 job이 성공했고 그 job이 건너뛰라고 했을 때만 `skipped`를 받아들인다. 그 밖의 `skipped`는 실패다.
