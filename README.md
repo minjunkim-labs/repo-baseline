@@ -43,7 +43,7 @@
 | 기본 | [ops](ops/) | 배포해서 사람이 쓰는 앱이면 켠다. 빼는 도구만 이유와 함께 적는다 |
 | 선택 | [team](team/) | 쓰기 권한이 있는 사람이 둘 이상이면 켠다. CODEOWNERS와 사람 승인 |
 
-구현은 `/implement #<Issue>`(PR 하나로 끝나는 일은 Issue 없이 `/implement <할 일>`도 된다. POLICY §8)로 하고 그 안에서 `code-review`가 돈다. 등급은 `review-preflight`가 정하고 둘이다(POLICY §3). 자동 병합(문서, 에셋, upgrade·Dependabot 예외, `상시 지시(자동 병합)` 줄로 켠 저장소의 작은 코드 PR)은 에이전트가 `enqueue`로 넣는다. 소유자 병합(그 밖의 모두)은 [prompts/review.md](prompts/review.md)로 보안 리뷰를 한 번 더 한 뒤 소유자가 diff를 읽고 넣는다. 같은 지적이 반복되면 [prompts/retro.md](prompts/retro.md)를 실행한다. 병합된 소유자 병합 PR은 매달 [prompts/sampling.md](prompts/sampling.md)로 표본을 다시 리뷰한다. 에이전트가 앱을 직접 띄워 보고 눌러 볼 수 있게 하려면 [prompts/app-drive.md](prompts/app-drive.md)를 첨부한다.
+구현은 `/implement #<Issue>`(Issue 없이 해도 되는 일은 POLICY §8)로 하고 그 안에서 `code-review`가 돈다. 등급은 `review-preflight`가 정하고 둘이다(POLICY §3). 자동 병합(문서, 에셋, upgrade·Dependabot 예외, `상시 지시(자동 병합)` 줄로 켠 저장소의 작은 코드 PR)은 에이전트가 `enqueue`로 넣는다. 소유자 병합(그 밖의 모두)은 [prompts/review.md](prompts/review.md)로 보안 리뷰를 한 번 더 한 뒤 소유자가 diff를 읽고 넣는다. 같은 지적이 반복되면 [prompts/retro.md](prompts/retro.md)를 실행한다. 병합된 소유자 병합 PR은 매달 [prompts/sampling.md](prompts/sampling.md)로 표본을 다시 리뷰한다. 에이전트가 앱을 직접 띄워 보고 눌러 볼 수 있게 하려면 [prompts/app-drive.md](prompts/app-drive.md)를 첨부한다.
 
 ## 적용 중인 프로젝트
 
