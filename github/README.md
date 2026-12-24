@@ -15,7 +15,7 @@
 | `.gemini/config.yaml` | Gemini Code Assist 앱을 설치한 저장소만. 아래 「Gemini Code Assist 설정」 |
 | 버그 Issue 양식 | [ISSUE_TEMPLATE/bug.yml](ISSUE_TEMPLATE/bug.yml)을 `.github/ISSUE_TEMPLATE/bug.yml`로 복사한다. 재현 판정 절차는 [WORKFLOW.md](../WORKFLOW.md)의 「버그 Issue 재현 판정」 |
 
-`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. workflow가 바뀐 upgrade PR은 소유자 병합이다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 자동 병합이다.
+`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. 지금 판에 없던 이름이면 저장소가 만든 파일일 수 있으니 그대로 써도 된다. workflow가 바뀐 upgrade PR은 소유자 병합이다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 자동 병합이다.
 
 ## 클라우드에서 큐에 넣기
 
@@ -91,7 +91,7 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge queue」만 보여 준다. [merge-queue-dequeued.yml](merge-queue-dequeued.yml)은 `pull_request`의 `dequeued`에서 돌아 PR에 이유 댓글 하나(`<!-- merge-queue-dequeued:v1 -->`)를 단다. 이유(GitHub이 준 `reason`), 그 PR의 마지막 merge group 실행에서 실패·취소·시간 초과한 job의 이름과 링크, 각 job의 오류 줄, 실행 링크, 다음 할 일이다. job 이름은 100자가 넘으면 100자에서 자르고 「…」를 붙인다. 오류 줄은 그 job의 check run annotation 가운데 `failure` 수준 메시지를 앞에서 3개까지 job 줄 아래에 붙인다. 내용이 없는 「Process completed with exit code N.」은 뺀다. 메시지는 PR 작성자가 바꿀 수 있으므로 한 줄로 합치고 백틱과 제어 문자를 지운 뒤 200자에서 자르고 코드 스팬에 넣는다. 그래서 Markdown·HTML·링크·멘션(`@`)이 동작하지 않는다. 체크아웃도 PR 코드 실행도 없고 이벤트 값은 `env:`로만 셸에 넘긴다. `pull_request_target`은 쓰지 않는다.
 
 - 소비 레포는 `.github/workflows/merge-queue-dequeued.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/merge-queue-dequeued.yml .github/workflows/merge-queue-dequeued.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다.
-- 권한은 `actions: read`(실행·job 조회), `checks: read`(job의 annotation 조회), `pull-requests: write`(댓글)다. 이슈 댓글 API는 Issues 쓰기와 Pull requests 쓰기 중 하나면 되고, `contents`는 체크아웃이 없어 쓰지 않는다. 실행 조회가 실패해도 이유는 댓글로 단다. annotation 조회가 실패하면 그 job 줄만 단다.
+- 권한은 `actions: read`(실행·job 조회), `checks: read`(job의 annotation 조회), `pull-requests: write`(댓글)다. PR에 댓글을 달려면 Pull requests 쓰기가 있어야 한다. 문서는 Issues 쓰기로도 된다고 하지만 `enqueue.yml`에서 `issues: write`만으로는 실패했다. `contents`는 체크아웃이 없어 쓰지 않는다. 실행 조회가 실패해도 이유는 댓글로 단다. annotation 조회가 실패하면 그 job 줄만 단다.
 - 이 댓글은 `enqueue`·`review-status`가 판정하지 않은 외부 리뷰로 세지 않는다(`github-actions[bot]`이 쓰고 첫 줄이 `<!-- merge-queue-dequeued:v1 -->`와 같을 때만이다). 그래서 PR을 큐에 다시 넣으려고 Review 칸을 다시 쓸 필요가 없다.
 - 병합으로 큐를 떠난 PR에는 댓글을 달지 않는다. GitHub은 병합할 PR도 큐에서 빼고, 이 저장소 PR #325·#334의 타임라인은 `removed_from_merge_queue` 1초 뒤에 `merged`를 적는다. 그래서 payload의 `pull_request.merged`가 아직 거짓일 수 있다. step은 PR을 5·10·15초 뒤 세 번 다시 읽어 병합됐으면 끝낸다. 진짜로 빠진 PR은 댓글이 약 30초 늦다. 읽기가 실패하면 병합되지 않은 것으로 본다(2026-12-05 타임라인으로 확인했고, workflow를 돌려 보지는 않았다).
 - 충돌로 빠진 PR에는 댓글이 없다. `pull_request` workflow는 PR에 merge conflict가 있으면 돌지 않는다([워크플로 트리거](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows) `pull_request` 메모, 2026-12-05 확인).

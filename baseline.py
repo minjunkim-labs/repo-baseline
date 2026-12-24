@@ -924,8 +924,8 @@ MANAGED = {
 # does not need them. upgrade swaps a copy that still has these bytes for the tag's. test_baseline.py keeps them equal to github/.
 WORKFLOWS = {
     ".github/workflows/ci.yml": "c38fcd970d47fa11437a188dabaf49298f56adcd21aeb57e1b2b5f34a98fa381",
-    ".github/workflows/enqueue.yml": "6170e7efd21334531df451b9e74f253bc8a968d3477f0a7138614f111be3bab9",
-    ".github/workflows/merge-queue-dequeued.yml": "a82c84646edf1a13eefaa48778d91090a96e3eae4a8a4866d72c85e6fd9b0ce6",
+    ".github/workflows/enqueue.yml": "37350a91f67fdb3b21269bfeea2674725dab3f7169dd78ed1657a86907225343",
+    ".github/workflows/merge-queue-dequeued.yml": "0c27c393032d8a158cd02510917a155e0788c22505195630571564d99f7e4f7b",
     ".github/workflows/rerun-unacquired.yml": "bdba7ed94af89854a1c66a09f3193a9ec6d132852ca2d7ebb07c5a626b63a955",
 }
 SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
@@ -2712,9 +2712,9 @@ def pr_target(pr, remote):
         return match.group(1), match.group(2)
     if not pr.isdigit():
         raise ValueError("PR은 번호나 https://github.com/<owner>/<repo>/pull/<번호>다")
-    repo, url = remote_repo(remote)
+    repo, _ = remote_repo(remote)
     if not repo:
-        raise ValueError(f"remote {remote}가 GitHub 저장소가 아니다: {url!r}")
+        raise ValueError(f"remote {remote}가 GitHub 저장소가 아니다. `git remote get-url {remote}`로 본다")  # the URL can hold a token
     return repo, pr
 
 
