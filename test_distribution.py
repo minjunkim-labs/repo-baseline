@@ -102,8 +102,8 @@ class DistributionTests(unittest.TestCase):
     def test_own_workflows_are_the_templates(self):
         import baseline
 
-        # check.yml is repo-specific. These three workflows are copies of the GitHub profile templates.
-        for name in ("claude-review.yml", "enqueue.yml", "merge-queue-dequeued.yml"):
+        # check.yml is repo-specific. These four workflows are copies of the GitHub profile templates.
+        for name in ("claude-review.yml", "enqueue.yml", "merge-queue-dequeued.yml", "rerun-unacquired.yml"):
             own = f".github/workflows/{name}"
             template = f"github/{name}"
             with self.subTest(workflow=name):

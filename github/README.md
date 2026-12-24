@@ -10,12 +10,13 @@
 | Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다. 복사한 workflow만 쓰는 action 둘(`anthropics/claude-code-action`, `actions/create-github-app-token`)은 `ignore`로 뺀다. 그 둘은 이 저장소에서만 올리고 `upgrade`로 받는다 |
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
 | 큐에서 빠진 이유 댓글 | [merge-queue-dequeued.yml](merge-queue-dequeued.yml)을 `.github/workflows/merge-queue-dequeued.yml`로 복사한다. 아래 「큐에서 빠진 이유」 |
+| 서버를 못 받은 job 다시 돌리기 | macOS job처럼 서버(runner)를 못 받는 일이 있는 저장소만 [rerun-unacquired.yml](rerun-unacquired.yml)을 `.github/workflows/rerun-unacquired.yml`로 복사한다. 아래 「서버를 못 받은 job 다시 돌리기」 |
 | Claude 리뷰 | [claude-review.yml](claude-review.yml)을 `.github/workflows/claude-review.yml`로 복사한다. 아래 「Claude 리뷰 설정」 |
 | 버그 Issue 양식 | [ISSUE_TEMPLATE/bug.yml](ISSUE_TEMPLATE/bug.yml)을 `.github/ISSUE_TEMPLATE/bug.yml`로 복사한다. 재현 판정 절차는 [WORKFLOW.md](../WORKFLOW.md)의 「버그 Issue 재현 판정」 |
 | `.coderabbit.yaml` | 아래 「CodeRabbit 설정」 |
 | `.gemini/config.yaml` | 아래 「Gemini Code Assist 설정」 |
 
-`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`claude-review.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. workflow가 바뀐 upgrade PR은 어려움이고 소유자가 병합한다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 쉬움이다.
+`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`claude-review.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. workflow가 바뀐 upgrade PR은 어려움이고 소유자가 병합한다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 쉬움이다.
 
 ## 클라우드에서 큐에 넣기
 
@@ -98,6 +99,50 @@ PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge
 - 실행 찾기는 `event=merge_group` 최근 100건에서 `head_branch`가 `gh-readonly-queue/<base>/pr-<번호>-`로 시작하는 것 중 가장 늦은 group의 실행(최대 10개)이다. 한 쪽만 읽으므로 실행이 아주 많은 저장소에서는 못 찾을 수 있고, 그러면 job 목록 없이 이유만 단다.
 - 후속: `review-status`·`enqueue`가 같은 이유를 출력하게 할 수 있다. 구현하지 않았다.
 - 근거(2026-12-05 확인): [pull_request 웹훅](https://docs.github.com/en/webhooks/webhook-events-and-payloads#pull_request)(`dequeued`는 「A pull request was removed from the merge queue.」, `reason`은 필수 문자열이지만 값 목록이 없어 받은 값을 그대로 보인다), [워크플로 트리거](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)(`dequeued`는 `pull_request`의 활동 유형, `merge_group`은 별개 이벤트), [머지 큐 관리](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)(큐 임시 브랜치는 `gh-readonly-queue/{base_branch}`로 시작), [GitHub App 권한 표](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)(이슈 댓글 생성: Issues 또는 Pull requests 쓰기, 실행·job 조회: Actions 읽기). annotation 조회는 [check run 문서](https://docs.github.com/en/rest/checks/runs#list-check-run-annotations)대로 Checks 읽기다(2026-12-06 확인). job의 `check_run_url` 끝 숫자가 check run id다. BGLike PR #884의 policy job annotation에 실제 원인(「리뷰한 head:」 SHA가 없다는 문장)이 일반 줄 「Process completed with exit code 1.」과 함께 있었다(2026-12-06 확인). 포크 PR에서는 `GITHUB_TOKEN`이 읽기 전용이라(워크플로 트리거 문서 `pull_request`) 댓글 단계가 실패한다. 문서에 없어 확인하지 못한 것: `reason` 값, Dependabot PR이 빠질 때 토큰이 읽기 전용인지(Dependabot이 일으킨 실행은 읽기 전용이지만 `dequeued`를 일으킨 actor가 누구인지 문서에 없다), `pr-<번호>-` 브랜치 이름 형식(문서는 접두사까지만 적는다. 이 저장소의 실제 merge_group 실행은 `gh-readonly-queue/main/pr-334-61846e8…`처럼 이 형식이다. 2026-12-05 확인). `pull_request` 실행의 workflow 파일은 PR의 merge ref에서 오므로 PR이 이 파일을 바꿀 수 있다. 실제 저장소에서 돌려 보지 않았다.
+
+## 서버를 못 받은 job 다시 돌리기
+
+GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job은 step을 하나도 돌리지 못하고 `cancelled`나 `failure`로 끝나고, 결과를 모으는 `ci` job도 실패한다. [rerun-unacquired.yml](rerun-unacquired.yml)은 CI 실행이 끝날 때 `workflow_run`으로 돌아, 실패한 까닭이 이것뿐이면 10분 뒤 실패한 job과 그 job에 기대는 job만 다시 돌린다. 성공한 job은 결과를 유지한다. 검사 결과를 바꾸지 않으므로 필수 체크 `ci`는 다시 돈 job이 성공해야 통과한다.
+
+아래가 모두 맞을 때만 다시 돌린다. 기다리기 전과 뒤에 두 번 처음부터 확인한다.
+
+- 같은 저장소 브랜치의 `pull_request` 실행이고 그 커밋이 아직 열린 PR의 head다. 또는 기본 브랜치의 `push` 실행이고 그 커밋이 아직 기본 브랜치의 head다.
+- 그 커밋에 같은 workflow·같은 이벤트의 더 새 실행이나 더 새 시도가 없다.
+- 서버를 못 받은 job이 하나 이상 있다. step이 없고, runner가 없고, check run annotation에 「The job was not acquired by Runner of type hosted」나 「The job was not started because it repeatedly failed to be acquired」가 있는 job이다.
+- 나머지 job은 성공했거나 건너뛰었거나, `AGGREGATE_JOBS`에 적힌 이름으로 실패했다.
+- 지금 시도가 `MAX_ATTEMPTS`(6)번째보다 앞이다. 첫 실행도 센다.
+
+다시 돌리지 않는 경우는 아래와 같다.
+
+- 빌드·테스트 실패, 시간 초과, 사람이나 `concurrency`가 한 취소가 하나라도 섞인 실행. `fail-fast`가 켜진 matrix는 서버를 못 받은 job 때문에 나머지 job도 취소될 수 있고, 그러면 다시 돌리지 않는다.
+- `merge_group` 실행. 서버를 못 받아 큐에서 빠진 PR은 실행을 다시 돌려도 큐로 돌아가지 않는다. `enqueue`로 다시 넣는다.
+- 포크 PR.
+- GitHub API가 오류를 내거나 응답이 온전하지 않을 때. 이때는 이 workflow의 실행이 실패로 끝난다.
+
+판정과 이유는 이 workflow 실행의 요약(job summary)과 로그에 남는다.
+
+복사하는 법은 아래와 같다.
+
+- 그대로 복사한다. `cmp <repo-baseline>/github/rerun-unacquired.yml .github/workflows/rerun-unacquired.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. `workflow_run`은 파일이 기본 브랜치에 있을 때만 돌므로 병합한 뒤부터 동작한다.
+- CI workflow의 `name:`이 `ci`나 `CI`가 아니면 `on.workflow_run.workflows`에 그 이름을 적는다. 다른 job의 실패 때문에만 실패하는 job의 이름이 `ci`가 아니면 `AGGREGATE_JOBS`에 그 이름을 적는다. 스스로 빌드나 테스트를 돌리는 job은 적지 않는다. 적으면 그 job의 진짜 실패를 가리지 못한다.
+- 고친 사본은 `upgrade`가 그대로 두고 이름만 출력한다. 새 판은 손으로 맞춘다.
+- `WAIT_SECONDS`를 늘리면 `timeout-minutes`도 그보다 길게 둔다.
+
+권한은 `actions: write`(실행·job 조회, 다시 돌리기), `checks: read`(annotation 조회), `contents: read`(기본 브랜치의 head 조회), `pull-requests: read`(열린 PR의 head 조회)다. 체크아웃도 PR 코드 실행도 없다. 이벤트 값은 `env:`로만 셸에 넘기고, PR 작성자가 정하는 브랜치 이름은 `gh api`의 필드로만 보낸다.
+
+변경과 무관한 플랫폼 job을 건너뛰는 일은 프로젝트의 CI가 정한다. 공통 [ci.yml](ci.yml)은 건너뛰지 않는다. 건너뛸 때는 아래를 지킨다.
+
+- 바뀐 파일이 모두 그 플랫폼 job이 읽지 않는 파일일 때만 건너뛴다. 모르는 경로가 있거나 변경 목록을 읽지 못하면 돌린다. 경로 목록은 그 프로젝트가 정한다.
+- 결과를 모으는 job은, 건너뛸지 고르는 job이 성공했고 그 job이 건너뛰라고 했을 때만 `skipped`를 받아들인다. 그 밖의 `skipped`는 실패다.
+
+근거(2026-12-24 확인):
+
+- [워크플로 트리거](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run): `workflow_run`은 기본 브랜치에 있는 파일로만 돌고, 앞 workflow에 쓰기 토큰이 없었어도 쓰기 토큰을 가질 수 있다. workflow를 세 단계 넘게 잇지 못한다고 적지만 다시 돌린 실행도 단계로 세는지는 적지 않는다.
+- [실패한 job 다시 돌리기 API](https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run)와 [다시 돌리기 안내](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs): 실패한 job과 그 job에 기대는 job을 같은 커밋으로 다시 돌린다. 첫 실행 뒤 30일 안, 50번까지다.
+- [GitHub App 권한 표](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps): 위 권한 넷의 근거다. 커밋 목록 조회는 Contents 읽기다.
+- 문서에 없는 것: annotation 문구 둘. 실제 check run에서 읽은 값이다. GitHub이 문구를 바꾸면 이 workflow는 다시 돌리지 않는다.
+- 문서에 없는 것: `GITHUB_TOKEN`으로 다시 돌린 실행이 끝날 때 `workflow_run`이 다시 오는지. [GITHUB_TOKEN 문서](https://docs.github.com/en/actions/concepts/security/github_token)는 이 토큰이 일으킨 이벤트가 새 실행을 만들지 않는다고 하고, 예외 목록에 `workflow_run`이 없다. 다른 공개 저장소의 기록에서는 왔다. `github-actions[bot]`이 다시 돌린 [실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51406319826)이 끝나고 3초 뒤 [`workflow_run` 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51410953975)이 생겼다(두 실행은 시각으로 짝지었다). 같은 저장소의 [다른 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51409101016)은 봇이 2번째와 3번째 시도를 이어서 돌렸다. 그 저장소는 실행 전체를 다시 돌리는 API(`/rerun`)를 쓴다. 이 workflow가 쓰는 `rerun-failed-jobs`에서도 이벤트가 오는지와 봇이 4번째부터 돌린 기록은 보지 못했다. 이벤트가 오지 않으면 거기서 멈추고, 남은 실행은 손으로 다시 돌린다.
+- 이 workflow는 아직 실제로 돈 적이 없다. 기다리는 시간 10분은 데이터에서 얻은 값이 아니다.
 
 ## Claude 리뷰 설정
 

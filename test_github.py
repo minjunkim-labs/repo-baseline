@@ -11,6 +11,7 @@ import os
 import shlex
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -1420,6 +1421,329 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         self.assertIn("머지 큐에서 빠졌다", body)
         self.assertNotIn("실패한 job", body)
         self.assertNotIn("<b>", body)
+
+
+class RerunUnacquiredWorkflowTests(unittest.TestCase):
+    """The step's script against a fake gh that pages, filters and picks the HTTP method the way gh and GitHub do."""
+    NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
+    REPEATEDLY = "The job was not started because it repeatedly failed to be acquired (5 attempts)."
+    # A read is GET only with --method GET: gh turns a call with fields into a POST. --paginate prints the pages one after another.
+    GH = r'''
+import json, sys
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+tmp = Path(__file__).resolve().parent
+args, method, fields, paginate, rest = sys.argv[2:], None, [], False, []
+assert sys.argv[1] == "api", sys.argv
+while args:
+    arg = args.pop(0)
+    if arg == "--method":
+        method = args.pop(0)
+    elif arg == "-f":
+        fields.append(tuple(args.pop(0).split("=", 1)))
+    elif arg == "--paginate":
+        paginate = True
+    elif arg != "--silent":
+        rest.append(arg)
+method = method or ("POST" if fields else "GET")
+(url,) = rest
+with open(tmp / "calls", "a", encoding="utf-8") as log:
+    log.write(json.dumps([method, url, dict(fields)]) + "\n")
+number = len((tmp / "calls").read_text(encoding="utf-8").splitlines())
+state = json.loads((tmp / "state.json").read_text(encoding="utf-8"))
+broken = state["break"].get(str(number))
+if broken == "error":
+    print('{"message":"Server Error","status":"502"}')
+    sys.exit("gh: Server Error (HTTP 502)")
+if broken is not None and broken != "late error":
+    print(broken, end="")
+    sys.exit(0)
+query = {**dict(parse_qsl(urlsplit(url).query)), **dict(fields)}
+path, run = urlsplit(url).path, state["run"]
+if method == "POST":
+    sys.exit(0 if path == f"repos/o/r/actions/runs/{run['id']}/rerun-failed-jobs" else "gh: Not Found (HTTP 404)")
+size, key = int(query.get("per_page", 30)), None
+if path == f"repos/o/r/actions/runs/{run['id']}":
+    print(json.dumps(run))
+    sys.exit(1 if broken else 0)
+if path == f"repos/o/r/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs":
+    items, key = state["jobs"], "jobs"
+elif path.startswith("repos/o/r/check-runs/") and path.endswith("/annotations"):
+    items = [{"annotation_level": "failure", "message": m} for m in state["annotations"].get(path.split("/")[4], [])]
+elif path == "repos/o/r/pulls":
+    items = [p for p in state["pulls"] if p["state"] == query["state"] and "o:" + p["head"]["ref"] == query["head"]]
+elif path == "repos/o/r/commits":
+    items = [{"sha": sha} for sha in state["branches"][query["sha"]]]
+elif path == "repos/o/r/actions/runs":
+    items = [r for r in state["runs"] if r["head_sha"] == query["head_sha"] and r["event"] == query["event"]]
+    key = "workflow_runs"
+else:
+    sys.exit("gh: Not Found (HTTP 404)")
+pages = [items[i:i + size] for i in range(0, len(items), size)] or [[]]
+total = len(items) + state["missing"] if key == "jobs" else len(items)
+for page in pages if paginate else pages[:1]:
+    print(json.dumps({"total_count": total, key: page} if key else page), end="")
+sys.exit(1 if broken else 0)  # "late error": the pages look whole, but gh failed
+'''
+
+    def setUp(self):
+        self.text = (ROOT / "github/rerun-unacquired.yml").read_text(encoding="utf-8")
+        self.code = "\n".join(line for line in self.text.splitlines() if not line.strip().startswith("#"))
+        self.script = workflow_step(self.text, "Re-run jobs that got no runner")["run"]
+        block = self.code.split("\n        env:\n", 1)[1].split("\n        run: |", 1)[0]
+        env = dict(line.strip().split(": ", 1) for line in block.splitlines())
+        self.constants = {name: value.strip("'") for name, value in env.items() if "${{" not in value}
+
+    @staticmethod
+    def job(id, name, conclusion="success", ran=True, **changes):
+        return {"id": id, "name": name, "status": "completed", "conclusion": conclusion,
+                "steps": [{"name": "Set up job"}] if ran else [], "runner_id": 1000 + id if ran else 0,
+                "runner_name": f"GitHub Actions {id}" if ran else "",
+                "check_run_url": f"https://api.github.com/repos/o/r/check-runs/{id}", **changes}
+
+    def state(self, event="pull_request", branch="topic", message=NOT_ACQUIRED, lost="cancelled", extra=()):
+        """A finished run: linux passed, macOS got no runner, the aggregate job failed because of it."""
+        run = {"id": 5, "run_attempt": 1, "run_number": 40, "workflow_id": 9, "status": "completed", "conclusion": "failure",
+               "event": event, "head_sha": "a" * 40, "head_branch": branch}
+        return {"run": run, "runs": [dict(run)], "missing": 0, "break": {},
+                "jobs": [self.job(1, "test (linux)"), self.job(2, "test (mac)", lost, ran=False), *extra,
+                         self.job(3, "ci", "failure")],
+                "annotations": {"2": [message, "Due to capacity constraints, jobs may experience longer queue times."],
+                                "3": ["Process completed with exit code 1."]},
+                "pulls": [{"state": "open", "head": {"ref": branch, "sha": "a" * 40, "repo": {"full_name": "o/r"}}}],
+                "branches": {"main": ["a" * 40]}}
+
+    def run_step(self, state, during_wait=None, **env):
+        """Run the script as Actions does (`bash -e`); during_wait changes the state while it sleeps."""
+        run = state["run"]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            after = copy.deepcopy(state)
+            if during_wait:
+                during_wait(after)
+            (tmp / "after.json").write_text(json.dumps(after), encoding="utf-8")
+            (tmp / "fake.py").write_text(self.GH, encoding="utf-8")
+            (tmp / "gh").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -S "{tmp}/fake.py" "$@"\n', encoding="utf-8")
+            (tmp / "sleep").write_text(f'#!/bin/sh\necho "$1" >> "{tmp}/slept"\ncp "{tmp}/after.json" "{tmp}/state.json"\n',
+                                       encoding="utf-8")
+            for name in ("gh", "sleep"):
+                (tmp / name).chmod(0o755)
+            (tmp / "step.sh").write_text(self.script, encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-e", str(tmp / "step.sh")], cwd=tmp, capture_output=True, text=True, encoding="utf-8",
+                env={**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
+                     "GH_TOKEN": "t", "REPO": "o/r", "DEFAULT_BRANCH": "main", "RUN_ID": str(run["id"]),
+                     "ATTEMPT": str(run["run_attempt"]), "EVENT": run["event"], "HEAD_SHA": run["head_sha"],
+                     "HEAD_BRANCH": run["head_branch"], **self.constants, **env})
+            self.files = sorted(p.name for p in tmp.iterdir())
+            self.calls = [json.loads(line) for line in (tmp / "calls").read_text(encoding="utf-8").splitlines()]
+            self.slept = (tmp / "slept").read_text().split() if (tmp / "slept").exists() else []
+            self.summary = (tmp / "summary").read_text(encoding="utf-8") if (tmp / "summary").exists() else ""
+        self.posts = [call for call in self.calls if call[0] != "GET"]
+        return result
+
+    def assert_rerun(self, state, during_wait=None, **env):
+        result = self.run_step(state, during_wait, **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.posts, [["POST", "repos/o/r/actions/runs/5/rerun-failed-jobs", {}]], result.stdout)
+        self.assertEqual(self.calls[-1], self.posts[0])
+        self.assertEqual(self.slept, [self.constants["WAIT_SECONDS"]])
+        self.assertIn("다시 돌린다", self.summary)
+
+    def assert_stop(self, reason, state, during_wait=None, waited=False, **env):
+        result = self.run_step(state, during_wait, **env)
+        self.assertEqual((result.returncode, self.posts), (0, []), result.stdout + result.stderr)
+        self.assertIn("다시 돌리지 않는다: ", self.summary)
+        self.assertIn(reason, self.summary)
+        self.assertIn(self.summary, result.stdout)
+        self.assertEqual(bool(self.slept), waited or bool(during_wait))
+
+    def assert_error(self, state, during_wait=None, **env):
+        result = self.run_step(state, during_wait, **env)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("::error::", result.stdout)
+        self.assertIn("오류라서 다시 돌리지 않는다", self.summary)
+        return result
+
+    def test_trigger_and_condition(self):
+        on_block = self.code.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(on_block, "  workflow_run:\n    workflows: [ci, CI]\n    types: [completed]")
+        for rel in ("github/ci.yml", ".github/workflows/check.yml"):
+            self.assertIn("\nname: ci\n", "\n" + (ROOT / rel).read_text(encoding="utf-8"), rel)
+        condition = self.code.split("\n    if: >-\n", 1)[1].split("\n    runs-on:", 1)[0]
+        self.assertEqual(" ".join(condition.split()), "${{ github.event.workflow_run.conclusion != 'success' "
+                         "&& (github.event.workflow_run.event == 'pull_request' || (github.event.workflow_run.event == 'push' "
+                         "&& github.event.workflow_run.head_branch == github.event.repository.default_branch)) "
+                         "&& github.event.workflow_run.head_repository.full_name == github.repository }}")
+        self.assertNotIn("merge_group", self.code)
+
+    def test_permissions_are_minimal_and_nothing_is_checked_out(self):
+        self.assertIn("\npermissions: {}\n", self.code)
+        block = self.code.split("\n    permissions:\n", 1)[1].split("\n    steps:", 1)[0]
+        self.assertEqual([line.partition("#")[0].strip() for line in block.splitlines()],
+                         ["actions: write", "checks: read", "contents: read", "pull-requests: read"])
+        self.assertNotIn("uses:", self.code)
+
+    def test_event_values_reach_the_shell_only_through_env(self):
+        self.assertNotIn("${{", self.script)
+        self.assertNotIn("eval", self.script)
+        self.assertEqual(self.constants, {"AGGREGATE_JOBS": '["ci"]', "MAX_ATTEMPTS": "6", "WAIT_SECONDS": "600"})
+        timeout = int(self.code.split("\n    timeout-minutes: ", 1)[1].split()[0])
+        self.assertLess(int(self.constants["WAIT_SECONDS"]), timeout * 60)
+
+    def test_reruns_a_run_whose_only_problem_is_a_lost_runner(self):
+        for event, branch in (("pull_request", "topic"), ("push", "main")):
+            for message in (self.NOT_ACQUIRED, self.REPEATEDLY):
+                for lost in ("cancelled", "failure"):
+                    with self.subTest(event=event, message=message, lost=lost):
+                        self.assert_rerun(self.state(event, branch, message, lost))
+
+    def test_reruns_when_the_aggregate_job_is_lost_too_or_jobs_were_skipped(self):
+        state = self.state(extra=[self.job(4, "deploy", "skipped", ran=False)])
+        state["jobs"][-1] = self.job(3, "ci", "cancelled", ran=False, runner_id=None, runner_name=None)
+        state["annotations"]["3"] = [self.REPEATEDLY]
+        self.assert_rerun(state)
+
+    def test_a_job_that_ended_for_another_reason_stops_it(self):
+        for conclusion in ("failure", "timed_out", "cancelled", "neutral", "action_required"):
+            with self.subTest(conclusion=conclusion):
+                self.assert_stop("다른 이유로 끝난 job이 있다: `lint`", self.state(extra=[self.job(4, "lint", conclusion)]))
+        state = self.state(extra=[self.job(4, "waiting", "cancelled", ran=False)])
+        state["annotations"]["4"] = ["Canceling since a higher priority waiting request for ci-1 exists"]
+        self.assert_stop("서버를 못 받았다는 기록이 없는 job이 있다: `waiting`", state)
+        state = self.state()
+        state["jobs"][-1]["conclusion"] = "cancelled"  # the aggregate job itself was cancelled
+        self.assert_stop("`ci`(cancelled)", state)
+
+    def test_an_aggregate_failure_without_a_lost_job_stops_it(self):
+        state = self.state()
+        del state["jobs"][1]
+        self.assert_stop("서버를 못 받은 job이 없다", state)
+        state["jobs"] = []
+        self.assert_stop("서버를 못 받은 job이 없다", state)
+
+    def test_the_message_does_not_count_when_the_job_had_a_step_or_a_runner(self):
+        # A job that ran can print the same message with ::error::.
+        for changes in ({"steps": [{"name": "Set up job"}]}, {"steps": None}, {"runner_id": 7}, {"runner_name": "GitHub Actions 7"}):
+            with self.subTest(changes=changes):
+                state = self.state()
+                state["jobs"][1].update(changes)
+                self.assert_stop("다른 이유로 끝난 job이 있다: `test (mac)`", state)
+
+    def test_attempt_limit(self):
+        limit = int(self.constants["MAX_ATTEMPTS"])
+        state = self.state()
+        state["run"]["run_attempt"] = limit - 1
+        self.assert_rerun(state)
+        state["run"]["run_attempt"] = limit
+        self.assert_stop("한도", state)
+
+    def test_a_stale_commit_is_not_rerun(self):
+        def pushed(state):
+            state["pulls"][0]["head"]["sha"] = "b" * 40
+
+        def closed(state):
+            state["pulls"][0]["state"] = "closed"
+
+        def forked(state):
+            state["pulls"][0]["head"]["repo"] = None
+
+        for change in (pushed, closed, forked):
+            with self.subTest(change=change.__name__):
+                self.assert_stop("열린 PR의 head가 아니다", self.state(), during_wait=change)
+                state = self.state()
+                change(state)
+                self.assert_stop("열린 PR의 head가 아니다", state)
+        self.assert_stop("기본 브랜치의 head가 아니다", self.state("push", "main"),
+                         during_wait=lambda state: state["branches"]["main"].insert(0, "b" * 40))
+
+    def test_a_newer_run_or_attempt_during_the_wait_stops_it(self):
+        def newer(state):
+            state["runs"].insert(0, {**state["run"], "id": 6, "run_number": 41, "status": "in_progress"})
+
+        def attempt(state):
+            state["run"].update(run_attempt=2, status="in_progress", conclusion=None)
+
+        def running(state):
+            state["run"].update(status="in_progress", conclusion=None)
+
+        def passed(state):
+            state["run"]["conclusion"] = "success"
+
+        for change, reason in ((newer, "더 새 실행"), (attempt, "다른 시도"), (running, "끝나지 않았다"), (passed, "성공했다")):
+            with self.subTest(change=change.__name__):
+                self.assert_stop(reason, self.state(), during_wait=change)
+
+    def test_other_runs_of_the_commit_do_not_count_as_newer(self):
+        state = self.state()
+        state["runs"] += [{**state["run"], "id": 4, "run_number": 39}, {**state["run"], "id": 7, "run_number": 90, "workflow_id": 8},
+                          {**state["run"], "id": 8, "run_number": 41, "event": "push"}]
+        self.assert_rerun(state)
+
+    def test_jobs_runs_and_annotations_after_the_first_page_count(self):
+        many = [self.job(i, f"unit {i}") for i in range(100, 220)]
+        self.assert_rerun(self.state(extra=many))
+        self.assert_stop("`late`(failure)", self.state(extra=[*many, self.job(300, "late", "failure")]))
+        state = self.state()
+        state["annotations"]["2"] = ["notice"] * 120 + [self.NOT_ACQUIRED]
+        self.assert_rerun(state)
+        state = self.state()
+        state["runs"] += [{**state["run"], "id": 1000 + i, "run_number": 90 if i == 119 else i - 100} for i in range(120)]
+        self.assert_stop("더 새 실행", state)
+
+    def test_an_incomplete_job_list_is_an_error(self):
+        state = self.state()
+        state["missing"] = 1
+        self.assert_error(state)
+        for changes in ({"status": "in_progress"}, {"conclusion": None}, {"id": 1},
+                        {"check_run_url": "https://x/check-runs/2;id"}):
+            with self.subTest(changes=changes):
+                state = self.state()
+                state["jobs"][1].update(changes)
+                self.assert_error(state)
+                self.assertEqual(self.posts, [])
+
+    @unittest.skipUnless(os.environ.get("CI") or os.environ.get("BASELINE_SLOW_TESTS"), "느린 테스트: CI나 BASELINE_SLOW_TESTS=1에서 돈다")
+    def test_an_error_at_any_call_fails_the_step_without_a_rerun(self):
+        for event, branch in (("pull_request", "topic"), ("push", "main")):
+            self.assert_rerun(self.state(event, branch))
+            total = len(self.calls)
+            self.assertEqual(total, 11)  # run, jobs, annotations, head, runs: twice, then the POST
+            for number in range(1, total + 1):
+                every = event == "pull_request" and number < total
+                for answer in ("error", "late error", "", "{}", '[{"', "null") if every else ("error",):
+                    with self.subTest(event=event, call=number, answer=answer):
+                        state = self.state(event, branch)
+                        state["break"] = {str(number): answer}
+                        self.assert_error(state, during_wait=lambda after: None)
+                        self.assertEqual(len(self.calls), number)  # nothing is read or sent after the bad answer
+                        self.assertEqual(len(self.posts), int(number == total))
+
+    def test_a_broken_setting_is_an_error(self):
+        for name, value in (("AGGREGATE_JOBS", "ci"), ("AGGREGATE_JOBS", '"ci"'), ("MAX_ATTEMPTS", "six"), ("MAX_ATTEMPTS", '"6"')):
+            with self.subTest(name=name, value=value):
+                self.assert_error(self.state(), **{name: value})
+                self.assertEqual(self.posts, [])
+
+    def test_aggregate_names_come_from_the_setting(self):
+        state = self.state()
+        state["jobs"][-1]["name"] = "all checks"
+        self.assert_stop("`all checks`", state)
+        self.assert_rerun(state, AGGREGATE_JOBS='["ci", "all checks"]')
+
+    def test_hostile_names_stay_data(self):
+        branch = "@x$(touch pwned)`touch pwned`;&state=closed#\"'"
+        self.assert_rerun(self.state(branch=branch))
+        self.assertEqual({call[2]["head"] for call in self.calls if call[1] == "repos/o/r/pulls"}, {f"o:{branch}"})
+        self.assertNotIn("pwned", self.files)
+        name = "$(touch pwned)`touch pwned`\n::error::x\t<b>[l](u) ##[error]y" + "z" * 200
+        self.assert_stop("다른 이유로", self.state(extra=[self.job(4, name, "failure")]))
+        self.assertNotIn("pwned", self.files)
+        self.assertEqual(self.summary.count("\n"), 1)
+        self.assertEqual(self.summary.count("`"), 2)
+        for text in ("<b>", "[", "z" * 101):
+            self.assertNotIn(text, self.summary)
 
 
 if __name__ == "__main__":
