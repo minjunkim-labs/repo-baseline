@@ -95,8 +95,8 @@ class DistributionTests(unittest.TestCase):
 
     def test_own_bot_configs_are_the_templates(self):
         for name, blocks in {
-            ".coderabbit.yaml": ('\nlanguage: "ko-KR"\n', "\ninheritance: true\n", "\n  auto_review:\n    enabled: false\n"),
-            ".gemini/config.yaml": ("\n  pull_request_opened:\n    help: false\n    summary: false\n    code_review: false\n",),
+            ".coderabbit.yaml": ('\nlanguage: "ko-KR"\n', "\ninheritance: true\n", "\nreviews:\n  auto_review:\n    enabled: false\n"),
+            ".gemini/config.yaml": ("\ncode_review:\n  pull_request_opened:\n    help: false\n    summary: false\n    code_review: false\n",),
         }.items():
             template = (ROOT / "github" / name).read_text(encoding="utf-8")
             with self.subTest(config=name):
