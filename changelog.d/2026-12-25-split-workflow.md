@@ -1,0 +1,1 @@
+- `WORKFLOW.md`의 스킬 사본 절을 `docs/skills.md`로, 실행 위치·클라우드 환경·Projects 스레드의 deny·샌드박스 절을 `docs/environments.md`로 옮긴다. 내용은 그대로다. `WORKFLOW.md`의 이 절들을 가리키는 링크가 소비 레포에 있으면 새 문서로 바꾼다.
