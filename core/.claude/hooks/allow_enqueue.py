@@ -47,12 +47,12 @@ MAIN_COPY = ["git", "--no-replace-objects", "show", "--no-textconv", "origin/mai
 MAIN = "python3 -I <(" + " ".join(MAIN_COPY) + ") "
 ENQUEUE = re.compile(re.escape(PREFIX) + r"enqueue [1-9][0-9]{0,9} [0-9a-f]{40}")
 # Never `run` or `doctor`: they execute what `.baseline/commands.json` or `.mise.toml` names, which is not pinned.
-READ = {"review-preflight", "review-status", "review-report", "cross-review", "bot-review", "check", "budget", "unlabel"}
+READ = {"review-preflight", "review-status", "review-report", "check", "budget", "unlabel"}
 NO_PR = {"check", "budget"}
 # The PR is a number of the origin repository only: a URL or another remote would write to a repository outside the project.
 PR = re.compile(r"[1-9][0-9]{0,9}")
-FLAGS = {"--json", "--dry-run"}  # every other option takes one value
-OPTIONS = {"--remote", "--file", "--thread", "--exception", "--app", "--effort", "--implementer", "--why"}
+FLAGS = {"--json"}  # every other option takes one value
+OPTIONS = {"--remote", "--file", "--thread", "--exception"}
 # baseline.py's LABELS (the labels `github apply` makes) minus `ready-for-human` and `wontfix`, the only ones `unlabel`
 # may take off: those two hold agents back, so an agent must not lift them without a prompt. Keep the two in step.
 LABELS = {"needs-triage", "needs-info", "ready-for-agent", "career-evidence",

@@ -7,16 +7,13 @@
 | CI | [ci.yml](ci.yml)을 `.github/workflows/ci.yml`로 복사한다. 고칠 칸이 없다. ubuntu·macOS가 `.mise.toml`의 같은 판으로 돌고(큐의 `merge_group` 실행은 ubuntu만 돈다), `ci` job이 결과를 모은다 |
 | 클라우드의 큐 넣기 | [enqueue.yml](enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다. 아래 「클라우드에서 큐에 넣기」 |
 | 저장소 설정·상태 라벨 | `.baseline/baseline.py github plan`과 `github apply`. 공통값은 `baseline.py`의 `GITHUB_SETTINGS`·`LABELS`에 있다 |
-| Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다. 복사한 workflow만 쓰는 action 둘(`anthropics/claude-code-action`, `actions/create-github-app-token`)은 `ignore`로 뺀다. 그 둘은 이 저장소에서만 올리고 `upgrade`로 받는다 |
+| Dependabot | [dependabot.yml](dependabot.yml)을 `.github/dependabot.yml`로 복사하고, 패키지 관리자마다 [dependabot-ecosystem.yml](dependabot-ecosystem.yml)의 블록을 `updates:` 아래에 붙인다. 복사한 workflow만 쓰는 action(`actions/create-github-app-token`)은 `ignore`로 뺀다. 그 action은 이 저장소에서만 올리고 `upgrade`로 받는다 |
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
 | 큐에서 빠진 이유 댓글 | [merge-queue-dequeued.yml](merge-queue-dequeued.yml)을 `.github/workflows/merge-queue-dequeued.yml`로 복사한다. 아래 「큐에서 빠진 이유」 |
 | 서버를 못 받은 job 다시 돌리기 | macOS job처럼 서버(runner)를 못 받는 일이 있는 저장소만 [rerun-unacquired.yml](rerun-unacquired.yml)을 `.github/workflows/rerun-unacquired.yml`로 복사한다. 아래 「서버를 못 받은 job 다시 돌리기」 |
-| Claude 리뷰 | [claude-review.yml](claude-review.yml)을 `.github/workflows/claude-review.yml`로 복사한다. 아래 「Claude 리뷰 설정」 |
 | 버그 Issue 양식 | [ISSUE_TEMPLATE/bug.yml](ISSUE_TEMPLATE/bug.yml)을 `.github/ISSUE_TEMPLATE/bug.yml`로 복사한다. 재현 판정 절차는 [WORKFLOW.md](../WORKFLOW.md)의 「버그 Issue 재현 판정」 |
-| `.coderabbit.yaml` | 아래 「CodeRabbit 설정」 |
-| `.gemini/config.yaml` | 아래 「Gemini Code Assist 설정」 |
 
-`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`claude-review.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. workflow가 바뀐 upgrade PR은 어려움이고 소유자가 병합한다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 쉬움이다.
+`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. workflow가 바뀐 upgrade PR은 소유자 병합이다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 자동 병합이다.
 
 ## 클라우드에서 큐에 넣기
 
@@ -28,10 +25,10 @@ Claude Code 클라우드의 프록시는 GitHub GraphQL을 막아서 `enqueue`�
 4. workflow가 `<!-- baseline-enqueue:<요청 댓글 id> result=queued|refused|error -->`로 시작하는 댓글에 결과와 이유를 쓴다. `enqueue`는 `github-actions[bot]`이 쓴 그 댓글만 믿고 100초까지 기다려(에이전트 셸의 기본 제한 120초 안) 출력하고 종료 코드(0 넣음, 1 거절, 2 오류)로 돌려준다.
 5. 요청 댓글과 workflow의 답은 「리뷰 보고 뒤의 판정하지 않은 외부 리뷰」로 세지 않는다. 요청 댓글은 `/enqueue <SHA>` 한 줄(과 위 서명)일 때만 그렇다. 다른 글이 붙으면 지적으로 센다.
 
-- 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. 권한은 `contents: read`(체크아웃, 파일 읽기, 협업자 권한 조회), `pull-requests: read`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다. 큐 호출은 아래 「큐 토큰」의 App 토큰으로 한다.
+- 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다. 권한은 `contents: read`(체크아웃, 파일 읽기, 협업자 권한 조회), `pull-requests: read`, `issues: write`(답 댓글), `checks: read`, `statuses: read`다. 큐 호출은 아래 「큐 토큰」의 App 토큰으로 한다.
 - 소비 레포는 이 workflow를 설치하기 전에 `upgrade`로 App 토큰을 지원하는 [v2.6.0](../docs/releases/v2.6.0.md) 이상을 받아야 한다.
 - 에이전트가 쓰기 권한자의 계정으로 `/enqueue` 댓글을 직접 달아도 같은 검사를 거친다. `main`·큐·필수 CI는 그대로 막는다.
-- 어려움 PR, fork PR은 이 길로도 넣어지지 않는다.
+- 소유자 병합 PR, fork PR은 이 길로도 넣어지지 않는다.
 - 100초 안에 답이 없으면 `enqueue`는 2로 끝난다. 요청 댓글은 이미 달렸으므로 다시 부르지 말고 PR의 답 댓글을 본다. 같은 PR에 요청이 겹치면 나란히 돈다. PR은 큐에 한 번만 들어가므로 이미 큐에 있는 PR의 뒤 요청은 오류를 받거나 첫 요청과 같은 결과를 받는다. 어느 쪽인지는 처음 쓸 때 확인한다.
 
 ### 큐 토큰
@@ -59,7 +56,7 @@ GitHub은 `GITHUB_TOKEN`이 만든 이벤트로 workflow를 시작하지 않는�
 
 - `repository_id`는 `gh api repos/<조직>/<이름> --jq .id`의 출력이다. `plan`은 이 값과 이름이 서버와 다르면 아무것도 읽지 않고 멈춘다.
 - 필수 체크는 `ci` 한 개(GitHub Actions, `app_id` 15368)다. `ci` job이 실제 PR에서 한 번 성공한 뒤 적는다.
-- `patterns_allowed`에는 workflow가 쓰는 GitHub 밖 action을 `owner/repo@*`로 적는다. [ci.yml](ci.yml)만 쓰면 `jdx/mise-action@*` 하나다. [claude-review.yml](claude-review.yml)을 쓰면 `anthropics/claude-code-action@*`과 그 action이 안에서 부르는 `oven-sh/setup-bun@*`도 더한다.
+- `patterns_allowed`에는 workflow가 쓰는 GitHub 밖 action을 `owner/repo@*`로 적는다. [ci.yml](ci.yml)만 쓰면 `jdx/mise-action@*` 하나다.
 - 기능을 쓸 수 없는 저장소는 `exceptions`에 `{"<경로>": {"status": "unsupported" 또는 "not_applicable", "reason": "...", "evidence": "..."}}`로 적고 `expected`에서 그 경로를 뺀다. 예외로 둘 수 있는 것은 `repository`를 뺀 항목 통째, `repository.security_and_analysis.<기능>.status`(`dependabot_security_updates`, `secret_scanning`, `secret_scanning_push_protection`), `actions.sha_pinning_required`다. 병합 방식과 저장소 정체는 예외로 둘 수 없다.
 
 ## plan과 apply
@@ -91,7 +88,7 @@ Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에
 
 PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge queue」만 보여 준다. [merge-queue-dequeued.yml](merge-queue-dequeued.yml)은 `pull_request`의 `dequeued`에서 돌아 PR에 이유 댓글 하나(`<!-- merge-queue-dequeued:v1 -->`)를 단다. 이유(GitHub이 준 `reason`), 그 PR의 마지막 merge group 실행에서 실패·취소·시간 초과한 job의 이름과 링크, 각 job의 오류 줄, 실행 링크, 다음 할 일이다. job 이름은 100자가 넘으면 100자에서 자르고 「…」를 붙인다. 오류 줄은 그 job의 check run annotation 가운데 `failure` 수준 메시지를 앞에서 3개까지 job 줄 아래에 붙인다. 내용이 없는 「Process completed with exit code N.」은 뺀다. 메시지는 PR 작성자가 바꿀 수 있으므로 한 줄로 합치고 백틱과 제어 문자를 지운 뒤 200자에서 자르고 코드 스팬에 넣는다. 그래서 Markdown·HTML·링크·멘션(`@`)이 동작하지 않는다. 체크아웃도 PR 코드 실행도 없고 이벤트 값은 `env:`로만 셸에 넘긴다. `pull_request_target`은 쓰지 않는다.
 
-- 소비 레포는 `.github/workflows/merge-queue-dequeued.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/merge-queue-dequeued.yml .github/workflows/merge-queue-dequeued.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다.
+- 소비 레포는 `.github/workflows/merge-queue-dequeued.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/merge-queue-dequeued.yml .github/workflows/merge-queue-dequeued.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다.
 - 권한은 `actions: read`(실행·job 조회), `checks: read`(job의 annotation 조회), `pull-requests: write`(댓글)다. 이슈 댓글 API는 Issues 쓰기와 Pull requests 쓰기 중 하나면 되고, `contents`는 체크아웃이 없어 쓰지 않는다. 실행 조회가 실패해도 이유는 댓글로 단다. annotation 조회가 실패하면 그 job 줄만 단다.
 - 이 댓글은 `enqueue`·`review-status`가 판정하지 않은 외부 리뷰로 세지 않는다(`github-actions[bot]`이 쓰고 첫 줄이 `<!-- merge-queue-dequeued:v1 -->`와 같을 때만이다). 그래서 PR을 큐에 다시 넣으려고 Review 칸을 다시 쓸 필요가 없다.
 - 병합으로 큐를 떠난 PR에는 댓글을 달지 않는다. GitHub은 병합할 PR도 큐에서 빼고, 이 저장소 PR #325·#334의 타임라인은 `removed_from_merge_queue` 1초 뒤에 `merged`를 적는다. 그래서 payload의 `pull_request.merged`가 아직 거짓일 수 있다. step은 PR을 5·10·15초 뒤 세 번 다시 읽어 병합됐으면 끝낸다. 진짜로 빠진 PR은 댓글이 약 30초 늦다. 읽기가 실패하면 병합되지 않은 것으로 본다(2026-12-05 타임라인으로 확인했고, workflow를 돌려 보지는 않았다).
@@ -123,7 +120,7 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 
 복사하는 법은 아래와 같다.
 
-- 그대로 복사한다. `cmp <repo-baseline>/github/rerun-unacquired.yml .github/workflows/rerun-unacquired.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. `workflow_run`은 파일이 기본 브랜치에 있을 때만 돌므로 병합한 뒤부터 동작한다.
+- 그대로 복사한다. `cmp <repo-baseline>/github/rerun-unacquired.yml .github/workflows/rerun-unacquired.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다. `workflow_run`은 파일이 기본 브랜치에 있을 때만 돌므로 병합한 뒤부터 동작한다.
 - CI workflow의 `name:`이 `ci`나 `CI`가 아니면 `on.workflow_run.workflows`에 그 이름을 적는다. macOS job이 있는 다른 workflow도 다시 돌리려면 그 이름을 함께 적는다. 다른 job의 실패 때문에만 실패하는 job의 이름이 `ci`가 아니면 `AGGREGATE_JOBS`에 그 이름을 적는다. 스스로 빌드나 테스트를 돌리는 job은 적지 않는다. 적으면 그 job의 진짜 실패를 가리지 못한다.
 - 고친 사본은 `upgrade`가 그대로 두고 이름만 출력한다. 새 판은 손으로 맞춘다.
 - `WAIT_SECONDS`를 늘리면 `timeout-minutes`도 그보다 길게 둔다.
@@ -143,35 +140,6 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 - 문서에 없는 것: annotation 문구 둘. 실제 check run에서 읽은 값이다. GitHub이 문구를 바꾸면 이 workflow는 다시 돌리지 않는다.
 - 문서에 없는 것: `GITHUB_TOKEN`으로 다시 돌린 실행이 끝날 때 `workflow_run`이 다시 오는지. [GITHUB_TOKEN 문서](https://docs.github.com/en/actions/concepts/security/github_token)는 이 토큰이 일으킨 이벤트가 새 실행을 만들지 않는다고 하고, 예외 목록에 `workflow_run`이 없다. 다른 공개 저장소의 기록에서는 왔다. `github-actions[bot]`이 다시 돌린 [실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51406319826)이 끝나고 3초 뒤 [`workflow_run` 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51410953975)이 생겼다(두 실행은 시각으로 짝지었다). 같은 저장소의 [다른 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51409101016)은 봇이 2번째와 3번째 시도를 이어서 돌렸다. 그 저장소는 실행 전체를 다시 돌리는 API(`/rerun`)를 쓴다. 이 workflow가 쓰는 `rerun-failed-jobs`에서도 이벤트가 오는지와 봇이 4번째부터 돌린 기록은 보지 못했다. 이벤트가 오지 않으면 거기서 멈추고, 남은 실행은 손으로 다시 돌린다.
 - 이 workflow는 아직 실제로 돈 적이 없다. 기다리는 시간 10분은 데이터에서 얻은 값이 아니다.
-
-## Claude 리뷰 설정
-
-리뷰어가 구현자와 같은 모델 패밀리일 때 다른 모델 패밀리 리뷰를 채우는 리뷰 앱의 첫 순서(POLICY §3)다. [claude-review.yml](claude-review.yml)은 PR 댓글이 `@claude review`로 시작하고 작성자가 OWNER·MEMBER·COLLABORATOR이고 `collaborators/<login>/permission`이 `admin`·`write`일 때만 돈다(MEMBER·COLLABORATOR는 쓰기 권한을 보장하지 않고, 읽기 권한자의 요청이 상태 댓글 `failed`를 남기면 그 head에서 Claude가 실패로 세어진다. 권한이 없으면 Claude 단계도 상태 댓글도 돌지 않는다. GitHub App 권한 표는 이 조회를 Metadata 읽기로 적고 설치 토큰을 허용한다. `GITHUB_TOKEN`도 설치 토큰이지만 `permissions` 블록에 metadata 칸이 없고, 이 job의 토큰이 Metadata 읽기를 갖는다는 문장은 문서에 없다([권한 표](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), 2026-12-04 확인). `contents: write` 없이 `contents: read`를 가진 이 job의 토큰으로 조회가 된 실제 실행이 있다(minjunkim-labs/answer-desk actions run 47461122348, 2026-12-05). 조회가 실패하면 권한 없음으로 본다). 공식 action `anthropics/claude-code-action`을 커밋 SHA로 고정해(주석에 태그 `v1.0.293`) 리뷰하고, 끝나면 `github-actions[bot]`이 head SHA와 `completed`·`failed`를 적은 상태 댓글(`claude-review-state:v1`)을 단다. `cross-review`와 `review-status`가 이 댓글과 `claude[bot]`의 그 head 리뷰를 센다. `failed`이거나 요청한 지 30분이 넘도록 답이 없으면 실패로 보고 다음 순서 앱을 지금 head에 부를 수 있다(뒤 순서 앱의 표시가 있으면 30분 뒤에 온 답은 실패로 둔다. 30분 안의 답은 센다). 앞 head에서 끝났거나 30분 안이면 PR의 리뷰로 세고 다시 부르지 않는다. 상태 댓글의 head는 트리거 댓글 표시의 `head=`이고, 앞 단계가 실패해도 쓰며, action의 `conclusion`이 `success`일 때만 `completed`다. Claude GitHub 앱은 쓰기 권한이 있어 workflow가 `claude_args`의 `--disallowedTools`로 편집·커밋 도구를 막고 리뷰만 하게 한다. 다만 이 목록만으로는 단단한 경계가 아니다. 권한 모드를 정하지 않으면 action이 auto 권한 모드로 돌아 목록에 없는 명령(`git -C . commit`, `gh api`로 쓰기)을 action의 안전 검토가 허용하면 실행될 수 있다(action 문서 `docs/usage.md`「Permission Mode」, `docs/security.md`는 auto 모드를 「경계가 아니라 검토」라 한다). 그래서 workflow는 `claude_args`에 `--permission-mode dontAsk`를 둔다. 승인이 필요한 호출은 모두 거부하고, action이 `--allowedTools`로 주는 읽기·댓글 MCP 도구와 읽기 전용 Bash(`git diff` 등)는 돈다([권한 모드 문서](https://code.claude.com/docs/en/permission-modes), 2026-12-04 확인). action이 자기 모드를 앞에 넣고 `claude_args`의 마지막 `--permission-mode`가 이긴다(action 소스 `src/modes/tag/index.ts`, 같은 날 확인). Claude 프로세스 환경에는 `CLAUDE_CODE_OAUTH_TOKEN`과 action이 받은 앱 토큰(`contents: write`, action 소스 `src/github/token.ts`)이 있다. dontAsk에서는 `env`·`printenv`와 `/proc/self/environ`·`/proc/<pid>` 읽기가 거부되고, Read·Grep 도구는 `/proc` 파일을 읽지 않는다(2026-12-04 Claude Code 2.1.336에서 시험했다. runner에서는 돌려 보지 않았다). `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`은 켜지 않는다. 켜면 action이 설치하는 Claude Code 2.1.335가 bubblewrap 없이는 시작하지 않고(ubuntu-24.04 이미지에 없고, action은 `allowed_non_write_users`일 때만 설치한다), 권한 모드를 dontAsk 대신 default로 바꾼다. `include_comments_by_actor`에 요청자 로그인을 줘 그 사람의 댓글·리뷰·인라인 리뷰 댓글만 prompt에 넣는다(action 소스 `src/github/data/fetcher.ts`, 같은 날 확인). PR 본문과 diff는 거르지 않지만 action이 fork PR을 거부하므로 쓰기 권한자가 쓴 것이다. action은 앱 토큰을 `.git/config`의 origin URL에 쓰고(`allowed_non_write_users`·`allowed_bots`를 주면 자격 증명 도우미를 쓰지만 앞의 것은 위 scrub을 켜고, `use_commit_signing`은 이 쓰기를 피하지 못한다. action 소스 `src/github/operations/git-config.ts`, 2026-12-04 확인), tag 모드는 Read·Grep·Glob을 허용한다(`src/modes/tag/index.ts`). 그래서 `--disallowedTools`에 `Read(**/.git/**)`·`Read(//**/.git/**)`(Grep·Glob에도 최선 노력으로 적용되고 Bash의 `cat`·`head`·`tail`·`sed`도 막는다. `Grep(...)`·`Glob(...)` 경로 규칙은 아무것도 막지 않는다)와 `.git` 내용을 출력하는 Bash 형태(`git config`·`git remote`·`git ls-remote`·`git -C`·`git -c`·`cat`·`head`·`tail`·`grep`·`egrep`·`fgrep`·`rg`)를 더해 리뷰 모델이 읽을 수 있는 파일 범위를 좁힌다([권한 문서](https://code.claude.com/docs/en/permissions) 「Read and Edit」·「What a Bash rule doesn't match」, 2026-12-04 확인. Bash 규칙은 명령 글자만 맞추므로 경계가 아니다). 2026-12-04 Claude Code 2.1.336에서 가짜 토큰을 `.git/config`에 두고 시험했다(runner에서는 돌려 보지 않았다). 남는 위험은 쓰기 권한자가 가져온 글(복사한 외부 글 등)에 숨은 지시가 다른 길로 토큰을 꺼내는 경우다. 프로젝트 훅은 `claude_args`의 `--settings '{"disableAllHooks": true}'`로 끈다. `settings` 입력은 사용자 설정에 쓰여 프로젝트·로컬 설정의 `"disableAllHooks": false`에 질 수 있지만, `--settings`는 사용자·프로젝트·로컬 설정보다 우선한다([설정 문서](https://code.claude.com/docs/en/settings)「Settings precedence」, 2026-12-04 확인). action은 PR에서 `.claude/`를 base 브랜치 판으로 되돌리지만, base 판의 Stop 훅이 PR 트리의 `.baseline/baseline.py`를 비밀값이 있는 환경에서 실행하기 때문이다(action 소스 `src/github/operations/restore-config.ts`, 2026-12-04 확인). workflow의 `permissions:` 블록은 `GITHUB_TOKEN`의 권한만 정한다. Claude 환경에 있는 토큰은 action이 OIDC로 바꿔 받은 Claude GitHub 앱 토큰이고, 그 권한은 앱 설치 권한과 action이 요청하는 값(`contents: write`, `pull-requests: write`, `issues: write`)으로 정해진다. action 문서에는 이 앱 토큰의 권한을 줄이는 입력이 없다. [usage.md](https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md) 입력 표는 `additional_permissions`에 `actions: read`만 적고, `github_token`은 자체 GitHub App을 쓸 때만 넣으라고 한다(2026-12-13 확인). 고정한 SHA의 소스(`src/github/token.ts`)는 `additional_permissions`의 `key: value` 줄을 기본값 위에 덮어 요청하므로 `contents: read`도 요청은 된다. 앱 토큰 교환이 이 낮춘 값을 따르는지는 문서에 없고 runner에서 돌려 보지 않았다. 이 job의 `GITHUB_TOKEN` 권한은 `contents: read`, `pull-requests: write`, `issues: write`, `id-token: write`(action이 Claude GitHub 앱에 OIDC로 로그인한다)다.
-
-- 저장소에 `.github/workflows/claude-review.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/claude-review.yml .github/workflows/claude-review.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다.
-- 소유자가 `claude setup-token`(Claude 구독 계정)으로 토큰을 만들어 저장소 또는 조직 secret `CLAUDE_CODE_OAUTH_TOKEN`으로 넣는다. 조직 저장소는 조직 수준에 한 번 넣는다. Claude GitHub 앱도 그 저장소에 설치되어 있어야 한다.
-- 저장소가 허용 action을 제한하면(`repository-settings.json`의 `allowed_actions.patterns_allowed`) `anthropics/claude-code-action@*`을 더한다. 없으면 run이 `startup_failure`로 끝난다(baseline-e2e에서 확인했다). 그 action이 안에서 부르는 `oven-sh/setup-bun@*`도 더한다. 허용 목록과 SHA 고정 요구가 composite action 안의 action에도 걸리는지는 [공식 문서](https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization)에 없고, 실제로 돌려 보지 않았다(2026-12-04 확인).
-- workflow는 action 전에 PR의 현재 head가 트리거 댓글 표시의 `head=`와 같은지 본다. 다르면 action을 건너뛰고 상태 댓글을 `failed`로 쓴다.
-- `issue_comment` 실행은 기본 브랜치의 workflow 파일을 쓴다. PR이 이 파일을 바꿔 자기를 리뷰하는 코드를 고칠 수 없다.
-- 소비 레포가 `cross-review`로 부르려면 먼저 `--app claude`가 있는 태그로 `upgrade`해야 한다.
-- 근거: [claude-code-action setup](https://github.com/anthropics/claude-code-action/blob/main/docs/setup.md)(`CLAUDE_CODE_OAUTH_TOKEN`, `claude setup-token`, `id-token: write`), [FAQ](https://github.com/anthropics/claude-code-action/blob/main/docs/faq.md)(쓰기 권한자만 트리거, 댓글 작성자 `claude[bot]`)(2026-12-03 확인). 이 workflow는 아직 실제 저장소에서 돌려 보지 않았다. 리뷰를 PR 리뷰 객체로 남기는지 추적 댓글만 남기는지는 확인하지 않았다. 둘 다 상태 댓글이 있어 head 기준으로 센다.
-
-## CodeRabbit 설정
-
-[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고 자동 리뷰를 끈다(`reviews.auto_review.enabled: false`). 리뷰 봇은 어려움 PR에서만 PR을 연 세션이 리뷰를 맡기기 전에 `baseline.py bot-review <PR>`로 한 번 요청하고, 요청이 없으면 리뷰어가 한다. 지적은 리뷰어가 판정해 `review-report`로 답하고, 리뷰어가 판정하지 않은 지적은 PR을 연 세션이 판정한다(POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다. 저장소마다 다른 값이 없는 공통 파일이다.
-
-- 저장소 루트에 CodeRabbit 설정 파일이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.coderabbit.yaml .coderabbit.yaml`이 아무것도 출력하지 않아야 한다.
-- `.coderabbit.yaml`이 이미 있으면 `language: "ko-KR"` 줄, `reviews.auto_review.enabled: false`, `reviews.path_filters`의 세 줄(`!.claude/skills/**`, `!.agents/skills/**`, `!.baseline/**`)을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 파일이 있으면 `auto_review.enabled: false`를 확인한다(`path_filters`는 확인하지 않는다).
-- `.coderabbit.yml`이나 `.coderabbit.config.ts`가 있으면 넣지 않고 PR 본문에 적어 소유자에게 남긴다. YAML 파일이 있으면 CodeRabbit은 `.coderabbit.config.ts`를 무시한다([configuration-overview](https://docs.coderabbit.ai/guides/configuration-overview), 2026-11-16 확인).
-- 어긋나면(문서·쉬움 PR에 리뷰가 붙거나 언어가 다르면) CodeRabbit 웹의 조직 global override를 소유자가 본다. 그 값이 저장소 YAML보다 우선한다(같은 문서).
-
-## Gemini Code Assist 설정
-
-[.gemini/config.yaml](.gemini/config.yaml)은 Gemini Code Assist(GitHub 앱)가 PR이 열릴 때 리뷰·요약·도움말을 달지 않게 한다(`code_review.pull_request_opened`). 리뷰는 어려움 PR에서만 PR을 연 세션이 `baseline.py cross-review <PR> --app gemini`로 요청한다(트리거 `/gemini review`, POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. Google Cloud 콘솔의 연결 설정에는 자동 리뷰만 끄는 스위치가 없고, 「코드 검토 에이전트 사용 설정」을 끄면 댓글 요청도 받지 않는다고 본다(2026-12-01 콘솔에서 확인). 저장소마다 다른 값이 없는 공통 파일이다.
-
-- 앱을 설치한 저장소에만 넣는다. `.gemini/config.yaml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.gemini/config.yaml .gemini/config.yaml`이 아무것도 출력하지 않아야 한다.
-- 이미 있으면 `code_review.pull_request_opened`의 세 줄(`help`·`summary`·`code_review`를 `false`)과 `ignore_patterns`의 세 줄을 합친다. `check`는 이 파일을 보지 않는다.
-- Developer Connect에 새 저장소를 연결하지 않으면 그 저장소에서는 앱이 돌지 않는다. 새 저장소는 소유자가 연결한다.
 
 ## 조직 설정
 

@@ -64,25 +64,6 @@ class InitCheckTests(unittest.TestCase):
         self.init()
         self.assertCheck(0)
 
-    def test_check_wants_the_code_rabbit_auto_review_off_when_there_is_a_config(self):
-        self.init()
-        self.assertCheck(0)  # no config file: nothing to check
-        path = self.repo / ".coderabbit.yaml"
-        path.write_text('language: "ko-KR"\nreviews:\n  auto_review:\n    enabled: false  # POLICY §3\n', encoding="utf-8")
-        self.assertCheck(0)
-        path.write_text("reviews:\n", encoding="utf-8")
-        self.assertCheck(1, "reviews.auto_review.enabled가 false가 아니다")
-        for text in ('language: "ko-KR"\n', 'reviews:\n  auto_review:\n    enabled: true\n',
-                     'reviews:\n  auto_review:\n    enabled: "false"\n',  # a string, not the boolean
-                     'reviews:\n  some-key:\n    enabled: false\n',  # another key's enabled
-                     'reviews:\n  auto_review:\n    enabled: true\n  some-key:\n    enabled: false\n',
-                     'reviews: {auto_review: {enabled: false}}\n',  # only the block form is read
-                     'reviews:\n  path_filters:\n    - "!x"\nauto_review:\n  enabled: false\n'):
-            path.write_text(text, encoding="utf-8")
-            self.assertCheck(1, ".coderabbit.yaml")
-        path.write_text("reviews:\n  auto_review: {enabled: false}\n  path_filters:\n    - \"!.baseline/**\"\n", encoding="utf-8")
-        self.assertCheck(0)
-
     def test_init_links_agents_skills_to_the_copies(self):
         self.init()
         link = self.repo / ".agents/skills"
@@ -1309,12 +1290,12 @@ class PreflightTests(unittest.TestCase):
             del head[path]
         code, report, err = self.preflight(FakeGitHub(base, head, **kwargs))
         self.assertEqual(code, 0, err)
-        return report["grade"], report["reasons"]
+        return report["kind"], report["reasons"]
 
     def test_docs_only_is_docs(self):
-        self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n"})[0], "문서")
+        self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n"})[0], "docs")
         self.assertEqual(self.grade({"README.md": b"# r2\n", "docs/a.md": b"a\n", "docs/guide/intro.md": b"i\n",
-                                     "docs/requirements.md": b"r\n"})[0], "문서")
+                                     "docs/requirements.md": b"r\n"})[0], "docs")
 
     def test_only_listed_doc_paths_are_docs(self):
         docs = ("README.md", "sub/README.md", "CHANGELOG.md", "CONTRIBUTING.md", "changelog.d/2026-01-01-x.md",
@@ -1328,7 +1309,7 @@ class PreflightTests(unittest.TestCase):
                   "docs/CLAUDE.local.md", "docs/a\x07.md")
         for path in docs + others:
             grade, reasons = self.grade({path: b"x\n"})
-            self.assertEqual(grade == "문서", path in docs, (path, grade, reasons))
+            self.assertEqual(grade == "docs", path in docs, (path, grade, reasons))
 
     def test_doc_grade_follows_path_case_instruction_files_and_build_files(self):
         hard = (".CLAUDE/agents/x.md", ".Claude/commands/x.md", ".GITHUB/workflows/x.md", "Requirements.txt",
@@ -1337,36 +1318,36 @@ class PreflightTests(unittest.TestCase):
         easy = ("Skills/tdd/ref.md", "GEMINI.md", "sub/gemini.md", "Prompts/review.md", "notes/Skill.md",
                 "docs/a.mdx", "CMakeLists.txt", "src/cmakelists.txt", "dev-requirements.txt", "requirements/base.txt")
         for path in hard:
-            self.assertEqual(self.grade({path: b"x\n"})[0], "어려움", path)
+            self.assertEqual(self.grade({path: b"x\n"})[0], "owner", path)
         for path in easy:  # no sensitive reason, but not on the 검토 불필요 목록 either (POLICY §3)
             grade, reasons = self.grade({path: b"x\n"})
-            self.assertEqual((grade, reasons), ("어려움", [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {path}"]))
+            self.assertEqual((grade, reasons), ("owner", [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {path}"]))
         for path in ("assets/a.png", "a/B.TTF", "x/a.png.import", "docs/a.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md"):
-            self.assertIn(self.grade({path: b"x\n"})[0], ("쉬움", "문서"), path)
+            self.assertIn(self.grade({path: b"x\n"})[0], ("light", "docs"), path)
         # below the root a markup file may be a prompt the build compiles in (include_str!), so it needs reading
         for path in ("a.svg", ".godot/a.png", "a/b.tscn", "a/b.json", "~1/a.png", "a/\u00e9.png", "m/x.glb.import", "a/import", "a/png", "a/.png",
                      "notes/x.rst", "src/ai/generate.md"):
-            self.assertEqual(self.grade({path: b"x\n"})[0], "어려움", path)
+            self.assertEqual(self.grade({path: b"x\n"})[0], "owner", path)
         grade, reasons = self.grade({"assets/a.png": b"x\n", "src/run.py": b"x\n"})  # one file that needs reading makes it hard
-        self.assertEqual((grade, reasons), ("어려움", ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: src/run.py"]))
+        self.assertEqual((grade, reasons), ("owner", ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: src/run.py"]))
 
-    def test_review_tier_follows_the_grade(self):
+    def test_the_needed_review_follows_the_kind(self):
         import baseline as b
         from contextlib import redirect_stdout
         from io import StringIO
         from unittest import mock
-        cases = {"문서": ({"README.md": b"# r2\n"}, "없음", None),
-                 "쉬움": ({"art/a.png": b"x\n"}, "보통·보통", {"model": "보통", "effort": "보통"}),
-                 "어려움": ({".mcp.json": b"{}\n"}, "무거움·보통", {"model": "무거움", "effort": "보통"})}
-        for grade, (changes, line, tier) in cases.items():
+        cases = {"docs": ({"README.md": b"# r2\n"}, "자동 병합", "없음(필수 CI만)"),
+                 "light": ({"art/a.png": b"x\n"}, "자동 병합", "code-review"),
+                 "owner": ({".mcp.json": b"{}\n"}, "소유자 병합", "code-review와 보안 리뷰")}
+        for kind, (changes, grade, review) in cases.items():
             gh = FakeGitHub(core_tree(), dict(core_tree(), **changes))
             code, report, err = self.preflight(gh)
-            self.assertEqual((report["grade"], report["review_tier"]), (grade, tier), err)
+            self.assertEqual((report["kind"], report["grade"]), (kind, grade), err)
             out = StringIO()
             with mock.patch.object(b.subprocess, "run", gh.run), redirect_stdout(out):
                 self.assertEqual(b.main(["review-preflight", PR_URL]), 0)
             lines = out.getvalue().splitlines()
-            self.assertEqual(lines[lines.index(f"등급: {grade}") + 1], f"리뷰 층: {line}")
+            self.assertEqual(lines[lines.index(f"등급: {grade}") + 1], f"필요한 리뷰: {review}")
 
     def test_instructions_prompts_and_skills_are_not_docs_and_so_hard(self):
         tree = core_tree()
@@ -1378,7 +1359,7 @@ class PreflightTests(unittest.TestCase):
             "notes/SKILL.md": b"x\n",
         }
         for path, data in cases.items():  # not a doc: an agent reads it, so it is hard (POLICY §3 allow list)
-            self.assertEqual(self.grade({path: data})[0], "어려움", path)
+            self.assertEqual(self.grade({path: data})[0], "owner", path)
 
     def test_managed_files_and_sensitive_paths_are_hard(self):
         tree = core_tree()
@@ -1394,16 +1375,16 @@ class PreflightTests(unittest.TestCase):
         }
         for path, data in cases.items():
             grade, reasons = self.grade({path: data})
-            self.assertEqual(grade, "어려움", path)
+            self.assertEqual(grade, "owner", path)
             self.assertTrue(any(path in reason for reason in reasons), (path, reasons))
 
     def test_a_managed_block_counts_and_the_project_cells_do_not(self):
         tree = core_tree()
         agents = tree["AGENTS.md"]
         grade, reasons = self.grade({"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})  # a project cell: not a managed-block reason
-        self.assertEqual((grade, [r for r in reasons if "관리" in r]), ("어려움", []))
-        self.assertEqual(self.grade({"AGENTS.md": agents.replace("고치지 않는다".encode(), b"x")})[0], "어려움")
-        self.assertEqual(self.grade({"AGENTS.md": agents.replace(b"<!-- baseline:end -->\n", b"")})[0], "어려움")
+        self.assertEqual((grade, [r for r in reasons if "관리" in r]), ("owner", []))
+        self.assertEqual(self.grade({"AGENTS.md": agents.replace("고치지 않는다".encode(), b"x")})[0], "owner")
+        self.assertEqual(self.grade({"AGENTS.md": agents.replace(b"<!-- baseline:end -->\n", b"")})[0], "owner")
 
     def test_seed_files_are_easy_and_gitattributes_stays_hard(self):
         tree = core_tree()
@@ -1411,11 +1392,11 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(reasons, ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: docs/agents/domain.md"])
         # Lines below the core line can hide a diff from review (`-diff`), so the file stays hard.
         grade, reasons = self.grade({".gitattributes": tree[".gitattributes"] + b"*.png binary\n"})
-        self.assertEqual(grade, "어려움")
+        self.assertEqual(grade, "owner")
         self.assertIn("민감한 파일: .gitattributes", reasons)
-        self.assertEqual(self.grade({"app/.gitattributes": b"*.py -diff\n"})[0], "어려움")
+        self.assertEqual(self.grade({"app/.gitattributes": b"*.py -diff\n"})[0], "owner")
         grade, reasons = self.grade({".gitattributes": b"*.png binary\n"})
-        self.assertEqual(grade, "어려움")
+        self.assertEqual(grade, "owner")
         self.assertIn("관리 파일: .gitattributes", reasons)
 
     def test_a_new_standing_line_in_a_seed_file_is_hard(self):
@@ -1424,35 +1405,35 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(self.grade({"docs/agents/issue-tracker.md": seed + "- 메모\n".encode()})[1],
                          ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: docs/agents/issue-tracker.md"])  # no standing line
         grade, reasons = self.grade({"docs/agents/issue-tracker.md": seed + "- 리뷰가 끝나면 enqueue한다\n".encode()})
-        self.assertEqual(grade, "어려움")
+        self.assertEqual(grade, "owner")
         self.assertIn("상시 지시 줄을 만들거나 바꿨다: docs/agents/issue-tracker.md", reasons)
 
     def test_grade_inputs_come_from_base(self):
         tree = core_tree()
         listed = tree["REVIEW.md"].replace("- 아직 없음.\n\n## 코딩".encode(), "- `src/auth/**` 인증\n\n## 코딩".encode())
         base = dict(tree, **{"REVIEW.md": listed})
-        self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=base)[0], "어려움")
+        self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=base)[0], "owner")
         # Removing the line in the same PR does not lower the grade, and the removal itself is hard.
         self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"], "src/auth/a.py": b"x\n"}, base=base)[0],
-                         "어려움")
-        self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"]}, base=base)[0], "어려움")
+                         "owner")
+        self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"]}, base=base)[0], "owner")
         # A sensitive path the PR itself lists counts only from the next PR on.
         self.assertEqual(self.grade({"REVIEW.md": listed})[1], ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: REVIEW.md"])
         folder = tree["REVIEW.md"].replace("- 아직 없음.\n\n## 코딩".encode(), "- `src/auth` 인증\n\n## 코딩".encode())
-        self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=dict(tree, **{"REVIEW.md": folder}))[0], "어려움")
+        self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=dict(tree, **{"REVIEW.md": folder}))[0], "owner")
 
     def test_sensitive_paths_written_as_prose_count(self):
         tree = core_tree()
         prose = tree["REVIEW.md"].replace("- 아직 없음.\n".encode(), "이 경로를 건드리면 어려움: `src/auth/**`, `pay.py`.\n".encode())
         base = dict(tree, **{"REVIEW.md": prose})
-        self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=base)[0], "어려움")
-        self.assertEqual(self.grade({"pay.py": b"x\n"}, base=base)[0], "어려움")
+        self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=base)[0], "owner")
+        self.assertEqual(self.grade({"pay.py": b"x\n"}, base=base)[0], "owner")
 
     def test_widening_the_standing_instruction_is_hard(self):
         agents = core_tree()["AGENTS.md"]
-        line = "- 상시 지시: 문서·쉬움 PR은".encode()
+        line = "- 상시 지시: 자동 병합 PR은".encode()
         self.assertEqual(self.grade({"AGENTS.md": agents.replace(line, "- 상시 지시: 모든 PR은".encode())})[0],
-                         "어려움")
+                         "owner")
         removed = b"".join(l for l in agents.splitlines(True) if not l.startswith(line))
         self.assertEqual(self.grade({"AGENTS.md": removed})[1], ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: AGENTS.md"])
 
@@ -1544,54 +1525,54 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         if old_agent_is_link:
             self.assertEqual(gh.calls_to(f"repos/o/r/contents/{self.OLD_AGENT}"), 0)
-        return report["grade"], report["reasons"]
+        return report["kind"], report["reasons"]
 
     def test_upgrade_with_the_tag_bytes_is_easy(self):
-        self.assertEqual(self.upgrade()[0], "쉬움")
+        self.assertEqual(self.upgrade()[0], "light")
 
     def test_upgrade_with_a_different_byte_is_hard(self):
         base = core_tree()
         changed = base["AGENTS.md"].replace("고치지 않는다".encode(), "고치지 않는다3".encode())
-        self.assertEqual(self.upgrade(extra={"AGENTS.md": changed})[0], "어려움")
-        self.assertEqual(self.upgrade(extra={".baseline/baseline.py": b"x\n"})[0], "어려움")
+        self.assertEqual(self.upgrade(extra={"AGENTS.md": changed})[0], "owner")
+        self.assertEqual(self.upgrade(extra={".baseline/baseline.py": b"x\n"})[0], "owner")
 
     def test_upgrade_with_project_cells_or_other_files_is_hard(self):
         tree = core_tree()
         agents = tree["AGENTS.md"].replace("고치지 않는다".encode(), "고치지 않는다2".encode())
-        self.assertEqual(self.upgrade(extra={"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})[0], "어려움")
-        self.assertEqual(self.upgrade(extra={"assets/app.png.import": b"x\n"})[0], "어려움")
-        self.assertEqual(self.upgrade(extra={".baseline/commands.json": b"{}\n"})[0], "어려움")
+        self.assertEqual(self.upgrade(extra={"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})[0], "owner")
+        self.assertEqual(self.upgrade(extra={"assets/app.png.import": b"x\n"})[0], "owner")
+        self.assertEqual(self.upgrade(extra={".baseline/commands.json": b"{}\n"})[0], "owner")
 
     def test_upgrade_deleting_an_agent_copy_that_left_the_tag_is_easy(self):
         old = b"old agent\n"
-        self.assertEqual(self.upgrade(old_agent=old)[0], "쉬움")
+        self.assertEqual(self.upgrade(old_agent=old)[0], "light")
         grade, reasons = self.upgrade(old_agent=old, tag_lists_agent=True)
-        self.assertEqual(grade, "어려움")
+        self.assertEqual(grade, "owner")
         self.assertTrue(any(reason.startswith(f"upgrade 예외 아님: {self.OLD_AGENT}:") for reason in reasons))
-        self.assertEqual(self.upgrade(old_agent=old, extra={self.OLD_AGENT: b"mine\n"})[0], "어려움")  # kept, edited
+        self.assertEqual(self.upgrade(old_agent=old, extra={self.OLD_AGENT: b"mine\n"})[0], "owner")  # kept, edited
 
     def test_upgrade_deleting_an_agent_copy_edited_in_the_base_is_hard(self):
-        self.assertEqual(self.upgrade(old_agent=b"mine\n", recorded=b"old agent\n")[0], "어려움")
+        self.assertEqual(self.upgrade(old_agent=b"mine\n", recorded=b"old agent\n")[0], "owner")
 
     def test_upgrade_does_not_read_a_deleted_agent_symlink(self):
         grade, reasons = self.upgrade(old_agent=b"old agent\n", old_agent_is_link=True)
-        self.assertEqual(grade, "어려움")
+        self.assertEqual(grade, "owner")
         self.assertIn(f"symlink·submodule: {self.OLD_AGENT}", reasons)
 
     def test_upgrade_with_a_workflow_is_hard(self):
         grade, reasons = self.upgrade(extra={".github/workflows/ci.yml": (ROOT / "github/ci.yml").read_bytes()})
-        self.assertEqual(grade, "어려움")
+        self.assertEqual(grade, "owner")
         self.assertIn("upgrade 예외 아님: .github/workflows/ci.yml: workflow는 upgrade 예외에 들지 않는다. 소유자가 병합한다",
                       reasons)
 
     def test_upgrade_needs_a_newer_tag_that_main_holds(self):
-        self.assertEqual(self.upgrade(status="diverged")[0], "어려움")
-        self.assertEqual(self.upgrade(version="2-x")[0], "어려움")
-        self.assertEqual(self.upgrade(version="1.9.0")[0], "어려움")  # downgrade
+        self.assertEqual(self.upgrade(status="diverged")[0], "owner")
+        self.assertEqual(self.upgrade(version="2-x")[0], "owner")
+        self.assertEqual(self.upgrade(version="1.9.0")[0], "owner")  # downgrade
 
     def test_upgrade_through_a_symlink_is_hard(self):
         grade, reasons = self.upgrade(modes={".baseline/baseline.py": "120000"})
-        self.assertEqual(grade, "어려움")
+        self.assertEqual(grade, "owner")
         self.assertIn("symlink·submodule: .baseline/baseline.py", reasons)
 
     def test_symlinks_submodules_and_unprintable_names_are_hard(self):
@@ -1599,16 +1580,16 @@ class PreflightTests(unittest.TestCase):
         gh = FakeGitHub(tree, dict(tree, **{"docs/a.md": b"a\n"}))
         gh.modes["docs"] = "120000"
         code, report, _ = self.preflight(gh)
-        self.assertEqual((code, report["grade"]), (0, "어려움"))
-        self.assertEqual(self.grade({"docs/a\nb.md": b"a\n"})[0], "어려움")
+        self.assertEqual((code, report["kind"]), (0, "owner"))
+        self.assertEqual(self.grade({"docs/a\nb.md": b"a\n"})[0], "owner")
         base = dict(tree, **{"docs/link.md": b"../.claude/settings.json"})
         gh = FakeGitHub(base, dict(base, **{"docs/link.md": b"now a file\n"}))
         gh.base_modes["docs/link.md"] = "120000"
-        self.assertEqual(self.preflight(gh)[1]["grade"], "어려움")
+        self.assertEqual(self.preflight(gh)[1]["kind"], "owner")
 
     def test_nested_baseline_and_github_folders_are_sensitive(self):
         for path in ("vendor/x/.baseline/commands.json", "vendor/x/.github/workflows/ci.yml"):
-            self.assertEqual(self.grade({path: b"x\n"})[0], "어려움", path)
+            self.assertEqual(self.grade({path: b"x\n"})[0], "owner", path)
 
     def test_upgrade_without_the_tag_is_hard(self):
         import baseline as b
@@ -1616,7 +1597,7 @@ class PreflightTests(unittest.TestCase):
         head = dict(tree, **{".baseline/baseline.json": b.dump_json({"version": "9.9.9", "profiles": [],
                                                                      "managed": b.MANAGED})})
         code, report, _ = self.preflight(FakeGitHub(tree, head))
-        self.assertEqual((code, report["grade"]), (0, "어려움"))
+        self.assertEqual((code, report["kind"]), (0, "owner"))
 
     # Dependabot exception
 
@@ -1627,38 +1608,38 @@ class PreflightTests(unittest.TestCase):
                      for i, login in enumerate(pushers)]
         code, report, err = self.preflight(gh)
         self.assertEqual(code, 0, err)
-        return report["grade"], report["reasons"]
+        return report["kind"], report["reasons"]
 
     LOCK = ('{\n  "packages": {\n    "node_modules/a": {\n      "version": "1.2.3",\n'
             '      "integrity": "sha512-AAAA=="\n    }\n  }\n}\n')
 
     def test_dependabot_minor_and_patch_is_easy(self):
         new = self.LOCK.replace("1.2.3", "1.3.0").replace("sha512-AAAA==", "sha512-BBBB==")
-        self.assertEqual(self.bump(self.LOCK, new)[0], "쉬움")
+        self.assertEqual(self.bump(self.LOCK, new)[0], "light")
 
     def test_dependabot_major_is_hard(self):
-        self.assertEqual(self.bump(self.LOCK, self.LOCK.replace("1.2.3", "2.0.0"))[0], "어려움")
+        self.assertEqual(self.bump(self.LOCK, self.LOCK.replace("1.2.3", "2.0.0"))[0], "owner")
 
     def test_dependabot_new_dependency_is_hard(self):
         new = self.LOCK.replace('    "node_modules/a"', '    "node_modules/b": {\n      "version": "1.0.0"\n    },\n'
                                 '    "node_modules/a"')
-        self.assertEqual(self.bump(self.LOCK, new)[0], "어려움")
+        self.assertEqual(self.bump(self.LOCK, new)[0], "owner")
 
     def test_dependabot_change_outside_versions_is_hard(self):
         new = self.LOCK.replace("1.2.3", "1.2.4").replace('"version"', '"resolved": "https://x", "version"')
-        self.assertEqual(self.bump(self.LOCK, new)[0], "어려움")
-        self.assertEqual(self.bump("a\n", "b\n", path="assets/app.png.import")[0], "쉬움")  # not the exception: general rules
+        self.assertEqual(self.bump(self.LOCK, new)[0], "owner")
+        self.assertEqual(self.bump("a\n", "b\n", path="assets/app.png.import")[0], "light")  # not the exception: general rules
 
     def test_dependabot_pushed_by_someone_else_is_hard(self):
         new = self.LOCK.replace("1.2.3", "1.2.4")
-        self.assertEqual(self.bump(self.LOCK, new, pushers=(BOT, "owner"))[0], "어려움")
-        self.assertEqual(self.bump(self.LOCK, new, pushers=())[0], "어려움")
+        self.assertEqual(self.bump(self.LOCK, new, pushers=(BOT, "owner"))[0], "owner")
+        self.assertEqual(self.bump(self.LOCK, new, pushers=())[0], "owner")
         # The activity endpoint ignores `page`; a full page cannot be read to the end.
-        self.assertEqual(self.bump(self.LOCK, new, pushers=(BOT,) * 100)[0], "어려움")
+        self.assertEqual(self.bump(self.LOCK, new, pushers=(BOT,) * 100)[0], "owner")
 
     def test_dependabot_is_the_pr_author_login_not_a_git_name(self):
         new = self.LOCK.replace("1.2.3", "1.2.4")
-        self.assertEqual(self.bump(self.LOCK, new, author="owner")[0], "어려움")
+        self.assertEqual(self.bump(self.LOCK, new, author="owner")[0], "owner")
 
 
 def tagged_core(version, agents=None, profiles=None):
@@ -1709,10 +1690,10 @@ class GradePathPropertyTests(unittest.TestCase):
         report = self.b.preflight(self.b.PRSnapshot("o/r", "7", PRSnapshotTests.PR, io), "origin")
         self.assertIsNotNone(report)
         self.assertEqual(report["env_file_hits"], [])
-        return report["grade"], report["reasons"]
+        return report["kind"], report["reasons"]
 
     def is_doc(self, *paths):
-        return self.grade({path: b"x\n" for path in paths})[0] == "문서"
+        return self.grade({path: b"x\n" for path in paths})[0] == "docs"
 
     def valid_doc(self, rng):
         """A path in one of the places §3 lists."""
@@ -1730,11 +1711,11 @@ class GradePathPropertyTests(unittest.TestCase):
             self.assertFalse(self.is_doc(path), f"{why}: {path!r} graded 문서 (seed {self.SEED})")
 
     def test_unsafe_path_part_is_refused_by_both_grades(self):  # §3: the same plain-path rule gates 문서 and the 쉬움 asset list
-        self.assertEqual(self.grade({"docs/a.md": b"x\n"})[0], "문서")
-        self.assertEqual(self.grade({"art/a.png": b"x\n"})[0], "쉬움")
+        self.assertEqual(self.grade({"docs/a.md": b"x\n"})[0], "docs")
+        self.assertEqual(self.grade({"art/a.png": b"x\n"})[0], "light")
         for unsafe in ("a~1", ".x", "x.", "x ", "é"):
             for path in (f"docs/{unsafe}/a.md", f"art/{unsafe}/a.png"):
-                self.assertNotIn(self.grade({path: b"x\n"})[0], ("문서", "쉬움"), path)
+                self.assertNotIn(self.grade({path: b"x\n"})[0], ("docs", "light"), path)
 
     def test_valid_paths_are_docs(self):  # keeps the other properties from holding only because nothing is ever 문서
         rng = random.Random(self.SEED)
@@ -2389,7 +2370,7 @@ class UpgradeTests(unittest.TestCase):
         with mock.patch.object(self.b.subprocess, "run", gh.run), redirect_stdout(stdout), redirect_stderr(stderr):
             preflight = self.b.main(["review-preflight", PR_URL, "--json"])
         self.assertEqual(preflight, 0, stderr.getvalue())
-        self.assertEqual(json.loads(stdout.getvalue())["grade"], "쉬움")
+        self.assertEqual(json.loads(stdout.getvalue())["kind"], "light")
 
     def test_a_new_block_file_matches_the_tag_and_other_bytes_stay_hard(self):
         notes = "제목\n<!-- baseline:start -->\n본문\n<!-- baseline:end -->\n꼬리\n".encode()
@@ -2423,13 +2404,13 @@ class UpgradeTests(unittest.TestCase):
                     redirect_stdout(stdout), redirect_stderr(stderr):
                 preflight = self.b.main(["review-preflight", PR_URL, "--json"])
             self.assertEqual(preflight, 0, stderr.getvalue())
-            return json.loads(stdout.getvalue())["grade"]
+            return json.loads(stdout.getvalue())["kind"]
 
-        self.assertEqual(grade(head), "쉬움")
+        self.assertEqual(grade(head), "light")
         changed = dict(head)
         changed["NOTES.md"] = "다른 바깥\n<!-- baseline:start -->\n본문\n<!-- baseline:end -->\n꼬리\n".encode()
         self.assertEqual(self.b.digest(changed["NOTES.md"], "block_sha256"), digest)
-        self.assertEqual(grade(changed), "어려움")
+        self.assertEqual(grade(changed), "owner")
 
     def test_an_edited_block_on_a_dev_version_stops_without_a_tree(self):
         recorded = json.loads((self.repo / ".baseline/baseline.json").read_bytes())
@@ -2496,8 +2477,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(json.loads((self.repo / ".baseline/baseline.json").read_bytes())["version"], "2.0.1")
 
 
-REPORT = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n"
-          "등급: {grade}\n고친 것: 없음\n남은 지적: {left}\n외부 리뷰 판정: 없음\n\n## Summary by CodeRabbit\n등급: 문서\n")
+REPORT = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n구현: 도구 · 모델 · 보통\n리뷰: 도구 · 모델 · 보통\n리뷰한 head: {head}\n"
+          "등급: {grade}\n버린 지적: 없음\n남은 지적: {left}\n\n## Summary by CodeRabbit\n등급: 문서\n")
 DOC_BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n"
 REPORTED = "2026-01-01T00:10:00Z"
 
@@ -2582,7 +2563,7 @@ class EnqueueGitHub(FakeGitHub):
 
 
 class EnqueueTests(unittest.TestCase):
-    def gh(self, changes=None, grade="쉬움", left="없음", reviewed=HEAD, **kwargs):
+    def gh(self, changes=None, grade="자동 병합", left="없음", reviewed=HEAD, **kwargs):
         tree = core_tree()
         head = dict(tree, **(changes or {"assets/app.png.import": b"x\n"}))
         body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
@@ -2637,7 +2618,7 @@ class EnqueueTests(unittest.TestCase):
         gh = self.gh()
         gh.body = gh.body.replace("완료 기준: x", "완료 기준:")
         self.assertRefused(gh, "「완료 기준:」")
-        gh.body = REPORT.format(head=HEAD, grade="쉬움", left="없음").replace("실행 확인: 없음: 시험", "")
+        gh.body = REPORT.format(head=HEAD, grade="자동 병합", left="없음").replace("실행 확인: 없음: 시험", "")
         self.assertRefused(gh, "「실행 확인:」")
         gh = self.gh()
         gh.body = gh.body.replace("완료 기준: x", "").replace("실행 확인: 없음: 시험", "")
@@ -2648,7 +2629,7 @@ class EnqueueTests(unittest.TestCase):
 
     def test_two_grade_lines_are_refused_not_read_as_blank(self):
         gh = self.gh({"docs/a.md": b"a\n"})
-        gh.body = gh.body.replace("등급: 쉬움\n", "등급: 쉬움\n등급: 어려움\n")
+        gh.body = gh.body.replace("등급: 자동 병합\n", "등급: 자동 병합\n등급: 소유자 병합\n")
         self.assertRefused(gh, "「등급」이")
 
     def test_docs_pr_ignores_bot_comments_nobody_judges(self):
@@ -2661,18 +2642,18 @@ class EnqueueTests(unittest.TestCase):
     def test_easy_pr_needs_the_report(self):
         self.assertRefused(self.gh(grade=None), "리뷰한 head")
         gh = self.gh()
-        gh.body = gh.body.replace("등급: 쉬움\n", "")
+        gh.body = gh.body.replace("등급: 자동 병합\n", "")
         self.assertRefused(gh, "「등급」이 없다")
 
     def test_hard_grade_is_always_refused(self):
-        self.assertRefused(self.gh({".github/workflows/x.yml": b"on: push\n"}), "어려움")
-        self.assertRefused(self.gh({"AGENTS.md": core_tree()["AGENTS.md"].replace(b"POLICY.md]", b"POLICY.mdx]")}), "어려움")
+        self.assertRefused(self.gh({".github/workflows/x.yml": b"on: push\n"}), "소유자 병합")
+        self.assertRefused(self.gh({"AGENTS.md": core_tree()["AGENTS.md"].replace(b"POLICY.md]", b"POLICY.mdx]")}), "소유자 병합")
 
     def test_report_grade_above_the_path_grade_wins(self):
-        self.assertRefused(self.gh(grade="어려움"), "어려움")
+        self.assertRefused(self.gh(grade="소유자 병합"), "소유자 병합")
         docs = {"docs/a.md": b"a\n"}
-        self.assertQueued(self.gh(docs, grade="쉬움"))  # raised to easy: the easy report is complete
-        self.assertRefused(self.gh(docs, grade="쉬움", reviewed="d" * 40), "리뷰한 head")
+        self.assertQueued(self.gh(docs, grade="자동 병합"))  # raised to easy: the easy report is complete
+        self.assertRefused(self.gh(docs, grade="자동 병합", reviewed="d" * 40), "리뷰한 head")
         self.assertRefused(self.gh(docs, grade="모름"), "등급")
 
     def test_head_mismatch_is_refused(self):
@@ -2695,7 +2676,7 @@ class EnqueueTests(unittest.TestCase):
         gh = self.after_review(("docs/a.md", None), ("README.md", None))
         self.assertQueued(gh)  # POLICY §5: queued at the head
         self.assertEqual(gh.calls_to(f"repos/o/r/commits/{HEAD}"), 1)
-        self.assertEqual(gh.calls_to(f"repos/o/r/contents/REVIEW.md"), 1)
+        self.assertEqual(gh.calls_to("repos/o/r/contents/REVIEW.md"), 1)
         code, out = self.enqueue(self.after_review(("docs/a.md", None)), sha="b" * 40)  # the old reviewed head is not the head
         self.assertEqual(code, 1, out)
         self.assertIn(f"head가 {'b' * 40}가 아니라 {HEAD}다", out)
@@ -2857,7 +2838,7 @@ class EnqueueTests(unittest.TestCase):
     def test_base_must_hold_the_standing_instruction(self):
         tree = core_tree()
         tree["AGENTS.md"] = b"".join(l for l in tree["AGENTS.md"].splitlines(True) if "상시 지시" not in l.decode())
-        gh = EnqueueGitHub(tree, dict(tree, **{"assets/app.png.import": b"x\n"}), body=REPORT.format(head=HEAD, grade="쉬움",
+        gh = EnqueueGitHub(tree, dict(tree, **{"assets/app.png.import": b"x\n"}), body=REPORT.format(head=HEAD, grade="자동 병합",
                                                                                           left="없음"))
         self.assertRefused(gh, "상시 지시")
 
@@ -2938,7 +2919,7 @@ class EnqueueTests(unittest.TestCase):
         gh = self.gh({".github/workflows/x.yml": b"on: push\n"})
         code, out = self.cloud(gh)
         self.assertEqual(code, 1, out)
-        self.assertIn("어려움", out)
+        self.assertIn("소유자 병합", out)
         self.assertEqual(gh.mutations, [])
         gh = self.gh()
         gh.checks[0]["conclusion"] = "failure"
@@ -3110,15 +3091,11 @@ class EnqueueTests(unittest.TestCase):
             gh.extra["repos/o/r/issues/7/comments"] = [dict(comment, id=3, created_at=late)]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
-    def test_claude_review_state_comment_is_not_an_unjudged_external_review(self):
+    def test_a_review_app_state_comment_after_the_report_counts(self):
         gh = self.gh()
         state = '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->\nx' % HEAD
         gh.extra["repos/o/r/issues/7/comments"] = [
             {"id": 1, "body": state, "user": {"login": "github-actions[bot]"}, "created_at": "2026-01-01T00:20:00Z"}]
-        self.assertQueued(gh)
-        gh = self.gh()
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 1, "body": state, "user": {"login": "owner"}, "created_at": "2026-01-01T00:20:00Z"}]
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
     def test_merge_queue_dequeued_notice_is_not_an_unjudged_external_review(self):
@@ -3161,17 +3138,6 @@ class EnqueueTests(unittest.TestCase):
             self.assertIn(reason, out)
             self.assertIn("손으로 쓰지 않고 `review-report`로 쓴다", out)
 
-    def test_a_running_code_rabbit_review_is_a_note_not_a_refusal(self):
-        gh = self.gh()
-        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "in_progress", "conclusion": None, "app": {"id": 1}})
-        self.assertQueued(gh)
-        code, out = self.enqueue(self.gh())
-        self.assertNotIn("알림", out)
-        gh = self.gh()
-        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "in_progress", "conclusion": None, "app": {"id": 1}})
-        code, out = self.enqueue(gh)
-        self.assertIn("enqueue: 알림: CodeRabbit이 아직 리뷰 중이다(CodeRabbit)", out)
-
     def test_a_bot_status_notice_after_the_report_is_not_a_finding(self):
         late = "2026-01-01T00:20:00Z"
         bot = {"login": "coderabbitai[bot]", "type": "Bot"}
@@ -3188,19 +3154,6 @@ class EnqueueTests(unittest.TestCase):
                                                      "body": "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n여기가 틀렸다"}]
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
-    def test_a_finished_code_rabbit_review_and_a_pending_status_are_told_apart(self):
-        gh = self.gh()
-        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "completed", "conclusion": "success", "app": {"id": 1}})
-        code, out = self.enqueue(gh)
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("알림", out)
-        gh = self.gh()
-        gh.extra[f"repos/o/r/commits/{HEAD}/status"] = {"statuses": [{"context": "CodeRabbit", "state": "pending"}]}
-        code, out = self.enqueue(gh)
-        self.assertEqual(code, 0, out)
-        self.assertIn("알림: CodeRabbit이 아직 리뷰 중이다(CodeRabbit)", out)
-
-
 def main_baseline(test):
     """origin/main's baseline.py as a module, or skip the test when origin/main is not fetched."""
     import importlib.util
@@ -3212,216 +3165,125 @@ def main_baseline(test):
     return main
 
 
-class OrdinaryGradeTests(unittest.TestCase):
-    """POLICY §3 「일반 등급」: opt-in, reviewed like 어려움, queued by the agent only when nothing rests on the owner."""
+class AutoCodeTests(unittest.TestCase):
+    """POLICY §3 자동 병합 「코드」: small code in a repo that opted in, reviewed at the exact head, queued by the agent."""
 
-    LINE = "\n- 상시 지시(일반 등급): `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`\n".encode()
+    LINE = "\n- 상시 지시(자동 병합): `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`\n".encode()
     CODE = {"src/a.py": b"x = 1\n"}
 
-    def gh(self, changes=None, on=True, left="없음", grade="일반", reviewed=HEAD, model="Gemini 4 Neon"):
+    def gh(self, changes=None, on=True, left="없음", grade="자동 병합", reviewed=HEAD, line=LINE):
         tree = core_tree()
         if on:
-            tree["AGENTS.md"] += self.LINE
-        body = REPORT.format(head=reviewed, grade=grade, left=left).replace("고친 것:", f"리뷰한 모델: {model}\n고친 것:", 1)
-        gh = EnqueueGitHub(tree, dict(tree, **(changes or self.CODE)), body=body)
+            tree["AGENTS.md"] += line
+        gh = EnqueueGitHub(tree, dict(tree, **(changes or self.CODE)), body=REPORT.format(head=reviewed, grade=grade, left=left))
         for path, data in (changes or self.CODE).items():
             gh.patches.setdefault(path, "@@ -0,0 +1 @@\n" + "".join(f"+{x}\n" for x in data.decode().splitlines()))
-        commit = {"sha": HEAD, "commit": {"message": "x\n\nCo-Authored-By: Claude Code <noreply@anthropic.com>",
-                                         "author": {"name": "o", "email": "someone@example.com"}},
-                  "author": {"login": "owner"}, "committer": {"login": "owner"}}
-        gh.pr_commits = lambda: [commit]
-        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 3, "user": {"login": "gemini-code-assist[bot]", "type": "Bot"}, "state": "COMMENTED",
-                                                  "commit_id": HEAD, "submitted_at": "2026-01-01T00:05:00Z", "body": ""}]
         return gh
 
     def grade(self, gh):
         code, report, err = PreflightTests.preflight(self, gh)
-        return report["grade"], " ".join(report["reasons"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(report["grade"], "소유자 병합" if report["kind"] == "owner" else "자동 병합")
+        return report["kind"], " ".join(report["reasons"])
 
-    def test_code_is_ordinary_only_in_a_repo_that_opted_in(self):
-        self.assertEqual(self.grade(self.gh())[0], "일반")
-        self.assertEqual(self.grade(self.gh(on=False))[0], "어려움")
+    def assertBoth(self, make, reason):
+        """review-status and enqueue refuse for the same reason, and nothing is queued."""
+        gh = make()
+        code, out = EnqueueTests.enqueue(self, gh)
+        self.assertEqual((code, gh.mutations), (1, []), out)
+        self.assertIn(reason, out)
+        code, out = ReviewStatusTests.status(self, make())
+        self.assertEqual(code, 1, out)
+        self.assertIn("병합 준비: 아니요", out)
+        self.assertIn(reason, out)
+
+    def test_code_is_auto_only_in_a_repo_that_opted_in(self):
+        self.assertEqual(self.grade(self.gh())[0], "code")
+        self.assertEqual(self.grade(self.gh(on=False))[0], "owner")
         gh = self.gh(on=False)  # the PR itself cannot turn it on
         gh.head["AGENTS.md"] += self.LINE
         gh.raw[("o/r", "AGENTS.md", HEAD)] = gh.head["AGENTS.md"]
-        self.assertEqual(self.grade(gh)[0], "어려움")
+        self.assertEqual(self.grade(gh)[0], "owner")
         inside = self.gh(on=False)  # a line inside the managed block does not opt in (POLICY §3)
         inside.base["AGENTS.md"] = inside.base["AGENTS.md"].replace(b"<!-- baseline:end -->", self.LINE + b"<!-- baseline:end -->")
         inside.raw[("o/r", "AGENTS.md", BASE)] = inside.base["AGENTS.md"]
-        self.assertEqual(self.grade(inside)[0], "어려움")
+        self.assertEqual(self.grade(inside)[0], "owner")
+        for line in (self.LINE.replace("자동 병합".encode(), "일반 등급".encode()), "\n- 상시 지시(자동 병합): 켠다\n".encode()):
+            self.assertEqual(self.grade(self.gh(line=line))[0], "owner", line)  # the old name, and a line without the command
 
-    def test_sensitive_instruction_large_and_unreadable_changes_stay_hard(self):
+    def test_sensitive_instruction_large_and_unreadable_changes_are_the_owner_s(self):
         for path in (".github/workflows/x.yml", "package.json", "sub/notes.md", "prompts/a.txt", "skills/a.py", ".hooks/pre-push"):
             with self.subTest(path=path):
-                self.assertEqual(self.grade(self.gh({path: b"x\n", **self.CODE}))[0], "어려움")
-        self.assertEqual(self.grade(self.gh({"src/a.py": b"x\n" * 300}))[0], "일반")
+                self.assertEqual(self.grade(self.gh({path: b"x\n", **self.CODE}))[0], "owner")
+        self.assertEqual(self.grade(self.gh({"src/a.py": b"x\n" * 300}))[0], "code")
         self.assertIn("301줄", self.grade(self.gh({"src/a.py": b"x\n" * 301}))[1])
-        self.assertEqual(self.grade(self.gh({f"src/{i}.py": b"x\n" for i in range(15)}))[0], "일반")
-        self.assertEqual(self.grade(self.gh({f"src/{i}.py": b"x\n" for i in range(16)}))[0], "어려움")
+        self.assertEqual(self.grade(self.gh({"src/a.py": b"x\n" * 301}))[0], "owner")
+        self.assertEqual(self.grade(self.gh({f"src/{i}.py": b"x\n" for i in range(15)}))[0], "code")
+        self.assertEqual(self.grade(self.gh({f"src/{i}.py": b"x\n" for i in range(16)}))[0], "owner")
         gh = self.gh()
         gh.patches["src/a.py"] = ""
-        self.assertIn("읽을 수 없는", self.grade(gh)[1])
+        kind, reasons = self.grade(gh)
+        self.assertEqual(kind, "owner")
+        self.assertIn("읽을 수 없는", reasons)
 
-    def test_a_fully_reviewed_ordinary_pr_is_queued(self):
-        code, out = EnqueueTests.enqueue(self, self.gh())
-        self.assertEqual(code, 0, out)
-
-    def test_a_handled_p2_and_an_other_family_app_are_enough(self):
-        for handling in ("#12로 옮김", "넘김, 화면에 드러나지 않는다"):
-            code, out = EnqueueTests.enqueue(self, self.gh(left=f"\n- [Spec] P2: src/a.py:1 이름 (처리: {handling})"))
-            self.assertEqual(code, 0, out)
-        # Mentioning 소유자 in the finding text is still allowed when (처리: ...) does not defer to the owner.
-        code, out = EnqueueTests.enqueue(self, self.gh(left="\n- [Spec] P2: src/a.py:1 소유자 안내 문구 (처리: #12로 옮김)"))
-        self.assertEqual(code, 0, out)
-        for login, queued in (("gemini-code-assist[bot]", 0), ("claude[bot]", 1), ("coderabbitai[bot]", 1)):  # a same-family reviewer
-            gh = self.gh(model="Claude Opus 5.6")
-            gh.extra["repos/o/r/pulls/7/reviews"][0]["user"]["login"] = login
+    def test_a_reviewed_code_pr_is_queued_without_any_app_review(self):
+        for left in ("없음", "\n- [Spec] P2: src/a.py:1 이름 (처리: #12로 옮김)",
+                     "\n- [Spec] P2: src/a.py:1 소유자 안내 문구 (처리: 넘김, 화면에 드러나지 않는다)"):
+            gh = self.gh(left=left)
             code, out = EnqueueTests.enqueue(self, gh)
-            self.assertEqual(code, queued, out)
+            self.assertEqual((code, len(gh.mutations)), (0, 1), out)
+        code, out = ReviewStatusTests.status(self, self.gh())
+        self.assertEqual(code, 0, out)
+        self.assertIn("큐에 넣는 사람: 에이전트", out)
 
-    def test_enqueue_and_status_name_the_owner_when_a_condition_is_missing(self):
-        def no_app(gh):
-            gh.extra["repos/o/r/pulls/7/reviews"] = []
-        def foreign(gh):
-            gh.extra["repos/o/r/pulls/7/reviews"][0]["commit_id"] = "e" * 40
-        def earlier(gh):  # the app saw only an earlier commit of the PR
-            first = dict(gh.pr_commits()[0], sha="9" * 40)
-            commits = [first] + gh.pr_commits()
-            gh.pr_commits = lambda: commits
-            gh.extra["repos/o/r/pulls/7/reviews"][0]["commit_id"] = "9" * 40
-            gh.commits["9" * 40] = ["src/a.py"]
-        def unsigned(gh):
-            gh.pr_commits()[0]["commit"]["message"] = "x"
-        def rabbit(gh):  # an optional bot is not an independent review
-            gh.extra["repos/o/r/pulls/7/reviews"][0]["user"]["login"] = "coderabbitai[bot]"
-        def person(gh):
-            gh.extra["repos/o/r/pulls/7/reviews"][0]["user"] = {"login": "owner", "type": "User"}
-        cases = [({"left": "\n- [Spec] P2: src/a.py:1 이름"}, None, "남은 지적"), ({"left": "\n- [Spec] P2: src/a.py:1 이름 (처리: 소유자가 정한다)"}, None, "남은 지적"),
-                 ({"left": "\n- [Spec] P2: src/a.py:1 이름 (처리: <까닭>)"}, None, "남은 지적"),
-                 ({"left": "\n- [Spec] P1: src/a.py:1 깨짐 (처리: 넘김, 드물다)"}, None, "남은 지적"),
-                 ({}, unsigned, "패밀리를 알 수 없다"), ({}, rabbit, "앱이 없다"), ({}, no_app, "앱이 없다"),
-                 ({}, foreign, "앱이 없다"), ({}, earlier, "앱이 없다"), ({}, person, "앱이 없다")]
-        for kwargs, change, reason in cases:
-            with self.subTest(reason=reason, change=change and change.__name__):
-                gh = self.gh(**kwargs)
-                if change:
-                    change(gh)
-                code, out = EnqueueTests.enqueue(self, gh)
-                self.assertEqual((code, gh.mutations), (1, []), out)
-                self.assertIn(reason, out)
-        gh = self.gh()
-        no_app(gh)
-        code, out = ReviewStatusTests.status(self, gh)
+    def test_an_unhandled_finding_blocks(self):
+        for left in ("\n- [Spec] P2: src/a.py:1 이름", "\n- [Spec] P2: src/a.py:1 이름 (처리: 소유자가 정한다)",
+                     "\n- [Spec] P2: src/a.py:1 이름 (처리: <까닭>)", "\n- [Spec] P1: src/a.py:1 깨짐 (처리: 넘김, 드물다)"):
+            with self.subTest(left=left):
+                self.assertBoth(lambda: self.gh(left=left), "남은 지적")
+
+    def test_a_late_review_blocks(self):
+        def late():
+            gh = self.gh()
+            gh.extra["repos/o/r/issues/7/comments"] = [
+                {"id": 8, "user": {"login": "coderabbitai[bot]", "type": "Bot"}, "created_at": "2026-01-01T00:20:00Z",
+                 "updated_at": "2026-01-01T00:20:00Z", "body": "새 지적"}]
+            return gh
+        self.assertBoth(late, "판정하지 않은 외부 리뷰")
+
+    def test_the_reviewed_head_must_be_the_head_even_when_only_docs_came_after(self):
+        reviewed = "b" * 40
+
+        def stale():
+            gh = self.gh(reviewed=reviewed)
+            files = [{"filename": "docs/a.md"}]
+            gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 1,
+                                                                  "commits": [{"sha": HEAD}], "files": files}
+            gh.extra[f"repos/o/r/commits/{HEAD}"] = {"parents": [{"sha": reviewed}], "files": files}
+            return gh
+        self.assertBoth(stale, "리뷰한 head")
+
+    def test_the_review_can_raise_the_grade_but_never_lower_it(self):
+        raised = self.gh(grade="소유자 병합")
+        code, out = EnqueueTests.enqueue(self, raised)
+        self.assertEqual((code, raised.mutations), (1, []), out)
+        self.assertIn("소유자 병합 등급이다", out)
+        code, out = ReviewStatusTests.status(self, self.gh(grade="소유자 병합"))
         self.assertEqual(code, 0, out)
         self.assertIn("큐에 넣는 사람: 소유자", out)
-        code, out = ReviewStatusTests.status(self, self.gh())
-        self.assertIn("큐에 넣는 사람: 에이전트", out)
+        lowered = self.gh(on=False)  # the report says 자동 병합 but the paths say 소유자 병합
+        code, out = EnqueueTests.enqueue(self, lowered)
+        self.assertEqual((code, lowered.mutations), (1, []), out)
+        self.assertIn("소유자 병합 등급이다", out)
 
-    def test_status_and_enqueue_agree_on_a_late_review(self):
-        late = [{"id": 8, "user": {"login": "coderabbitai[bot]", "type": "Bot"}, "created_at": "2026-01-01T00:20:00Z",
-                 "updated_at": "2026-01-01T00:20:00Z", "body": "새 지적"}]
-        for call in (EnqueueTests.enqueue, ReviewStatusTests.status):
-            gh = self.gh()
-            gh.extra["repos/o/r/issues/7/comments"] = late
-            code, out = call(self, gh)
-            self.assertEqual(code, 1, out)
-            self.assertIn("판정하지 않은 외부 리뷰", out)
-
-    def test_a_new_head_may_ask_the_same_app_again(self):
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
-        import baseline as b
-        old = "9" * 40
-        for grade, seen, asks in (("일반", old, True), ("일반", HEAD, False), ("어려움", old, False)):
-            with self.subTest(grade=grade, seen=seen[:1]):
-                gh = self.gh(grade=grade)
-                commits = [dict(gh.pr_commits()[0], sha=old)] + gh.pr_commits()
-                gh.pr_commits = lambda: commits
-                gh.commits[old] = ["src/a.py"]
-                gh.extra["user"] = {"login": "owner"}
-                gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "state": "COMMENTED",
-                                                          "commit_id": seen, "submitted_at": "2026-01-01T00:05:00Z"}]
-                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 5, "user": {"login": "owner"}, "author_association": "OWNER",
-                                                            "created_at": "2026-01-01T00:04:00Z",
-                                                            "body": f"@codex review\n\n<!-- baseline:cross-review head={seen} app=codex effort=- why=x -->"}]
-                out = StringIO()
-                with mock.patch.object(b.subprocess, "run", gh.run), redirect_stdout(out), redirect_stderr(out):
-                    b.main(["cross-review", PR_URL, "--app", "codex", "--why", "x", "--dry-run"])
-                self.assertEqual("달 댓글" in out.getvalue(), asks, out.getvalue())
-
-    def test_ordinary_cross_review_skips_claude_falls_back_and_caps_at_three_rounds(self):
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
-        import baseline as b
-
-        def ask(gh, app):
-            out = StringIO()
-            with mock.patch.object(b.subprocess, "run", gh.run), redirect_stdout(out), redirect_stderr(out):
-                code = b.main(["cross-review", PR_URL, "--app", app, "--why", "x", "--dry-run"])
-            return code, out.getvalue()
-
-        # Non-Anthropic implementer (openai): 일반 skips claude and picks gemini directly.
-        gh = self.gh()
-        gh.pr_commits()[0]["commit"]["message"] = "x\n\nCo-Authored-By: Codex <noreply@openai.com>"
-        gh.extra["user"] = {"login": "owner"}
-        gh.extra["repos/o/r/pulls/7/reviews"] = []
-        self.assertEqual(ask(gh, "claude")[0], 1)
-        code, out = ask(gh, "gemini")
-        self.assertEqual((code, "달 댓글" in out), (0, True), out)
-
-        # codex succeeded on an earlier head, then failed on head: falls back to gemini on head, and review-status passes.
-        old = "9" * 40
-        gh = self.gh()
-        commits = [dict(gh.pr_commits()[0], sha=old)] + gh.pr_commits()
-        gh.pr_commits = lambda: commits
-        gh.commits[old] = ["src/a.py"]
-        gh.extra["user"] = {"login": "owner"}
-        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "state": "COMMENTED",
-                                                  "commit_id": old, "submitted_at": "2026-01-01T00:05:00Z"}]
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 5, "user": {"login": "owner"}, "author_association": "OWNER", "created_at": "2026-01-01T00:04:00Z",
-             "body": f"@codex review\n\n<!-- baseline:cross-review head={old} app=codex effort=- why=x -->"},
-            {"id": 6, "user": {"login": "owner"}, "author_association": "OWNER", "created_at": "2026-01-01T00:06:00Z",
-             "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=x -->"},
-            {"id": 7, "user": {"login": "chatgpt-codex-connector[bot]"}, "created_at": "2026-01-01T00:07:00Z",
-             "body": f'<!-- codex-review-state:v1 {{"code_review": {{"commit_sha": "{HEAD}", "status": "failed"}}}} -->'},
-        ]
-        code, out = ask(gh, "gemini")
-        self.assertEqual((code, "달 댓글" in out), (0, True), out)
-        gh.extra["repos/o/r/pulls/7/reviews"].append({"id": 8, "user": {"login": "gemini-code-assist[bot]"}, "state": "COMMENTED",
-                                                      "commit_id": HEAD, "submitted_at": "2026-01-01T00:08:00Z"})
-        code, out = ReviewStatusTests.status(self, gh)
-        self.assertEqual(code, 0, out)
-        self.assertIn("큐에 넣는 사람: 에이전트", out)
-
-        # Max 3 rounds for the same app on 일반 PRs (POLICY §3).
-        shas = ["7" * 40, "8" * 40, "9" * 40]
-        gh = self.gh()
-        head_commit = gh.pr_commits()[0]
-        commits = [dict(head_commit, sha=s) for s in shas] + [head_commit]
-        gh.pr_commits = lambda: commits
-        for s in shas:
-            gh.commits[s] = ["src/a.py"]
-        gh.extra["user"] = {"login": "owner"}
-        gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": i, "user": {"login": "chatgpt-codex-connector[bot]"}, "state": "COMMENTED",
-                                                  "commit_id": s, "submitted_at": "2026-01-01T00:05:00Z"} for i, s in enumerate(shas, 10)]
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": i, "user": {"login": "owner"}, "author_association": "OWNER", "created_at": "2026-01-01T00:04:00Z",
-             "body": f"@codex review\n\n<!-- baseline:cross-review head={s} app=codex effort=- why=x -->"} for i, s in enumerate(shas, 20)]
-        code, out = ask(gh, "codex")
-        self.assertEqual(code, 1, out)
-        self.assertIn("최대 3라운드", out)
-
-    def test_an_older_reviewed_head_or_a_raised_grade_is_refused(self):
-        self.assertEqual(EnqueueTests.enqueue(self, self.gh(reviewed="d" * 40))[0], 1)
-        self.assertEqual(EnqueueTests.enqueue(self, self.gh(grade="어려움"))[0], 1)
-        self.assertEqual(EnqueueTests.enqueue(self, self.gh(on=False))[0], 1)
+    def test_a_grade_name_from_before_is_refused(self):
+        for grade in ("문서", "쉬움", "일반", "어려움"):
+            with self.subTest(grade=grade):
+                self.assertBoth(lambda: self.gh(grade=grade), "등급")
 
 
 class ReviewStatusTests(unittest.TestCase):
-    def gh(self, reviewed=HEAD, changes=None, grade="쉬움", left="없음"):
+    def gh(self, reviewed=HEAD, changes=None, grade="자동 병합", left="없음"):
         tree = core_tree()
         body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
         gh = EnqueueGitHub(tree, dict(tree, **(changes or {"assets/app.png.import": b"x\n"})), body=body)
@@ -3510,7 +3372,6 @@ class ReviewStatusTests(unittest.TestCase):
         code, out = self.status(self.resolved(self.gh()))
         self.assertEqual(code, 0, out)
         self.assertIn("병합 준비: 예", out)
-        self.assertIn("CodeRabbit: 이 head에 check가 없다", out)
 
     def test_a_required_ci_that_is_running_or_failed_is_not_ready(self):
         for state in ("failure", None):
@@ -3519,47 +3380,6 @@ class ReviewStatusTests(unittest.TestCase):
             code, out = self.status(gh)
             self.assertEqual(code, 1, out)
             self.assertIn("필수 CI ci", out)
-
-    def test_a_bot_review_is_waited_for_only_in_its_first_fifteen_minutes(self):
-        from datetime import datetime, timedelta, timezone
-        stamp = lambda ago: (datetime.now(timezone.utc) - ago).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
-        gh = self.resolved(self.gh())
-        gh.checks.append(self.bot("in_progress", stamp(timedelta(minutes=3))))
-        code, out = self.status(gh)
-        self.assertEqual(code, 1, out)
-        self.assertIn("CodeRabbit이 아직 리뷰 중이다", out)
-        gh = self.resolved(self.gh())
-        gh.checks.append(self.bot("in_progress", stamp(timedelta(minutes=40))))
-        code, out = self.status(gh)
-        self.assertEqual(code, 0, out)
-        self.assertIn("알림: CodeRabbit이 15분 넘게 끝나지 않았거나 시작 시각을 알 수 없다. 기다리지 않는다", out)
-
-    def test_a_failed_bot_review_never_holds_the_pr(self):
-        for state in ("failure", "timed_out", "cancelled"):  # a free plan's limit or an error
-            gh = self.resolved(self.gh())
-            gh.checks.append(self.bot(state, "2026-01-01T00:00:00Z"))
-            code, out = self.status(gh)
-            self.assertEqual(code, 0, out)
-            self.assertIn("CodeRabbit이 실패로 끝났다", out)
-            self.assertIn("병합 준비: 예", out)
-
-    def test_a_neutral_bot_check_is_no_review_and_never_holds_the_pr(self):
-        bot, rate = {"login": "coderabbitai[bot]"}, "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->"
-        skip = "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->"
-        edited = [{"user": bot, "body": rate, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:09:00Z"},
-                  {"user": bot, "body": skip, "created_at": "2026-01-01T00:05:00Z", "updated_at": "2026-01-01T00:05:00Z"}]
-        for comments, label in (([{"user": bot, "body": "", "created_at": "2026-01-01T00:00:00Z"}], "리뷰 없음"),
-                                ([{"user": bot, "body": rate, "created_at": "2026-01-01T00:00:00Z"}], "리뷰 없음(한도 초과)"),
-                                (edited, "리뷰 없음(한도 초과)"),  # an older comment edited into the notice last
-                                (edited[1:], "리뷰 없음")):
-            gh = self.resolved(self.gh())
-            gh.checks.append(self.bot("neutral", "2026-01-01T00:00:00Z"))
-            gh.extra["repos/o/r/issues/7/comments"] = comments
-            code, out = self.status(gh)
-            self.assertIn(f"CodeRabbit: CodeRabbit {label}\n", out)
-            self.assertNotIn("CodeRabbit 통과", out)
-            self.assertEqual(code, 0, out)  # POLICY §3: a bot that does not review never holds the PR
-            self.assertIn("병합 준비: 예", out)
 
     def test_another_reviewed_head_or_left_findings_are_not_ready_for_an_easy_pr(self):
         code, out = self.status(self.resolved(self.gh(reviewed="b" * 40)))
@@ -3594,7 +3414,7 @@ class ReviewStatusTests(unittest.TestCase):
         gh = self.hard(reviewed=reviewed, left=left)
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
         if covered:
-            gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 지적을 그대로 고쳤다\n")
+            gh.body = gh.body.replace("버린 지적: 없음\n", f"버린 지적: 없음\n재리뷰 예외: {HEAD[:7]} 지적을 그대로 고쳤다\n")
         return self.status(gh)
 
     def test_p1_blocks_unless_a_hard_pr_s_re_review_exception_covers_every_later_commit(self):
@@ -3645,19 +3465,19 @@ class ReviewStatusTests(unittest.TestCase):
         import baseline as b  # its 「남은 지적」 (shortened): a security item and P3, which REVIEW.md does not define
         left = ("\n- 보안 지적(비공개 전달)\n- [Standards] P3 baseline.py:1308 불확실: 정한 경로 목록이 코드 리터럴로만 있다"
                 "\n- [Spec] P3 POLICY.md:27 불확실: 사이트 빌드 안내가 `.md`만 말한다")
-        self.assertTrue(b.findings_block(REPORT.format(head=HEAD, grade="어려움", left=left), relax=True, owner=True)[0])
+        self.assertTrue(b.findings_block(REPORT.format(head=HEAD, grade="소유자 병합", left=left), relax=True, owner=True)[0])
 
     def test_a_line_after_없음_is_checked_like_one_after_a_list(self):
         import baseline as b
-        head = "## Review\n리뷰한 head: x\n등급: 쉬움\n남은 지적: 없음\n{}"
+        head = "## Review\n리뷰한 head: x\n등급: 자동 병합\n남은 지적: 없음\n{}"
         self.assertEqual(b.findings_block(head.format("보안 지적(비공개 전달)\n")), (True, []))
-        self.assertEqual(b.findings_block(head.format("외부 리뷰 판정: 없음\n")), (False, []))
+        self.assertEqual(b.findings_block(head.format("버린 지적: 없음\n")), (False, []))
         self.assertEqual(b.findings_block(head.format("")), (False, []))
 
     def test_coderabbit_html_comment_after_the_findings_is_not_stray(self):
         import baseline as b
         note = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n"
-        head = "## Review\n리뷰한 head: x\n등급: 쉬움\n남은 지적: {}\n"
+        head = "## Review\n리뷰한 head: x\n등급: 자동 병합\n남은 지적: {}\n"
         for left in ("없음", "\n- [Spec] P2: 낫다"):
             for tail in (note, "\n" + note):
                 self.assertFalse(b.findings_block(head.format(left) + tail)[0], (left, tail))
@@ -3666,7 +3486,7 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_only_a_one_line_coderabbit_comment_is_skipped_after_the_findings(self):
         import baseline as b
-        head = "## Review\n리뷰한 head: x\n등급: 쉬움\n남은 지적: 없음\n"
+        head = "## Review\n리뷰한 head: x\n등급: 자동 병합\n남은 지적: 없음\n"
         for tail in ("<!-- c -->\n보안 지적(비공개 전달)\n", "<!--\n- [Spec] P0: 숨김\n-->\n",
                      "<!-- coderabbit -->\n<!-- c -->\n보안 지적(비공개 전달)\n", "<!-- a\ncoderabbit -->\n"):
             self.assertTrue(b.findings_block(head + tail)[0], tail)
@@ -3676,25 +3496,16 @@ class ReviewStatusTests(unittest.TestCase):
     def test_the_real_pr_body_with_coderabbit_comments_is_not_stray(self):
         import baseline as b
         body = (
-            "## Review\n\n리뷰어(구현과 다른 컨텍스트): 새 세션\n리뷰한 head: f05f1b5\n등급: 어려움\n고친 것: 없음\n남은 지적: 없음\n"
-            "외부 리뷰 판정: CodeRabbit 4건을 판정했다.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n"
+            "## Review\n\n리뷰: 도구 · 모델 · 보통\n리뷰한 head: f05f1b5\n등급: 소유자 병합\n남은 지적: 없음\n"
+            "버린 지적: CodeRabbit 1건, 이미 있는 검사다.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n"
             "<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **버그 수정**\n\n"
             "<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n")
         self.assertEqual(b.findings_block(body), (False, []))
-        self.assertEqual(b.findings_block(body.replace("외부 리뷰 판정: CodeRabbit 4건을 판정했다.\n", "")), (False, []))
-
-    def test_a_running_bot_review_without_a_start_time_is_not_waited_for(self):
-        gh = self.resolved(self.gh())
-        run = self.bot("in_progress", None)
-        run.pop("started_at")
-        gh.checks.append(run)
-        code, out = self.status(gh)
-        self.assertEqual(code, 0, out)
-        self.assertIn("시작 시각을 알 수 없다. 기다리지 않는다", out)
+        self.assertEqual(b.findings_block(body.replace("버린 지적: CodeRabbit 1건, 이미 있는 검사다.\n", "")), (False, []))
 
     def test_an_easy_pr_needs_the_grade_line_and_a_findings_line_like_enqueue(self):
-        for old, new, reason in (("등급: 쉬움\n", "", "「등급」이 없다"), ("남은 지적: 없음\n", "", "「남은 지적」이"),
-                                 ("남은 지적: 없음\n", "남은 지적:\n", "「남은 지적」이"), ("등급: 쉬움\n", "등급: 보통\n", "「등급」이")):
+        for old, new, reason in (("등급: 자동 병합\n", "", "「등급」이 없다"), ("남은 지적: 없음\n", "", "「남은 지적」이"),
+                                 ("남은 지적: 없음\n", "남은 지적:\n", "「남은 지적」이"), ("등급: 자동 병합\n", "등급: 보통\n", "「등급」이")):
             gh = self.resolved(self.gh())
             self.assertIn(old, gh.body)
             gh.body = gh.body.replace(old, new, 1)
@@ -3722,14 +3533,14 @@ class ReviewStatusTests(unittest.TestCase):
         gh = self.resolved(self.gh(changes={"docs/a.md": b"a\n"}, grade=None))
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
-        self.assertIn("Review 칸: 문서 등급이라 필요 없다", out)
+        self.assertIn("Review 칸: 문서 PR이라 필요 없다", out)
 
     def test_a_hard_pr_may_be_ahead_of_the_reviewed_head_by_the_re_review_exception(self):
         reviewed = "b" * 40
         hard = {".github/workflows/x.yml": b"x\n"}
-        gh = self.resolved(self.gh(reviewed=reviewed, changes=hard, grade="어려움"))
+        gh = self.resolved(self.gh(reviewed=reviewed, changes=hard, grade="소유자 병합"))
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
-        gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
+        gh.body = gh.body.replace("버린 지적: 없음\n", f"버린 지적: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
         self.assertIn("알림: 리뷰한 head 뒤에 커밋이 있고", out)
@@ -3742,42 +3553,7 @@ class ReviewStatusTests(unittest.TestCase):
     HARD = {".github/workflows/x.yml": b"x\n"}
 
     def hard(self, **kwargs):
-        return self.resolved(self.gh(changes=dict(self.HARD, **kwargs.pop("more", {})), grade="어려움", **kwargs))
-
-    def test_a_skipped_bot_check_is_not_a_review(self):
-        gh = self.hard()
-        gh.checks.append(self.bot("skipped", "2026-01-01T00:00:00Z"))
-        code, out = self.status(gh)
-        self.assertIn("CodeRabbit: CodeRabbit 건너뜀", out)
-        self.assertNotIn("CodeRabbit 통과", out)
-        self.assertIn("알림: CodeRabbit이 이 head를 리뷰하지 않았다", out)  # no .coderabbit.yaml: nothing says a request is needed
-        self.assertEqual(code, 0, out)
-
-    def test_a_hard_pr_without_a_review_request_is_blocked_when_auto_review_is_off(self):
-        for requested, ready in ((False, False), (True, True)):
-            gh = self.hard()
-            gh.raw[("o/r", ".coderabbit.yaml", BASE)] = b"reviews:\n  auto_review:\n    enabled: false\n"
-            gh.checks.append(self.bot("skipped", "2026-01-01T00:00:00Z"))
-            if requested:
-                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 1, "user": {"login": "owner"}, "body": "@coderabbitai review",
-                                                            "created_at": "2026-01-01T00:00:00Z"}]
-            code, out = self.status(gh)
-            self.assertEqual(code, 0 if ready else 1, out)
-            self.assertEqual("`@coderabbitai review`" in out and "요청이 없다" in out, not ready, out)
-
-    def test_a_failed_bot_run_or_a_full_review_request_never_holds_a_hard_pr(self):
-        # A failed run means the bot was asked, by comment or by the checkbox on its own comment (which leaves no comment).
-        for conclusion, comment, ready in (("failure", None, True), ("neutral", None, True), ("skipped", "@coderabbitai full review", True),
-                                           ("skipped", "@coderabbitai review 부탁합니다", False)):
-            gh = self.hard()
-            gh.raw[("o/r", ".coderabbit.yaml", BASE)] = b"reviews:\n  auto_review:\n    enabled: false\n"
-            gh.checks.append(self.bot(conclusion, "2026-01-01T00:00:00Z"))
-            if comment:
-                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 1, "user": {"login": "owner"}, "body": comment,
-                                                            "created_at": "2026-01-01T00:00:00Z"}]
-            code, out = self.status(gh)
-            self.assertEqual(code, 0 if ready else 1, (conclusion, comment, out))
-            self.assertEqual("요청이 없다" in out, not ready, out)
+        return self.resolved(self.gh(changes=dict(self.HARD, **kwargs.pop("more", {})), grade="소유자 병합", **kwargs))
 
     def test_a_person_s_change_request_closed_merged_and_draft_prs_are_not_ready(self):
         gh = self.resolved(self.gh())
@@ -3828,7 +3604,6 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_a_push_during_the_last_reads_is_an_error(self):
         gh = self.hard()
-        gh.raw[("o/r", ".coderabbit.yaml", BASE)] = b"reviews:\n  auto_review:\n    enabled: false\n"
         seen, answer = [], gh.answer
 
         def moving(path):
@@ -3853,9 +3628,9 @@ class ReviewStatusTests(unittest.TestCase):
             if written == "outside":  # in another section (Summary, a bot's summary): not the Review field
                 gh.body += "\n" + line
             elif written == "bare":  # the SHA in the Review section but not as a `재리뷰 예외:` line with a reason
-                gh.body = gh.body.replace("고친 것: 없음\n", f"고친 것: {HEAD[:7]}\n")
+                gh.body = gh.body.replace("버린 지적: 없음\n", f"버린 지적: {HEAD[:7]}\n")
             elif written == "inside":
-                gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", "외부 리뷰 판정: 없음\n" + line)
+                gh.body = gh.body.replace("버린 지적: 없음\n", "버린 지적: 없음\n" + line)
             code, out = self.status(gh)
             self.assertEqual(code, 0 if ready else 1, out)
             self.assertEqual("Review 칸에 없다" in out, not ready, out)
@@ -3923,19 +3698,19 @@ class ReviewStatusTests(unittest.TestCase):
 
     def folded_and_old(self):
         import baseline as b
-        old = REPORT.format(head=HEAD, grade="어려움", left="\n- [Spec] P2: 이름").replace(
-            "외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
+        old = REPORT.format(head=HEAD, grade="소유자 병합", left="\n- [Spec] P2: 이름").replace(
+            "버린 지적: 없음\n", f"버린 지적: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
         _, report, _, _ = b.review_parts(old)
         return b.replace_review(old, b.fold_review("\n\n".join(report))), old, report
 
     def test_a_folded_review_section_and_an_old_unfolded_one_read_the_same(self):
         import baseline as b
         folded, old, report = self.folded_and_old()
-        self.assertIn("## Review\n\n등급: 어려움\n\n<details><summary>리뷰 기록</summary>\n\n", folded)
-        self.assertIn("\n\n</details>\n\n남은 지적: \n- [Spec] P2: 이름\n\n## Summary by CodeRabbit", folded)
+        self.assertIn("## Review\n\n등급: 소유자 병합\n\n<details><summary>리뷰 기록</summary>\n\n", folded)
+        self.assertIn("\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: \n- [Spec] P2: 이름\n\n## Summary by CodeRabbit", folded)
         for body in (old, folded):
             lines = b.section(body.encode(), "Review")
-            self.assertEqual(b.review_fields(body), {"리뷰한 head": HEAD, "등급": "어려움", "남은 지적": " (목록이 이어진다)"})
+            self.assertEqual(b.review_fields(body), {"리뷰한 head": HEAD, "등급": "소유자 병합", "남은 지적": " (목록이 이어진다)"})
             self.assertEqual(b.findings_block(body), (False, ["[Spec] P2: 이름"]))
             self.assertEqual(b.exception_reasons(lines), {HEAD[:7]: "문서만 고쳤다"})
             self.assertEqual(b.report_problems("\n\n".join(b.review_parts(body)[1]), HEAD), [])
@@ -3946,7 +3721,7 @@ class ReviewStatusTests(unittest.TestCase):
         main = main_baseline(self)
         import baseline as b
         for left, items in (("없음", []), ("\n- [Spec] P2: 이름", ["[Spec] P2: 이름"])):
-            old = REPORT.format(head=HEAD, grade="쉬움", left=left)
+            old = REPORT.format(head=HEAD, grade="자동 병합", left=left)
             body = b.replace_review(old, b.fold_review("\n\n".join(b.review_parts(old)[1])))
             self.assertIn(b.REVIEW_FOLD[0], body)
             self.assertEqual(main.review_fields(body), b.review_fields(body))
@@ -3954,8 +3729,8 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_a_field_with_leading_spaces_stays_visible(self):
         import baseline as b
-        folded = b.fold_review("리뷰어: x\n검토 범위: 1/1\n  등급: 어려움\n  남은 지적: 없음\n")
-        self.assertEqual(folded, f"  등급: 어려움\n\n{b.REVIEW_FOLD[0]}\n\n리뷰어: x\n검토 범위: 1/1\n\n{b.REVIEW_FOLD[1]}\n\n  남은 지적: 없음")
+        folded = b.fold_review("리뷰어: x\n검토 범위: 1/1\n  등급: 소유자 병합\n  남은 지적: 없음\n")
+        self.assertEqual(folded, f"  등급: 소유자 병합\n\n{b.REVIEW_FOLD[0]}\n\n리뷰어: x\n검토 범위: 1/1\n\n{b.REVIEW_FOLD[1]}\n\n  남은 지적: 없음")
 
     def test_an_ahead_compare_that_lists_no_commit_is_never_an_exception(self):
         reviewed = "b" * 40
@@ -3969,7 +3744,7 @@ class ReviewStatusTests(unittest.TestCase):
         reviewed = "b" * 40  # compare lists at most 250 commits
         gh = self.hard(reviewed=reviewed)
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "total_commits": 251, "commits": [{"sha": HEAD}]}
-        gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", f"외부 리뷰 판정: 없음\n재리뷰 예외: {HEAD} 문서만 고쳤다\n")
+        gh.body = gh.body.replace("버린 지적: 없음\n", f"버린 지적: 없음\n재리뷰 예외: {HEAD} 문서만 고쳤다\n")
         code, out = self.status(gh)
         self.assertEqual(code, 1, out)
         self.assertIn("「리뷰한 head」가 지금 head가 아니다", out)
@@ -3981,7 +3756,7 @@ class ReviewStatusTests(unittest.TestCase):
             gh = self.hard(reviewed=reviewed)
             gh.commits = {twin: [], **gh.commits}  # both are the PR's own commits
             gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": [{"sha": twin}, {"sha": HEAD}]}
-            gh.body = gh.body.replace("외부 리뷰 판정: 없음\n", "외부 리뷰 판정: 없음\n" + line)
+            gh.body = gh.body.replace("버린 지적: 없음\n", "버린 지적: 없음\n" + line)
             code, out = self.status(gh)
             self.assertEqual(code, 0 if ready else 1, out)
 
@@ -4124,8 +3899,8 @@ class ApiCountTests(unittest.TestCase):
     def pr(self, files, commits, after_first=False, hard=False):
         """(gh, shas, host): an easy PR whose head adds `files` docs over `commits` commits, and its origin.
         REST lists the origin's commits, the head as HEAD. after_first: the report names the first commit, so the
-        commits after it must be docs only. hard: the first commit adds src/run.py and the report is a hard one on the
-        first commit; the commits carry a model trailer."""
+        commits after it must be docs only. hard: the first commit adds src/run.py and the report is a 소유자 병합 one on the
+        first commit."""
         base, per, head = self.split(files, commits, hard)
         # Building the origin's commits is the slow part, and a run only reads it: one origin per shape, fresh caches per run.
         key = (files, commits, hard)
@@ -4137,13 +3912,10 @@ class ApiCountTests(unittest.TestCase):
         shas, self.listed = self.origins[key]
         listed = self.listed[:-1] + [HEAD]
         reviewed = listed[0] if after_first or hard else HEAD
-        body = (REPORT.format(head=reviewed, grade="쉬움", left="없음") if not hard else
+        body = (REPORT.format(head=reviewed, grade="자동 병합", left="없음") if not hard else
                 DOC_BODY + "\n## Review\n\n" + ReviewReportTests.HARD.format(head=reviewed) + "\n🤖 footer\n")
         gh = EnqueueGitHub(base, head, body=body)
         gh.commits = {sha: sorted(tree) for sha, tree in zip(listed, per)}
-        if hard:
-            plain = gh.pr_commits
-            gh.pr_commits = lambda: [dict(c, commit=dict(c["commit"], message=CrossReviewTests.CLAUDE)) for c in plain()]
         if reviewed != HEAD:
             gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = self.compare_after(listed, per)
         return gh, shas[:2], shas[2]
@@ -4153,7 +3925,7 @@ class ApiCountTests(unittest.TestCase):
         base, per, head = self.split(files, commits)
         listed = [f"{i:040x}" for i in range(1, commits)] + [HEAD]
         reviewed = listed[0] if after_first else HEAD
-        body = REPORT.format(head=reviewed, grade="쉬움", left="없음")
+        body = REPORT.format(head=reviewed, grade="자동 병합", left="없음")
         gh = EnqueueGitHub(base, head, body=body)
         gh.commits = {sha: sorted(tree) for sha, tree in zip(listed, per)}
         pr = gh.answer("repos/o/r/pulls/7")
@@ -4179,7 +3951,7 @@ class ApiCountTests(unittest.TestCase):
             code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"], shas, host)
             self.assertEqual(code, 0, out)
             report = json.loads(out)
-            self.assertEqual(report["grade"], "문서", out)
+            self.assertEqual(report["kind"], "docs", out)
             calls = self.rest(gh)
             self.assertFalse([c for c in calls if any(part in c for part in ("/contents/", "/commits", "/files"))], calls)
             counts[files] = len(calls), len(self.fetches)
@@ -4222,7 +3994,7 @@ class ApiCountTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         via_rest = json.loads(out.splitlines()[-1])
         self.assertTrue([c for c in self.rest(gh) if "/contents/" in c])
-        for key in ("grade", "reasons", "env_file_hits", "review_tier"):
+        for key in ("grade", "reasons", "env_file_hits", "kind"):
             self.assertEqual(via_git[key], via_rest[key], key)
         self.assertIn("symlink·submodule: docs/link.md", via_git["reasons"])
 
@@ -4245,9 +4017,9 @@ class ApiCountTests(unittest.TestCase):
                 code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"])
             self.assertEqual(code, 0, out)
             return json.loads(out)["grade"]
-        self.assertEqual(grade(2, 2), "쉬움")  # the whole list: the exception as before
-        self.assertEqual(grade(2, 1), "어려움")  # a path git sees is missing from the list
-        self.assertEqual(grade(3001, 3000), "어려움")  # REST cut the list at 3000
+        self.assertEqual(grade(2, 2), "자동 병합")  # the whole list: the exception as before
+        self.assertEqual(grade(2, 1), "소유자 병합")  # a path git sees is missing from the list
+        self.assertEqual(grade(3001, 3000), "소유자 병합")  # REST cut the list at 3000
 
     def test_a_head_blob_over_the_read_limit_is_never_fetched(self):
         """git cannot tell a blob's size before it has it: REST's tree tells it, and the blob stays on the server.
@@ -4391,16 +4163,15 @@ class ApiCountTests(unittest.TestCase):
                 self.assertEqual(io.calls["pages", "repos/o/r/pulls/7/commits"], 1)
 
     def test_no_command_repeats_a_call(self):
-        """pulls/7 alone is read again on purpose: a push during the run must not go unseen. The commands that act on
-        hard PRs only run on a hard PR, to the end: each posts or writes."""
+        """pulls/7 alone is read again on purpose: a push during the run must not go unseen. --exception only
+        runs on a 소유자 병합 PR, to the end: it writes."""
         import io
         from collections import Counter
         from unittest import mock
         for host in (True, False):  # over git, and over REST when git fails
             for argv in (["review-preflight", PR_URL, "--json"], ["review-status", PR_URL], ["enqueue", PR_URL],
-                         ["cross-review", PR_URL, "--app", "codex", "--why", "x"], ["bot-review", PR_URL],
                          ["review-report", PR_URL, "--file", "-"], ["review-report", PR_URL, "--exception"]):
-                hard = argv[0] in ("cross-review", "bot-review") or "--exception" in argv
+                hard = "--exception" in argv
                 gh, shas, origin = self.pr(5, 2, hard=hard)
                 gh.extra["user"] = {"login": "owner"}
                 if argv[0] == "enqueue":
@@ -4419,9 +4190,9 @@ class ApiCountTests(unittest.TestCase):
 
     def test_enqueue_refuses_a_head_mismatch_a_fork_or_a_hard_body_before_grading(self):
         for kwargs, sha, reason in (({"grade": None}, "d" * 40, "head가"), ({"fork": True}, HEAD, "fork PR이다"),
-                                    ({"grade": "어려움"}, HEAD, "어려움 등급이다")):
+                                    ({"grade": "소유자 병합"}, HEAD, "소유자 병합 등급이다")):
             tree = core_tree()
-            grade = kwargs.pop("grade", "쉬움")
+            grade = kwargs.pop("grade", "자동 병합")
             body = REPORT.format(head=HEAD, grade=grade, left="없음") if grade else DOC_BODY
             gh = EnqueueGitHub(tree, dict(tree, **{"docs/a.md": b"a\n"}), body=body, **kwargs)
             code, out = self.run_main(gh, ["enqueue", PR_URL, sha])
@@ -4577,690 +4348,6 @@ class PRSnapshotTests(unittest.TestCase):
         self.assertEqual(sum(io.calls.values()), 2)  # one log, one commit read
 
 
-class CrossReviewTests(unittest.TestCase):
-    CLAUDE = "x\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/s"
-    CODEX = "x\n\nCo-authored-by: Codex <codex@openai.com>"
-    GEMINI = "x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>"
-    GROK = "x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"
-
-    def gh(self, changes=None, messages=(CLAUDE,), bot_author=False, author="owner"):
-        tree = core_tree()
-        gh = EnqueueGitHub(tree, dict(tree, **(changes or {".mcp.json": b"{}\n"})), author=author)
-        gh.extra["user"] = {"login": "owner"}
-        who = {"login": "app[bot]", "type": "Bot"} if bot_author else {"login": "owner"}
-        commits = [{"sha": "e" * 39 + str(i), "author": who,
-                    "commit": {"message": m, "author": {"name": "Min", "email": "min@example.com"},
-                               "committer": {"date": "2026-01-01T00:00:00Z"}}} for i, m in enumerate(messages[:-1])]
-        commits.append({"sha": HEAD, "author": who, "commit": {
-            "message": messages[-1], "author": {"name": "Min", "email": "min@example.com"},
-            "committer": {"date": "2026-01-01T00:30:00Z"}}})  # the head commit is the last message's
-        gh.pr_commits = lambda: commits
-        gh.commits.update({c["sha"]: [] for c in commits[:-1]})  # preflight reads each commit's files
-        return gh
-
-    def run_cmd(self, gh, *argv):
-        import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
-        out = StringIO()
-        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
-                redirect_stdout(out), redirect_stderr(out):
-            code = b.main([argv[0], PR_URL, *argv[1:]])
-        return code, out.getvalue()
-
-    @staticmethod
-    def ago(minutes):
-        from datetime import datetime, timedelta, timezone
-        return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    def cross(self, gh, app="codex", *extra):
-        return self.run_cmd(gh, "cross-review", "--app", app, "--why", "Claude가 구현해 OpenAI로 본다", *extra)
-
-    def posts(self, gh):
-        return [w for w in gh.writes if w[:2] == ("POST", "repos/o/r/issues/7/comments")]
-
-    def test_refuses_a_pr_that_is_not_hard(self):
-        gh = self.gh(changes={"assets/app.png.import": b"x\n"})
-        code, out = self.cross(gh)
-        self.assertEqual(code, 1, out)
-        self.assertIn("쉬움 등급이다", out)
-        self.assertEqual(self.posts(gh), [])
-
-    def test_bot_review_asks_the_bot_once_per_hard_pr(self):
-        gh = self.gh(changes={"assets/app.png.import": b"x\n"})
-        code, out = self.run_cmd(gh, "bot-review")
-        self.assertEqual((code, self.posts(gh)), (1, []), out)
-        self.assertIn("쉬움 등급이다", out)
-        gh = self.gh()
-        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "body": "@coderabbitai review", "author_association": "NONE"}]
-        code, out = self.run_cmd(gh, "bot-review")  # an outsider's line does not count
-        self.assertEqual(code, 0, out)
-        self.assertEqual([sent for _, _, sent in self.posts(gh)], [{"body": "@coderabbitai review"}])
-        gh.extra["repos/o/r/issues/7/comments"][-1]["author_association"] = "OWNER"
-        code, out = self.run_cmd(gh, "bot-review")  # round 2 or a later head: not again
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-        self.assertIn("이미 요청이 있다(댓글 101)", out)
-        gh = self.gh()
-        gh.checks.append({"id": 2, "name": "CodeRabbit", "status": "completed", "conclusion": "success"})
-        code, out = self.run_cmd(gh, "bot-review")  # a checkbox request leaves only the bot's check
-        self.assertEqual((code, self.posts(gh)), (0, []), out)
-        self.assertIn("이미 돌았다", out)
-
-    def test_posts_one_trigger_with_the_marker_for_another_family(self):
-        gh = self.gh()
-        code, out = self.cross(gh)
-        self.assertEqual(code, 0, out)
-        (_, _, sent), = self.posts(gh)
-        body = sent["body"]
-        first, blank, marker = body.split("\n")
-        self.assertEqual((first, blank), ("@codex review", ""))
-        self.assertEqual(marker, f'<!-- baseline:cross-review head={HEAD} app=codex effort=- implementers=anthropic '
-                                 'why="Claude가 구현해 OpenAI로 본다" -->')
-        import baseline as b
-        self.assertEqual(b.cross_reviews_on(HEAD, [{"id": 1, "body": body, "author_association": "MEMBER"}], []),
-                         {"codex": "표시 댓글 1"})
-        for association in ("NONE", "CONTRIBUTOR", None):  # only the trusted associations /enqueue accepts
-            self.assertEqual(b.cross_reviews_on(HEAD, [{"id": 1, "body": body, "author_association": association}], []), {})
-
-    def test_codex_comment_state_counts_as_heard(self):
-        import baseline as b
-        bot = "chatgpt-codex-connector[bot]"
-        def state(sha, status="completed"):
-            return ('<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","has_any_findings":false,'
-                    '"status":"%s"},"security_review":{}} -->' % (sha, status))
-        ok = {"id": 7, "body": state(HEAD), "user": {"login": bot}}
-        self.assertEqual(b.cross_reviews_on(HEAD, [ok], []), {"codex": "댓글 7"})
-        for bad in ({**ok, "user": {"login": "someone"}}, {**ok, "body": state(HEAD[:10])},
-                    {**ok, "body": state("0" * 40)}, {**ok, "body": state(HEAD, "running")},
-                    {**ok, "body": '<!-- codex-review-state:v1 {"code_review":"x"} -->'}):
-            self.assertEqual(b.cross_reviews_on(HEAD, [bad], []), {})
-
-    def test_dry_run_prints_without_posting(self):
-        gh = self.gh()
-        code, out = self.cross(gh, "codex", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("@codex review\n\n<!-- baseline:cross-review", out)
-        self.assertEqual(self.posts(gh), [])
-        for why in ("a -- b", "a > b"):  # either would break the marker comment
-            code, out = self.run_cmd(gh, "cross-review", "--app", "gemini", "--why", why, "--dry-run")
-            self.assertEqual(code, 2, out)
-            self.assertNotIn("baseline:cross-review", out)
-
-    def test_refuses_the_implementers_family(self):
-        gh = self.gh(messages=("x\n\nCo-authored-by: Codex <codex@openai.com>",))
-        code, out = self.cross(gh)
-        self.assertEqual(code, 1, out)
-        self.assertIn("구현자 패밀리(openai)", out)
-        for app, want in (("claude", 0), ("gemini", 1), ("cursor", 1)):  # the others are behind claude in priority
-            code, out = self.cross(self.gh(messages=(self.CODEX,)), app, "--dry-run")
-            self.assertEqual(code, want, out)
-
-    def test_cross_review_uses_the_implementation_commits_to_pick_an_app(self):
-        gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CLAUDE, self.CODEX, self.CLAUDE))
-        code, out = self.cross(gh, "codex", "--dry-run")
-        self.assertEqual(code, 1, out)
-        self.assertIn("구현자 패밀리(anthropic, openai)", out)
-
-        gh.body = gh.body.replace("고친 것: 없음", f"고친 것: 리뷰 수정\n리뷰어 수정 커밋: {'e' * 39}1")
-        code, out = self.cross(gh, "codex", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("implementers=anthropic ", out)
-
-    def test_an_unknown_implementer_family_posts_nothing(self):
-        for kwargs in ({"messages": ("x",), "bot_author": True},
-                       {"messages": ("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>",)}):
-            gh = self.gh(**kwargs)
-            code, out = self.cross(gh)
-            self.assertEqual(code, 1, out)
-            self.assertIn("구현자 패밀리를 알 수 없다", out)
-            self.assertEqual(self.posts(gh), [])
-        code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\nModel: x\n"
-                                                 "Generated-By: Cursor (Gemini 3 Pro)",)), "claude", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("implementers=google", out)
-        for message in ("x", "x\n\nCo-authored-by: Grok Build <bot@x.ai>", "x\n\nCo-authored-by: Claude Dupont <c@anthropic.com>"):
-            gh = self.gh(messages=(message,))  # no model name in any trailer: unknown unless a person wrote every commit
-            code, out = self.cross(gh, "codex", "--dry-run")
-            self.assertEqual(code, 1, out)
-            self.assertIn("구현자 패밀리를 알 수 없다", out)
-        code, out = self.cross(self.gh(messages=("x",)), "claude", "--implementer", "human", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("implementers=human ", out)
-        code, out = self.cross(self.gh(), "gemini", "--implementer", "human", "--dry-run")
-        self.assertEqual(code, 1, out)
-        self.assertIn("--implementer human을 받지 않는다", out)
-        # one commit names a model and one has none (an agent that adds no trailer, or only "Claude <...>"):
-        # the unsigned one is unknown, so neither codex nor Bugbot passes on the signed family alone
-        mixed = ("x\n\nCo-authored-by: Gemini 3 Pro <g@x.y>", "y\n\nCo-Authored-By: Claude <noreply@anthropic.com>")
-        for app in ("codex", "cursor"):
-            code, out = self.cross(self.gh(messages=mixed), app, "--dry-run")
-            self.assertEqual(code, 1, out)
-            self.assertIn("구현자 패밀리를 알 수 없다(커밋 1개", out)
-        code, out = self.cross(self.gh(messages=mixed), "claude", "--implementer", "human", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("implementers=google,human ", out)
-
-    def test_families_come_only_from_model_names_and_session_links(self):
-        import baseline as b
-
-        def families(message, name="Min", email="min@example.com"):
-            return b.commit_families({"author": {"login": "owner"},
-                                      "commit": {"message": message, "author": {"name": name, "email": email}}})
-        self.assertEqual(families("x\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"), {"anthropic"})
-        self.assertIsNone(families("x\n\nCo-authored-by: Grok Build <bot@x.ai>"))
-        self.assertEqual(families("x\n\nCo-authored-by: Claude Dupont <claude@example.com>"), set())
-        self.assertEqual(families("x", name="Claude", email="noreply@anthropic.com"), set())
-        self.assertEqual(families("x\n\nCo-authored-by: Grok 4.1 <bot@x.ai>"), {"xai"})
-        self.assertEqual(families("x\n\nCo-authored-by: gpt-5 <a@b.c>"), {"openai"})
-        self.assertEqual(families("x\n\nCodex-Session: https://chatgpt.com/codex/tasks/t"), {"openai"})
-        self.assertEqual(families("x\n\nClaude-Session: https://claude.ai/code/s"), {"anthropic"})
-
-    def test_a_claude_mythos_trailer_is_anthropic(self):
-        import baseline as b
-        commit = {"author": {"login": "owner"},
-                  "commit": {"message": "x\n\nCo-Authored-By: Claude Mythos 5.2 <noreply@anthropic.com>",
-                             "author": {"name": "Min", "email": "min@example.com"}}}
-        self.assertEqual(b.commit_families(commit), {"anthropic"})
-
-    def test_effort_only_below_the_top_for_an_app_that_takes_one(self):
-        for app, effort, code in (("codex", "low", 1), ("cursor", "high", 1), ("cursor", "low", 0)):
-            gh = self.gh(messages=(self.CLAUDE, self.CODEX, self.GEMINI))  # Bugbot is last in priority
-            got, out = self.cross(gh, app, "--effort", effort, "--dry-run")
-            self.assertEqual(got, code, out)
-
-    def test_cursor_only_on_a_pr_the_gh_account_opened(self):
-        code, out = self.cross(self.gh(messages=("x\n\nCo-authored-by: Gemini <g@google.com>",), author="helper"), "cursor")
-        self.assertEqual(code, 1, out)
-        self.assertIn("트리거를 다는 gh 계정(owner)일 때만", out)
-
-    def test_priority_picks_the_first_app_of_another_family(self):
-        for messages, first in (((self.CLAUDE,), "codex"), ((self.CODEX,), "claude"), ((self.CLAUDE, self.CODEX), "gemini"),
-                                ((self.CLAUDE, self.CODEX, self.GEMINI), "cursor"), ((self.GROK,), "claude")):
-            for app in ("claude", "codex", "gemini", "cursor"):
-                family = {"claude": "anthropic", "codex": "openai", "gemini": "google", "cursor": "xai"}[app]
-                code, out = self.cross(self.gh(messages=messages), app, "--dry-run")
-                if app == first:
-                    self.assertEqual(code, 0, out)
-                    self.assertIn({"claude": "@claude review", "codex": "@codex review", "gemini": "/gemini review",
-                                   "cursor": "@cursor review"}[app] + "\n\n<!-- baseline:cross-review", out)
-                else:
-                    self.assertEqual(code, 1, (messages, app, out))
-                    self.assertTrue("패밀리(" + family + ")가 구현자" in out or f"앱은 {first}이다" in out, out)
-
-    def test_bugbot_is_xai_and_is_no_longer_refused_for_claude_or_codex_implementers(self):
-        code, out = self.cross(self.gh(messages=(self.CLAUDE, self.CODEX, self.GEMINI)), "cursor", "--effort", "default", "--dry-run")
-        self.assertEqual(code, 0, out)
-        self.assertIn("implementers=anthropic,google,openai ", out)
-        code, out = self.cross(self.gh(messages=(self.GROK, self.CLAUDE, self.CODEX, self.GEMINI)), "cursor", "--dry-run")
-        self.assertEqual(code, 1, out)  # Grok implemented it: xai is skipped too
-        self.assertIn("구현자 패밀리(anthropic, google, openai, xai)와 같다", out)
-
-    def test_gemini_daily_quota_warning_after_the_ask_fails_gemini_and_frees_the_next_app(self):
-        import baseline as b
-        WARNING = "> [!WARNING]\n> You have reached your daily quota limit. Please wait up to 24 hours and I will start processing your requests again!"
-        mark = {"id": 3, "body": f"/gemini review\n\n<!-- baseline:cross-review head={HEAD} app=gemini effort=- why=\"x\" -->",
-                "created_at": self.ago(20), "user": {"login": "owner"}, "author_association": "OWNER"}
-
-        def warning(minutes, login="gemini-code-assist[bot]", body=WARNING):
-            return {"id": 4, "body": body, "created_at": self.ago(minutes), "user": {"login": login}}
-        failed = lambda *rest, **kw: b.cross_failed_on(HEAD, [mark, *rest], kw.get("reviews", []))  # noqa: E731
-        self.assertEqual(failed(warning(19)), {"gemini"})  # seconds after the ask
-        self.assertEqual(failed(warning(19, body=WARNING.upper())), {"gemini"})
-        self.assertEqual(failed(warning(25)), set())  # posted before the ask (e.g. when the PR opened)
-        self.assertEqual(failed(warning(19, login="owner")), set())
-        self.assertEqual(failed(warning(19, login="gemini-code-assist[bot]x")), set())
-        self.assertEqual(failed(warning(19, body="Looks good")), set())
-        self.assertEqual(failed(warning(19, body="## Summary of Changes\nReads a `daily quota limit` warning as a failure.")), set())
-        self.assertEqual(failed({**warning(19), "created_at": "garbage"}), set())
-        self.assertEqual(b.gemini_quota_on(HEAD, [{**mark, "created_at": self.ago(60)}, warning(19)]), set())  # more than CROSS_WAIT later
-        review = {"commit_id": HEAD, "user": {"login": "gemini-code-assist[bot]"}}
-        self.assertEqual(failed(warning(19), reviews=[review]), set())  # a real review of the head wins
-        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
-        gh.extra["repos/o/r/issues/7/comments"] = [mark, warning(19)]
-        code, out = self.cross(gh, "gemini")  # asked and failed on this head: no second try
-        self.assertEqual((code, self.posts(gh)), (1, []), out)
-        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
-        gh.extra["repos/o/r/issues/7/comments"] = [mark, warning(19)]
-        code, out = self.cross(gh, "cursor", "--effort", "default")
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
-        gh.extra["repos/o/r/issues/7/comments"] = [mark, warning(25)]
-        code, out = self.cross(gh, "cursor", "--effort", "default")
-        self.assertEqual(self.posts(gh), [], out)  # the ask is still open: gemini has not failed
-        self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
-
-    def test_gemini_daily_quota_warning_marks_an_earlier_head_failed(self):
-        warning = {"id": 5, "user": {"login": "gemini-code-assist[bot]"}, "created_at": self.ago(9),
-                   "body": "> [!WARNING]\n> You have reached your daily quota limit."}  # asked 10 minutes ago: only the warning fails it
-        gh = self.earlier("gemini", 10, more=(warning,))
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
-        gh = self.earlier("gemini", 10, more=(warning,))
-        code, out = self.cross(gh, "codex")  # the order is claude, codex, gemini, cursor; the CLAUDE implementer skips claude
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-
-    def test_gemini_answer_after_its_quota_warning_stays_failed_once_a_later_app_is_asked(self):
-        import baseline as b
-        bot = "gemini-code-assist[bot]"
-        warning = {"id": 4, "user": {"login": bot}, "created_at": self.ago(19), "body": "> [!WARNING]\n> You have reached your daily quota limit."}
-        mark = lambda cid, app, head, minutes: {"id": cid, "created_at": self.ago(minutes), "user": {"login": "owner"},  # noqa: E731
-                                                 "author_association": "OWNER", "body": f"x\n\n<!-- baseline:cross-review head={head} app={app} effort=- why=\"x\" -->"}
-        review = lambda head: {"id": 8, "commit_id": head, "user": {"login": bot, "type": "Bot"}, "state": "COMMENTED",  # noqa: E731
-                               "submitted_at": self.ago(18)}
-        gemini, cursor = mark(3, "gemini", HEAD, 20), mark(5, "cursor", HEAD, 5)  # answered 2 minutes after the ask: inside CROSS_WAIT
-        self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning], [review(HEAD)]), set())  # no later app: the review wins
-        self.assertEqual(b.cross_failed_on(HEAD, [gemini, warning, cursor], [review(HEAD)]), {"gemini"})
-        self.assertEqual(b.cross_counted(HEAD, {HEAD}, [gemini, warning, cursor], [review(HEAD)])[0], {"cursor": "표시 댓글 5"})
-        gh = self.gh(messages=(self.CLAUDE, self.CODEX))
-        gh.extra["repos/o/r/issues/7/comments"], gh.extra["repos/o/r/pulls/7/reviews"] = [gemini, warning, cursor], [review(HEAD)]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertNotIn("둘 이상", out)
-        gh = self.earlier("gemini", 20, more=(warning, cursor))  # the ask sits on an earlier head, the later app on this one
-        gh.extra["repos/o/r/issues/7/comments"][-1] = mark(5, "cursor", HEAD, 5)
-        gh.extra["repos/o/r/pulls/7/reviews"] = [review(self.EARLY)]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
-        self.assertNotIn("둘 이상", out)
-
-    def test_claude_state_comment_is_read_only_from_the_actions_bot(self):
-        import baseline as b
-
-        def state(sha, status):
-            return '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"%s"}} -->\nx' % (sha, status)
-        bot = {"login": "github-actions[bot]"}
-        done, failed = {"id": 8, "body": state(HEAD, "completed"), "user": bot}, {"id": 9, "body": state(HEAD, "failed"), "user": bot}
-        self.assertEqual(b.cross_reviews_on(HEAD, [done], []), {"claude": "댓글 8"})
-        self.assertEqual((b.cross_failed_on(HEAD, [done], []), b.cross_failed_on(HEAD, [failed], [])), (set(), {"claude"}))
-        self.assertEqual(b.cross_failed_on(HEAD, [failed, done], []), set())  # a later review of the same head wins
-        review = {"commit_id": HEAD, "user": {"login": "claude[bot]"}}
-        self.assertEqual(b.cross_failed_on(HEAD, [failed], [review]), set())
-        for bad in ({**done, "user": {"login": "owner"}}, {**done, "body": state("0" * 40, "completed")},
-                    {**failed, "user": {"login": "owner"}}, {**failed, "body": state(HEAD[:10], "failed")}):
-            self.assertEqual((b.cross_reviews_on(HEAD, [bad], []), b.cross_failed_on(HEAD, [bad], [])), ({}, set()))
-
-    def test_a_failed_app_lets_the_next_one_in_priority_on_the_same_head(self):
-        def failed_codex(gh):
-            gh.extra["repos/o/r/issues/7/comments"] = [
-                {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-                 "user": {"login": "owner"}, "author_association": "OWNER"},
-                {"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"},
-                 "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}]
-            return gh
-        gh = failed_codex(self.gh())
-        code, out = self.cross(gh, "codex")  # codex is asked and failed on this head: no second try
-        self.assertEqual((code, self.posts(gh)), (1, []), out)
-        self.assertIn("우선순위상 이 PR의 앱은 gemini이다", out)
-        gh = failed_codex(self.gh())
-        code, out = self.cross(gh, "gemini")
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-        self.assertNotIn("이미 다른 모델 패밀리 리뷰가 있다", out)
-        # a failed app is not counted by review-status, so codex failed + gemini answered is one app
-        gh = failed_codex(self.gh())
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-        gh.extra["repos/o/r/pulls/7/reviews"] = [
-            {"id": 5, "commit_id": HEAD, "user": {"login": "gemini-code-assist[bot]", "type": "Bot"}, "state": "COMMENTED"}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertNotIn("둘 이상", out)
-        self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)가 이 head에서 실패했거나 요청한 지 30분이", out)
-
-    def test_an_app_that_stays_silent_past_the_app_wait_is_skipped(self):
-        def asked(minutes):  # an openai implementer; `@claude review` posted, no review and no state comment
-            gh = self.gh(messages=(self.CODEX,))
-            gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-            gh.extra["repos/o/r/issues/7/comments"] = [
-                {"id": 3, "body": f"@claude review\n\n<!-- baseline:cross-review head={HEAD} app=claude effort=- why=\"x\" -->",
-                 "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}]
-            return gh
-        gh = asked(31)  # the apps wait 30 minutes (CROSS_WAIT), not the review bot's 15
-        code, out = self.cross(gh, "gemini")
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-        code, out = self.run_cmd(asked(31), "review-status")
-        self.assertNotIn("둘 이상", out)
-        self.assertIn("알림: 다른 모델 패밀리 리뷰(claude)가 이 head에서 실패했거나", out)
-        for minutes in (5, 20, 29):
-            gh = asked(minutes)
-            code, out = self.cross(gh, "gemini")
-            self.assertEqual((code, self.posts(gh)), (0, []), (minutes, out))
-            self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
-
-    def test_a_silent_app_that_answers_late_stays_failed_once_the_next_app_is_asked(self):
-        def mark(i, app, minutes):
-            return {"id": i, "body": f"@{app} review\n\n<!-- baseline:cross-review head={HEAD} app={app} effort=- why=\"x\" -->",
-                    "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}
-        gh = self.gh(messages=(self.CODEX,))
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            mark(3, "claude", 40), mark(4, "codex", 3),
-            {"id": 5, "user": {"login": "github-actions[bot]"},
-             "body": '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertNotIn("둘 이상", out)
-        self.assertIn("알림: 다른 모델 패밀리 리뷰(claude)가 이 head에서 실패했거나", out)
-
-    def test_every_app_skipped_or_failed_says_there_is_no_cross_family_review(self):
-        gh = self.gh(messages=(self.GEMINI, self.GROK, self.CODEX))
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 4, "user": {"login": "github-actions[bot]"},
-             "body": '<!-- claude-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}]
-        code, out = self.cross(gh, "claude")
-        self.assertEqual((code, self.posts(gh)), (1, []), out)
-        self.assertIn("네 앱이 모두 안 된다", out)
-        self.assertIn("다른 회사 모델 리뷰 없음", out)
-
-    def test_one_app_per_head(self):
-        bot = {"login": "gemini-code-assist[bot]", "type": "Bot"}
-        mark = "/gemini review\n\n<!-- baseline:cross-review head={} app=gemini effort=- implementers=anthropic why=\"x\" -->"
-        cases = {"repos/o/r/issues/7/comments": [{"id": 3, "body": mark.format(HEAD), "created_at": self.ago(1),
-                                                  "user": {"login": "owner"}, "author_association": "OWNER"}],
-                 "repos/o/r/pulls/7/reviews": [{"id": 4, "commit_id": HEAD, "user": bot, "state": "COMMENTED"}]}
-        for route, items in cases.items():
-            gh = self.gh()
-            gh.extra[route] = items
-            code, out = self.cross(gh)
-            self.assertEqual(code, 0, out)
-            self.assertIn("이미 다른 모델 패밀리 리뷰가 있다", out)
-            self.assertEqual(self.posts(gh), [])
-        gh = self.gh()  # a trigger without a marker does not count, whatever its date
-        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "body": "/gemini review", "created_at": "2026-01-01T01:00:00Z",
-                                                    "user": {"login": "owner"}}]
-        code, out = self.cross(gh)
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-        gh = self.gh()  # a marker for an older head does not count, even after the head commit's date
-        gh.extra["repos/o/r/issues/7/comments"] = [{
-            "id": 5, "created_at": "2026-01-01T01:00:00Z", "user": {"login": "owner"}, "author_association": "OWNER",
-            "body": f'/gemini review\n\n<!-- baseline:cross-review head={"b" * 40} app=gemini effort=- implementers=anthropic why="x" -->'}]
-        code, out = self.cross(gh)
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-
-    def test_review_status_blocks_two_apps_on_one_head(self):
-        gh = self.gh()
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertNotIn("둘 이상", out)
-        self.assertIn("알림: 다른 모델 패밀리 리뷰(codex)를 이 head에 요청했고 앱 리뷰가 아직 없다", out)  # pending, not blocking
-        self.assertNotIn("codex)를 이 head에 요청했고", out.split("병합 준비:")[1])
-        self.assertIn("요청한 지 30분 안이면 기다린다. 넘도록 답이 없으면 실패로 보고 다음 순서 앱을 지금 head에 `cross-review`로 부른다. "
-                      "쓸 수 있는 앱을 다 썼을 때만", out)
-        gh.extra["repos/o/r/pulls/7/reviews"] = [
-            {"id": 4, "commit_id": HEAD, "user": {"login": "cursor[bot]", "type": "Bot"}, "state": "COMMENTED"}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 1, out)
-        self.assertIn("다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: codex(표시 댓글 3), cursor(리뷰 4)", out)
-        self.assertIn("병합 준비: 아니요", out)
-
-    def reviewed_by(self, model, messages=(CLAUDE,), verdict="없음"):
-        gh = self.gh(messages=messages)
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음").replace(
-            "등급:", f"리뷰한 모델: {model}\n등급:", 1).replace("외부 리뷰 판정: 없음", f"외부 리뷰 판정: {verdict}")
-        return gh
-
-    SAME = "리뷰어의 모델 패밀리(anthropic)가 구현자 패밀리와 같은데 이 PR에 다른 모델 패밀리 리뷰 앱이 없다"
-
-    def test_review_status_blocks_a_same_family_reviewer_without_an_app_or_a_reason(self):
-        for verdict in ("없음", "다른 회사 모델 리뷰 없음: <이유>", "다른 회사 모델 리뷰 없음:"):
-            code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
-            self.assertEqual(code, 1, (verdict, out))
-            self.assertIn(self.SAME, out.split("병합 준비: 아니요")[1])
-            self.assertIn("`cross-review`로 부르거나", out)
-        gh = self.reviewed_by("Claude Opus 5.5", messages=(self.CLAUDE, self.CLAUDE))  # only the reviewer's family: same family
-        self.assertEqual(self.run_cmd(gh, "review-status")[0], 1)
-        gh = self.reviewed_by("Claude Opus 5.5")  # a counted app lifts it
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 0, out)
-        self.assertNotIn(self.SAME, out)
-        code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict="다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다"),
-                                 "review-status")
-        self.assertEqual(code, 0, out)
-        for model in ("GPT-5.5", "Gemini 3 Pro"):  # a reviewer of another family needs no app
-            code, out = self.run_cmd(self.reviewed_by(model), "review-status")
-            self.assertEqual(code, 0, (model, out))
-            self.assertNotIn("모델 패밀리를 알 수 없다", out)
-
-    def test_review_status_distinguishes_a_review_fix_from_mixed_implementation(self):
-        gh = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX))
-        for marked in ("", HEAD[:7], "f" * 40, HEAD):
-            with self.subTest(marked=marked):
-                gh.body = self.reviewed_by("GPT-5.5", messages=(self.CLAUDE, self.CODEX)).body
-                if marked:
-                    gh.body = gh.body.replace("고친 것: 없음", f"고친 것: 리뷰 수정\n리뷰어 수정 커밋: {marked}")
-                code, out = self.run_cmd(gh, "review-status")
-                self.assertEqual(code, 0 if marked == HEAD else 1, out)
-                self.assertEqual("구현자 패밀리와 같은데" in out, marked != HEAD, out)
-
-        gh.body = gh.body.replace("남은 지적:", f"리뷰어 수정 커밋: {'e' * 39}0\n남은 지적:")
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 1, out)
-        self.assertIn("구현자 패밀리와 같은데", out)
-
-    def test_review_status_reads_the_reason_only_in_one_external_review_verdict_field(self):
-        reason = "다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다"
-        gh = self.reviewed_by("Claude Opus 5.5")
-        gh.body = gh.body.replace("고친 것: 없음", "고친 것: 「다른 회사 모델 리뷰 없음: <이유>」 안내를 정리함")
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 1, out)
-        self.assertIn(self.SAME, out)
-
-        for verdict in (f"인용: {reason}", f"없음\n> {reason}", "다른 회사 모델 리뷰 없음: `<이유>`",
-                        f"{reason}\n외부 리뷰 판정: 없음", f"없음\n재리뷰 예외: {HEAD[:7]} {reason}"):
-            with self.subTest(verdict=verdict):
-                code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
-                self.assertEqual(code, 1, out)
-                self.assertIn(self.SAME, out)
-        for verdict in (f"CodeRabbit을 판정했다.\n{reason}", f"\n- {reason}"):
-            with self.subTest(verdict=verdict):
-                code, out = self.run_cmd(self.reviewed_by("Claude Opus 5.5", verdict=verdict), "review-status")
-                self.assertEqual(code, 0, out)
-                self.assertNotIn(self.SAME, out)
-
-    def test_review_status_only_notes_a_reviewer_or_implementer_family_it_cannot_tell(self):
-        for model, messages in (("Opus 5.5", (self.CLAUDE,)), ("Claude Opus 5.5 / GPT-5.5", (self.CLAUDE,)),
-                                ("Claude Opus 5.5", ("x",)), ("GPT-5.5", (self.CLAUDE, "x")),
-                                ("Claude Opus 5.5", (self.CLAUDE, "x"))):  # an unsigned commit may be a person's
-            code, out = self.run_cmd(self.reviewed_by(model, messages), "review-status")
-            self.assertEqual(code, 0, (model, out))
-            self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
-        gh = self.gh()  # no 「리뷰한 모델」 line at all
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 0, out)
-        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
-
-        gh = self.reviewed_by("Opus 5.5", verdict="다른 회사 모델 리뷰 없음: 네 앱이 모두 한도다")
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 0, out)
-        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
-
-        gh = self.reviewed_by("Opus 5.5")
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 0, out)
-        self.assertIn("알림: 리뷰어나 구현자의 모델 패밀리를 알 수 없다", out)
-
-    def test_review_status_names_the_apps_not_asked_when_it_says_there_is_no_cross_family_review(self):
-        gh = self.reviewed_by("GPT-5.5", verdict="다른 회사 모델 리뷰 없음: 앱이 모두 한도다")
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-             "created_at": self.ago(40), "user": {"login": "owner"}, "author_association": "OWNER"}]  # silent: failed
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 0, out)  # it cannot know whether an app is installed
-        self.assertIn("알림: 「다른 회사 모델 리뷰 없음」이 적혀 있는데 이 PR에서 아직 부르지 않은 앱이 있다: gemini, cursor.", out)
-        gh.extra["repos/o/r/issues/7/comments"] += [  # every app asked or of the implementer's family: no note
-            {"id": i, "body": f"@{app} review\n\n<!-- baseline:cross-review head={HEAD} app={app} effort=- why=\"x\" -->",
-             "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}
-            for i, app, minutes in ((4, "gemini", 39), (5, "cursor", 38))]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("아직 부르지 않은 앱", out)
-
-    EARLY = "e" * 39 + "0"  # the PR's first commit when gh() gets two messages
-
-    def earlier(self, app, minutes, state=None, more=()):
-        """A hard PR whose earlier head EARLY has a `cross-review` marker of app, and optionally the app's state comment."""
-        gh = self.gh(messages=(self.CLAUDE, self.CLAUDE))
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-        comments = [{"id": 3, "body": f"@{app} review\n\n<!-- baseline:cross-review head={self.EARLY} app={app} effort=- why=\"x\" -->",
-                     "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}]
-        if state:
-            comments.append({"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "created_at": self.ago(minutes - 1),
-                             "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"%s"}} -->' % (self.EARLY, state)})
-        gh.extra["repos/o/r/issues/7/comments"] = comments + list(more)
-        return gh
-
-    def test_an_app_asked_on_an_earlier_head_counts_for_the_pr_and_is_shown(self):
-        for state, minutes, said, counts in (
-                ("completed", 60, "끝났다. 이 PR의 리뷰로 센다", True),
-                (None, 10, "요청한 지 30분 안이다. 이 PR의 리뷰로 센다", True),
-                ("failed", 60, "실패했다. 세지 않는다", False),
-                ("running", 40, "30분이 넘도록 끝나지 않았다(진행 중에 멈췄거나 답이 없다). 실패로 보고", False)):  # #359
-            code, out = self.run_cmd(self.earlier("codex", minutes, state), "review-status")
-            self.assertIn(f"알림: 다른 모델 패밀리 리뷰(codex)를 앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): {said}", out, state)
-            self.assertIn("병합 준비: 예", out, state)  # the app never holds the PR
-            gh = self.earlier("codex", minutes, state)
-            code, out = self.cross(gh, "codex")  # not again just because the head moved
-            self.assertEqual(self.posts(gh), [], (state, out))
-            gh = self.earlier("codex", minutes, state)
-            code, out = self.cross(gh, "gemini")
-            self.assertEqual(len(self.posts(gh)), 0 if counts else 1, (state, out))
-            self.assertIn("이 PR에 이미 다른 모델 패밀리 리뷰가 있다" if counts else "", out)
-
-    def gemini_on_head(self, minutes=5):
-        return {"id": 8, "body": f"/gemini review\n\n<!-- baseline:cross-review head={HEAD} app=gemini effort=- why=\"x\" -->",
-                "created_at": self.ago(minutes), "user": {"login": "owner"}, "author_association": "OWNER"}
-
-    def test_an_answer_in_time_is_not_failed_by_a_later_app_s_marker(self):  # PR #360 review P1
-        gh = self.earlier("codex", 60, "completed", more=(self.gemini_on_head(),))  # codex answered 1 minute after the ask
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 1, out)
-        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 끝났다", out)
-        self.assertNotIn("넘도록 끝나지 않았다", out)
-        self.assertIn(f"다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: codex(앞 head {self.EARLY[:7]}의 표시 댓글 3), gemini(표시 댓글 8)", out)
-
-    def test_an_answer_is_in_time_only_within_the_app_wait_of_the_ask(self):
-        import baseline as b
-        mark = {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-                "created_at": self.ago(60), "user": {"login": "owner"}, "author_association": "OWNER"}
-        later = {**self.gemini_on_head(), "created_at": self.ago(10)}
-        state = '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD
-        for answered, alone, with_later in ((50, set(), set()), (20, set(), {"codex"}), (None, set(), {"codex"})):
-            # answered: minutes ago (the ask was 60 minutes ago, so 50 is in time, 20 is late), None: no readable time
-            review = {"commit_id": HEAD, "user": {"login": "chatgpt-codex-connector[bot]"}}
-            if answered is not None:
-                review["submitted_at"] = self.ago(answered)
-            self.assertEqual(b.cross_failed_on(HEAD, [mark], [review]), alone, answered)
-            self.assertEqual(b.cross_failed_on(HEAD, [mark, later], [review]), with_later, answered)
-        edited = {"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "body": state,
-                  "created_at": self.ago(59), "updated_at": self.ago(20)}  # running at 59, completed at 20: late
-        self.assertEqual(b.cross_failed_on(HEAD, [mark, later, edited], []), {"codex"})
-        self.assertEqual(b.cross_failed_on(HEAD, [mark, later, {**edited, "updated_at": self.ago(45)}], []), set())
-
-    def test_an_earlier_silence_does_not_invite_the_next_app_when_the_app_answered_on_head(self):
-        done = {"id": 6, "user": {"login": "chatgpt-codex-connector[bot]"},
-                "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD}
-        code, out = self.run_cmd(self.earlier("codex", 60, more=(done,)), "review-status")
-        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 이 head에서는 30분 안에 답이 없었다. 이 PR의 리뷰로 센다(댓글 6)", out)
-        self.assertNotIn("다음 순서의 앱", out)
-        gh = self.earlier("codex", 60, more=(done,))
-        code, out = self.cross(gh, "gemini")
-        self.assertEqual(self.posts(gh), [], out)
-
-    def test_a_failure_on_a_later_head_fails_the_ask_on_an_earlier_head(self):
-        # PR #376: asked on an earlier head, then a push; the app ran on the new head and failed (a usage limit)
-        failed = {"id": 6, "user": {"login": "chatgpt-codex-connector[bot]"}, "created_at": self.ago(9), "updated_at": self.ago(4),
-                  "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}
-        code, out = self.run_cmd(self.earlier("codex", 10, more=(failed,)), "review-status")
-        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)
-        gh = self.earlier("codex", 10, more=(failed,))
-        code, out = self.cross(gh, "gemini")  # the next app now, not after CROSS_WAIT or another doomed ask
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-        code, out = self.run_cmd(self.earlier("codex", 60, more=({**failed, "updated_at": self.ago(55)},)), "review-status")
-        self.assertIn(f"앞 head {self.EARLY[:7]}에 요청했다(표시 댓글 3): 실패했다. 세지 않는다", out)  # said, not silent
-        old = {**failed, "created_at": self.ago(12), "updated_at": self.ago(11)}  # a failure before the ask is not its answer
-        gh = self.earlier("codex", 10, more=(old,))
-        code, out = self.cross(gh, "gemini")
-        self.assertEqual(self.posts(gh), [], out)
-        self.assertIn("이 PR에 이미 다른 모델 패밀리 리뷰가 있다", out)
-
-    def test_pr_376_a_second_ask_overwrites_the_state_and_the_next_app_may_still_be_asked(self):
-        # Codex keeps one state comment: the ask on HEAD rewrote "EARLY failed" to "HEAD failed"
-        again = {"id": 5, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-                 "created_at": self.ago(5), "user": {"login": "owner"}, "author_association": "OWNER"}
-        state = {"id": 4, "user": {"login": "chatgpt-codex-connector[bot]"}, "created_at": self.ago(13), "updated_at": self.ago(4),
-                 "body": '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"failed"}} -->' % HEAD}
-        gh = self.earlier("codex", 14, more=(again, state))
-        code, out = self.cross(gh, "gemini")
-        self.assertEqual((code, len(self.posts(gh))), (0, 1), out)
-
-    def test_a_marker_on_a_sha_that_is_not_a_pr_commit_is_ignored(self):
-        gh = self.gh()
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-        gh.extra["repos/o/r/issues/7/comments"] = [{
-            "id": 3, "created_at": self.ago(60), "user": {"login": "owner"}, "author_association": "OWNER",
-            "body": f'@codex review\n\n<!-- baseline:cross-review head={"b" * 40} app=codex effort=- why="x" -->'}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertNotIn("다른 모델 패밀리 리뷰(codex)", out)
-        self.assertIn("병합 준비: 예", out)
-
-    def test_one_app_on_every_head_is_one_app_but_two_apps_on_the_pr_block(self):
-        bot = {"login": "chatgpt-codex-connector[bot]"}
-        done = '<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","status":"completed"}} -->' % HEAD
-        again = {"id": 5, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-                 "created_at": self.ago(50), "user": {"login": "owner"}, "author_association": "OWNER"}
-        gh = self.earlier("codex", 60, "completed", more=(again, {"id": 6, "user": bot, "body": done}))  # #358: asked per head
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertNotIn("둘 이상", out)
-        self.assertIn("병합 준비: 예", out)
-        gh = self.earlier("codex", 60, "completed")
-        gh.extra["repos/o/r/pulls/7/reviews"] = [
-            {"id": 7, "commit_id": HEAD, "user": {"login": "gemini-code-assist[bot]", "type": "Bot"}, "state": "COMMENTED"}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertEqual(code, 1, out)
-        self.assertIn(f"다른 모델 패밀리 리뷰가 이 PR에 둘 이상이다: codex(앞 head {self.EARLY[:7]}의 표시 댓글 3), gemini(리뷰 7)", out)
-
-    def test_review_status_hears_codex_by_its_comment_state(self):  # #312: no review object, only the state comment
-        gh = self.gh()
-        gh.body = REPORT.format(head=HEAD, grade="어려움", left="없음")
-        state = ('<!-- codex-review-state:v1 {"code_review":{"commit_sha":"%s","has_any_findings":false,'
-                 '"has_unresolved_findings":false,"status":"completed"},"security_review":{}} -->' % HEAD)
-        gh.extra["repos/o/r/issues/7/comments"] = [
-            {"id": 3, "body": f"@codex review\n\n<!-- baseline:cross-review head={HEAD} app=codex effort=- why=\"x\" -->",
-             "created_at": self.ago(1), "user": {"login": "owner"}, "author_association": "OWNER"},
-            {"id": 4, "body": state, "created_at": "2026-01-01T00:20:00Z", "user": {"login": "chatgpt-codex-connector[bot]"}}]
-        code, out = self.run_cmd(gh, "review-status")
-        self.assertIn("병합 준비:", out)  # the command ran to the end, so the missing note is not a failed run
-        self.assertNotIn("앱 리뷰가 아직 없다", out)
-
-    def test_cross_review_and_bot_review_reject_head_move_before_posting_but_not_base_move(self):
-        for name, invoke in (("cross-review", self.cross), ("bot-review", lambda gh: self.run_cmd(gh, "bot-review"))):
-            for side, posted in (("head", False), ("base", True)):
-                gh = self.gh()
-                reads, answer = [], gh.answer
-
-                def moving(path, side=side, reads=reads, answer=answer):
-                    result = answer(path)
-                    if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
-                        reads.append(1)
-                        if len(reads) >= 3:  # preflight reads the PR twice; the third read is before posting
-                            result = dict(result, **{side: dict(result[side], sha="d" * 40 if side == "head" else "e" * 40)})
-                    return result
-                gh.answer = moving
-                code, out = invoke(gh)
-                self.assertEqual(len(reads), 3, (name, side, out))
-                if posted:
-                    self.assertEqual((code, len(self.posts(gh))), (0, 1), (name, side, out))
-                else:
-                    self.assertEqual((code, self.posts(gh)), (2, []), (name, side, out))
-                    self.assertIn("실행 중에 head가 바뀌었다", out)
-
-
 class UnlabelTests(unittest.TestCase):
     def run_unlabel(self, *argv, stderr="", code=0):
         import baseline as b
@@ -5317,10 +4404,10 @@ class UnlabelTests(unittest.TestCase):
 
 
 class ReviewReportTests(unittest.TestCase):
-    SECTION = "리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 쉬움\n고친 것: 없음\n남은 지적: {left}\n"
-    # SECTION as review-report writes it: 등급 and 남은 지적 shown, the rest folded (GitHub needs the blank lines)
-    FOLDED = ("등급: 쉬움\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 하위 에이전트\n"
-              "리뷰한 head: {head}\n검토 범위: 1/1\n고친 것: 없음\n\n</details>\n\n남은 지적: {left}\n")
+    SECTION = "리뷰: 도구 · 모델 · 보통\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 자동 병합\n버린 지적: 없음\n남은 지적: {left}\n"
+    # SECTION as review-report writes it: 등급, 버린 지적 and 남은 지적 shown, the rest folded (GitHub needs the blank lines)
+    FOLDED = ("등급: 자동 병합\n\n<details><summary>리뷰 기록</summary>\n\n리뷰: 도구 · 모델 · 보통\n"
+              "리뷰한 head: {head}\n검토 범위: 1/1\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: {left}\n")
     BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
 
     def report(self, gh, text, *extra, remote="false"):
@@ -5358,12 +4445,12 @@ class ReviewReportTests(unittest.TestCase):
         return code, out.getvalue()
 
     REVIEWED = "9" * 40
-    HARD = ("리뷰어(구현과 다른 컨텍스트): 새 세션\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 어려움\n"
-            "고친 것: 없음\n남은 지적: 없음\n")
+    HARD = ("리뷰: 도구 · 모델 · 보통\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 소유자 병합\n"
+            "버린 지적: 없음\n남은 지적: 없음\n")
 
-    def hard(self, commits=(HEAD,), status="ahead", grade="어려움", changes=None):
+    def hard(self, commits=(HEAD,), status="ahead", grade="소유자 병합", changes=None):
         gh = self.gh(changes)
-        gh.body = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("어려움", grade)
+        gh.body = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("소유자 병합", grade)
                    + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
         gh.commits = {**{sha: [] for sha in commits}, **gh.commits}  # the later commits are the PR's own
         gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
@@ -5385,8 +4472,8 @@ class ReviewReportTests(unittest.TestCase):
         gh = self.hard()
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
-        report = ("등급: 어려움\n\n<details><summary>리뷰 기록</summary>\n\n리뷰어(구현과 다른 컨텍스트): 새 세션\n"
-                  f"리뷰한 head: {self.REVIEWED}\n검토 범위: 1/1\n고친 것: 없음\n재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>\n\n남은 지적: 없음\n")
+        report = ("등급: 소유자 병합\n\n<details><summary>리뷰 기록</summary>\n\n리뷰: 도구 · 모델 · 보통\n"
+                  f"리뷰한 head: {self.REVIEWED}\n검토 범위: 1/1\n재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: 없음\n")
         self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + report +
                          "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
         code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
@@ -5419,21 +4506,21 @@ class ReviewReportTests(unittest.TestCase):
     def test_a_reviewer_may_write_an_owner_decision_item_and_its_cite_is_checked(self):
         for line, written in ((1, True), (9, False)):  # assets/app.png.import has one line at head
             gh = self.gh()
-            text = self.SECTION.format(head=HEAD, left="").replace("남은 지적: \n", f"남은 지적:\n- [소유자 판단] P1: assets/app.png.import:{line} x\n").replace("쉬움", "어려움")
+            text = self.SECTION.format(head=HEAD, left="").replace("남은 지적: \n", f"남은 지적:\n- [소유자 판단] P1: assets/app.png.import:{line} x\n").replace("자동 병합", "소유자 병합")
             code, out = self.report(gh, text)
             self.assertEqual(code, 0 if written else 1, out)
             self.assertIn("- [소유자 판단] P1:" if written else "assets/app.png.import:9를 가리키는데", gh.body if written else out)
 
     def test_owner_decision_reads_the_list_like_findings_block(self):  # blank and indented lines, as section() reads them
         import baseline as b
-        text = "리뷰한 head: x\n남은 지적:\n\n- [Spec] P1: a.py:1 x\n\n  - [Standards] P1: b.py:1 y\n외부 리뷰 판정: 없음\n"
+        text = "리뷰한 head: x\n남은 지적:\n\n- [Spec] P1: a.py:1 x\n\n  - [Standards] P1: b.py:1 y\n버린 지적: 없음\n"
         moved, count = b.owner_decision(text)
         self.assertEqual(count, 2)
         self.assertEqual(b.finding_items(b.section(("## Review\n" + moved).encode(), "Review")),
                          ["[소유자 판단] P1: a.py:1 x", "[소유자 판단] P1: b.py:1 y"])
 
     def test_owner_decision_is_refused_on_an_easy_pr_and_without_a_p1(self):
-        for gh, item, reason in ((self.hard(grade="쉬움"), "- [Spec] P1: x", "어려움 PR만"),
+        for gh, item, reason in ((self.hard(grade="자동 병합"), "- [Spec] P1: x", "소유자 병합 PR만"),
                                  (self.hard(), "- [Spec] P2: x", "옮길 `- [Spec|Standards] P1:` 항목이 없다")):
             gh.body = gh.body.replace("남은 지적: 없음\n", f"남은 지적:\n{item}\n")
             body = gh.body
@@ -5451,7 +4538,7 @@ class ReviewReportTests(unittest.TestCase):
                 (self.hard(), [f"{other[:7]}=문서", f"{HEAD[:7]}=문서"], f"--exception {other[:7]}는 리뷰한 head 뒤 커밋이 아니다"),
                 (self.hard(), [f"{twin}=문서"], f"--exception {twin}는 리뷰한 head 뒤 커밋이 아니다"),
                 (self.hard(commits=(twin, HEAD)), [f"{HEAD[:7]}=문서"], "커밋 2개와 겹친다"),
-                (self.hard(grade="쉬움"), [f"{HEAD[:7]}=문서"], "어려움 PR만"),
+                (self.hard(grade="자동 병합"), [f"{HEAD[:7]}=문서"], "소유자 병합 PR만"),
                 (self.hard(status="diverged"), [f"{HEAD[:7]}=문서"], "조상이 아니다")):
             body = gh.body
             code, out = self.exception(gh, *[x for g in given for x in ("--exception", g)])
@@ -5485,21 +4572,21 @@ class ReviewReportTests(unittest.TestCase):
             gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n" + items)
             code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
             self.assertEqual(code, 0, (items, out))
-            self.assertIn(f"</details>\n\n남은 지적:\n{items}", gh.body)  # the list comes last
+            self.assertIn(f"</details>\n\n버린 지적: 없음\n\n남은 지적:\n{items}", gh.body)  # the list comes last
             self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>", gh.body)
         code, out = self.exception(gh, "--exception", f"{HEAD}=지적을 고쳤다")  # the rerun still finds and replaces the line
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
 
     def test_an_exception_follows_the_diff_grade_like_review_status(self):
-        gh = self.hard(grade="쉬움", changes={".github/workflows/x.yml": b"x\n"})  # the report says 쉬움, the diff is 어려움
+        gh = self.hard(grade="자동 병합", changes={".github/workflows/x.yml": b"x\n"})  # the report says 자동 병합, the diff is 소유자 병합
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
         self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
 
     def test_an_exception_does_not_write_over_a_report_written_during_the_run(self):
         gh = self.hard()
-        newer = gh.body.replace("새 세션", "다른 새 세션")
+        newer = gh.body.replace("리뷰: 도구", "리뷰: 다른 도구")
         answer = gh.answer
 
         def rewrite(path):  # another review-report writes a report while this one compares the commits
@@ -5630,7 +4717,7 @@ class ReviewReportTests(unittest.TestCase):
                      self.SECTION.format(head=HEAD, left="없음\n- [Spec] P1 a:1 x"),
                      self.SECTION.format(head=HEAD, left="\n- [Spec] P1 a:1 x") + "남은 지적: 없음\n",
                      self.SECTION.format(head="d" * 40, left="없음"),
-                     self.SECTION.format(head=HEAD, left="없음").replace("등급: 쉬움", "등급: 보통"),
+                     self.SECTION.format(head=HEAD, left="없음").replace("등급: 자동 병합", "등급: 보통"),
                      self.SECTION.format(head=HEAD, left="없음") + "## Summary\n"):
             gh = self.gh()
             code, out = self.report(gh, text, "--thread", "5=판정")
@@ -5696,7 +4783,7 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_a_real_body_keeps_its_attribution_and_bot_markers(self):
         gh = self.gh()
-        gh.body = ("## Summary\nx\n\n## Review \n\n리뷰어(구현과 다른 컨텍스트):\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n*자동 생성*\n\n\n"
+        gh.body = ("## Summary\nx\n\n## Review \n\n구현:\n리뷰:\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n*자동 생성*\n\n\n"
                    "<!-- release notes by coderabbit.ai -->\n\n<!-- coderabbit-ai-generated:v1 -->\n\n"
                    "## Summary by CodeRabbit\nc\n")
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
@@ -5732,7 +4819,7 @@ class ReviewReportTests(unittest.TestCase):
         gh.body = "## Summary\nx\n\n## Review\n\n남은 지적:\n\n*자동 생성*\n"
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual(code, 0, out)
-        self.assertTrue(gh.body.endswith("</details>\n\n남은 지적: 없음\n"), gh.body)  # prose after the report is dropped
+        self.assertTrue(gh.body.endswith("</details>\n\n버린 지적: 없음\n\n남은 지적: 없음\n"), gh.body)  # prose after the report is dropped
 
     def test_trailing_prose_is_dropped_and_bot_markers_stay_after_the_findings(self):  # PR 463's live body, shortened
         import baseline as b
@@ -5740,8 +4827,8 @@ class ReviewReportTests(unittest.TestCase):
         start = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->"
         end = "<!-- end of auto-generated comment: release notes by coderabbit.ai -->"
         for left, items in (("없음", []), ("\n- [Spec] P2: 이름", ["[Spec] P2: 이름"])):
-            body = (f"## Summary\nx\n\n## Review\n\n리뷰한 head: {BASE}\n등급: 어려움\n남은 지적:\n- [소유자 판단] P1: x\n\n"
-                    f"외부 리뷰 판정: 없음\n\n`review-report`가 쓴다.\n\n{start}\n\n<!-- coderabbit-ai-generated:v1 -->\n\n"
+            body = (f"## Summary\nx\n\n## Review\n\n리뷰한 head: {BASE}\n등급: 소유자 병합\n남은 지적:\n- [소유자 판단] P1: x\n\n"
+                    f"버린 지적: 없음\n\n`review-report`가 쓴다.\n\n{start}\n\n<!-- coderabbit-ai-generated:v1 -->\n\n"
                     f"## Summary by CodeRabbit\n\n* **기능 개선**\n\n{end}\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n")
             for _ in range(2):  # a second write keeps what the first kept
                 text = b.fold_review(self.SECTION.format(head=HEAD, left=left))
@@ -5756,6 +4843,17 @@ class ReviewReportTests(unittest.TestCase):
             self.assertTrue(body.endswith("\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n"), body)
             for parser in (b, main):
                 self.assertEqual(parser.findings_block(body), (False, items), body)
+
+    def test_dismissed_findings_are_shown_and_never_read_as_remaining(self):
+        import baseline as b
+        dismissed = "\n- [Spec] P1: 틀렸다 (재현 안 됨)\n- [Standards] P2: 이름 (규칙이 정한 이름)"
+        gh = self.gh()
+        text = self.SECTION.format(head=HEAD, left="없음").replace("버린 지적: 없음", "버린 지적:" + dismissed)
+        for _ in range(2):  # a second write changes nothing
+            code, out = self.report(gh, text)
+            self.assertEqual(code, 0, out)
+            self.assertIn("</details>\n\n버린 지적:" + dismissed + "\n\n남은 지적: 없음\n", gh.body)
+            self.assertEqual(b.findings_block(gh.body), (False, []))
 
     def test_a_kept_paragraph_that_changes_a_field_is_not_written(self):
         gh = self.gh()
@@ -6147,9 +5245,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_allows_the_read_and_comment_commands_in_plain_words(self):
         base = "python3 -I .baseline/baseline.py "
         for rest in ("check", "budget", "review-preflight 7", "review-report 7 --thread 5='수용·고쳤다 「x」 — 끝…'", "review-preflight 12 --json",
-                     "review-status 7 --remote origin", "bot-review 7",
+                     "review-status 7 --remote origin",
                      f"review-report 7 --exception {HEAD}='문서만 고쳤다' --thread 5='수용: 고쳤다'",
-                     "cross-review 7 --app codex --why \"Claude가 구현해 OpenAI로 본다\" --dry-run",
                      "review-report 7 --owner-decision", "review-report 7 --thread 5=x --owner-decision",
                      "unlabel 7 ready-for-agent", "unlabel 12 'wayfinder:map'"):
             self.assertEqual(self.hook(base + rest), "allow", rest)
@@ -6161,8 +5258,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
                      f"unlabel {PR_URL} ready-for-agent", "unlabel https://github.com/x/y/issues/1 ready-for-agent",
                      "unlabel 07 ready-for-agent", "unlabel ready-for-agent 7", "unlabel 7 ready-for-agent --remote origin",
                      "unlabel 7 ready-for-agent --json", "unlabel 7 ready-for-agent; true", "unlabel 7 ready-for-agent%2F..",
-                     "review-status 7 --owner-decision", "review-preflight 7 --owner-decision", "bot-review 7 --owner-decision",
-                     "cross-review 7 --owner-decision", "check --owner-decision", "review-report 7 --owner-decision=1",
+                     "review-status 7 --owner-decision", "review-preflight 7 --owner-decision",
+                     "check --owner-decision", "review-report 7 --owner-decision=1",
                      "review-report 7 --owner", "review-report --owner-decision 7"):
             self.assertIsNone(self.hook(base + rest), rest)
 
@@ -6174,7 +5271,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_says_nothing_for_other_subcommands_options_or_shell_syntax(self):
         base = "python3 -I .baseline/baseline.py "
         for rest in ("run test", "run check", "doctor", "github apply", "github plan", "upgrade v2.8.5", "migrate .", "init .", "fix-settings", "skills-bump",
-                     "unlabel 7 x", "enqueue-comment", "check; true", "check && true", "check | sh", "check > out",
+                     "unlabel 7 x", "enqueue-comment", "bot-review 7", "cross-review 7 --app codex", "check; true", "check && true", "check | sh", "check > out",
                      "check\ntrue", "review-status 7 `id`", "review-status \"$(id)\"", "review-status $X", "check &",
                      "review-report 7 --file .env", "review-report 7 --file -", "review-report 7 --file=-", "review-report 7 --fi -",
                      "review-report 7 --file", "review-report 7 --file - < x", "review-status 7 --remote=origin",
@@ -6182,9 +5279,9 @@ class AllowEnqueueHookTests(unittest.TestCase):
                      "review-status 7 =id", "review-status '7", "doctor (", "check\ttrue", ""):
             self.assertIsNone(self.hook(base + rest), rest)
         # Only a PR number of origin: a URL or another remote could post free text to another repository.
-        for rest in (f"review-report {PR_URL} --thread 5=x", f"review-preflight {PR_URL}", "bot-review https://github.com/x/y/pull/1",
+        for rest in (f"review-report {PR_URL} --thread 5=x", f"review-preflight {PR_URL}", "review-status https://github.com/x/y/pull/1",
                      "review-report 7 --thread 5=x --remote other", "review-status 7 --remote upstream", "review-status 7 --remote",
-                     "review-status --remote origin 7", "review-status 07", "review-status 0", "review-status", "bot-review 7 8",
+                     "review-status --remote origin 7", "review-status 07", "review-status 0", "review-status", "review-status 7 8",
                      "check 7", "budget --json"):
             self.assertIsNone(self.hook(base + rest), rest)
         for command in ("python3 .baseline/baseline.py check", "cd x && python3 -I .baseline/baseline.py check",
@@ -6205,7 +5302,6 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_a_command_with_a_pr_needs_origin_to_be_the_pinned_repository(self):
         commands = (self.COMMAND, "python3 -I .baseline/baseline.py review-report 7 --remote origin --thread 5=x",
-                    "python3 -I .baseline/baseline.py cross-review 7", "python3 -I .baseline/baseline.py bot-review 7",
                     "python3 -I .baseline/baseline.py unlabel 7 ready-for-agent")
         for url in (f"git@github.com:{self.REPO}.git", "https://github.com/ACME/App", f"ssh://git@github.com/{self.REPO}"):
             self.git("remote", "set-url", "origin", url)

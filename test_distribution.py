@@ -93,27 +93,16 @@ class DistributionTests(unittest.TestCase):
         for rel in (".github/pull_request_template.md", ".claude/hooks/allow_enqueue.py"):
             self.assertEqual((ROOT / rel).read_bytes(), at_tag("core/" + rel), rel)
 
-    def test_own_coderabbit_config_is_the_template(self):
-        template = (ROOT / "github/.coderabbit.yaml").read_text(encoding="utf-8")
-        self.assertEqual((ROOT / ".coderabbit.yaml").read_text(encoding="utf-8"), template)
-        self.assertIn('\nlanguage: "ko-KR"\n', template)
-        self.assertIn("\ninheritance: true\n", template)
-
     def test_own_workflows_are_the_templates(self):
         import baseline
 
-        # check.yml is repo-specific. These four workflows are copies of the GitHub profile templates.
-        for name in ("claude-review.yml", "enqueue.yml", "merge-queue-dequeued.yml", "rerun-unacquired.yml"):
+        # check.yml is repo-specific. These three workflows are copies of the GitHub profile templates.
+        for name in ("enqueue.yml", "merge-queue-dequeued.yml", "rerun-unacquired.yml"):
             own = f".github/workflows/{name}"
             template = f"github/{name}"
             with self.subTest(workflow=name):
                 self.assertEqual(baseline.read_file(ROOT, own), baseline.read_file(ROOT, template),
                                  f"{own}: {template}과 같게 고친다")
-
-    def test_own_gemini_config_is_the_template(self):
-        template = (ROOT / "github/.gemini/config.yaml").read_text(encoding="utf-8")
-        self.assertEqual((ROOT / ".gemini/config.yaml").read_text(encoding="utf-8"), template)
-        self.assertIn("\n  pull_request_opened:\n    help: false\n    summary: false\n    code_review: false\n", template)
 
     def test_changelog_fragments_are_one_short_entry(self):
         folder = ROOT / "changelog.d"  # empty right after a tag gathers it into docs/releases/, so git drops it
