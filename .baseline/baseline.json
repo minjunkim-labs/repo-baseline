@@ -7,7 +7,7 @@
       "sha256": "369065b46c217a5898cb1a400652c3399449252f4d5dbf8937eb8d4922d3cf6b"
     },
     ".claude/hooks/allow_enqueue.py": {
-      "sha256": "b55887484f0a98c52cf45b9ae63717401ae3d9252a00ecd71ac399445c5520a7"
+      "sha256": "68bb4cf05ea598b71e120f4aef9bdad9914b928d23daf174b35461a9392f145b"
     },
     ".claude/hooks/check.py": {
       "sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"
@@ -2425,7 +2425,7 @@
       "sha256": "cddc144a2122f56e0745789dbc9ea27a3bbcb8b6b88f71962dd33dd27694c6c8"
     },
     "AGENTS.md": {
-      "block_sha256": "f5927bffcc15bc17e43a3f29fcd63d663404721273b0c2ec292b45fe137d642f"
+      "block_sha256": "11c11d39459d9d668dd8fd798fa8e2fd18a46d985db1e60ed2290fb522502563"
     },
     "CLAUDE.md": {
       "sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"
@@ -2447,5 +2447,5 @@
     }
   },
   "profiles": [],
-  "version": "2.15.0"
+  "version": "2.15.1"
 }

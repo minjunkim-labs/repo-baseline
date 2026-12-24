@@ -24,7 +24,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-VERSION = "2.15.0"
+VERSION = "2.15.1"
 START, END = b"<!-- baseline:start -->\n", b"<!-- baseline:end -->\n"
 ENV_IGNORE = (".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12")  # the v1 core gitignore had the same
 ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
@@ -105,11 +105,11 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "f5927bffcc15bc17e43a3f29fcd63d663404721273b0c2ec292b45fe137d642f"},
+    "AGENTS.md": {"block_sha256": "11c11d39459d9d668dd8fd798fa8e2fd18a46d985db1e60ed2290fb522502563"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "8315bca503bb24a81e8d6a3cf68cf5977c41898b04c6ab6ff07352d9c2a6a662"},
     ".github/pull_request_template.md": {"sha256": "cddc144a2122f56e0745789dbc9ea27a3bbcb8b6b88f71962dd33dd27694c6c8"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "b55887484f0a98c52cf45b9ae63717401ae3d9252a00ecd71ac399445c5520a7"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "68bb4cf05ea598b71e120f4aef9bdad9914b928d23daf174b35461a9392f145b"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
     "docs/agents/triage-labels.md": {"seed_sha256": "c628a76f84db7988ac9a98806cb3a8b8da690aa884b20da07a6f2dd3511dab05"},
@@ -924,8 +924,8 @@ MANAGED = {
 # does not need them. upgrade swaps a copy that still has these bytes for the tag's. test_baseline.py keeps them equal to github/.
 WORKFLOWS = {
     ".github/workflows/ci.yml": "c38fcd970d47fa11437a188dabaf49298f56adcd21aeb57e1b2b5f34a98fa381",
-    ".github/workflows/enqueue.yml": "57ee176b7a481d985763e1ada9f423650a4ee0d15227eacf6f43aaf087ce8818",
-    ".github/workflows/merge-queue-dequeued.yml": "a82c84646edf1a13eefaa48778d91090a96e3eae4a8a4866d72c85e6fd9b0ce6",
+    ".github/workflows/enqueue.yml": "37350a91f67fdb3b21269bfeea2674725dab3f7169dd78ed1657a86907225343",
+    ".github/workflows/merge-queue-dequeued.yml": "0c27c393032d8a158cd02510917a155e0788c22505195630571564d99f7e4f7b",
     ".github/workflows/rerun-unacquired.yml": "bdba7ed94af89854a1c66a09f3193a9ec6d132852ca2d7ebb07c5a626b63a955",
 }
 SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
@@ -2473,7 +2473,11 @@ def upgrade(root, tag_name, worktree=False):
             continue
         if have == want:
             continue
-        if have != old_flows.get(rel):
+        if rel not in old_flows:  # the recorded version had no such file, so this is no copy of it
+            print(f"upgrade: {rel}: 판 {recorded.get('version')}에는 없던 이름이라 그대로 둔다. 이 저장소가 만든 파일이면 그대로 쓰고, "
+                  f"github/{rel.rsplit('/', 1)[1]}의 사본이면 손으로 맞춘다", file=sys.stderr)
+            continue
+        if have != old_flows[rel]:
             print(f"upgrade: {rel}: 판 {recorded.get('version')}의 사본과 달라 그대로 둔다. 손으로 맞춘다", file=sys.stderr)
             continue
         data = fetch("github/" + rel.rsplit("/", 1)[1])
@@ -2687,7 +2691,7 @@ def dependabot_problem(repo, pr, fork, files):
 
 
 # The same pattern is in core/.claude/hooks/allow_enqueue.py: keep the two in step.
-GITHUB_REMOTE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+GITHUB_REMOTE = re.compile(r"^(?:(?:https?|ssh)://(?:[^\s/@?#\\]*@)?github\.com/|(?:[\w.-]+@)?github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 
 
 def remote_repo(remote="origin", cwd=None):
@@ -2708,9 +2712,10 @@ def pr_target(pr, remote):
         return match.group(1), match.group(2)
     if not pr.isdigit():
         raise ValueError("PR은 번호나 https://github.com/<owner>/<repo>/pull/<번호>다")
-    repo, url = remote_repo(remote)
+    repo, _ = remote_repo(remote)
     if not repo:
-        raise ValueError(f"remote {remote}가 GitHub 저장소가 아니다: {url!r}")
+        raise ValueError(f"remote {remote}가 GitHub 저장소가 아니다. https://github.com/<owner>/<repo>나 "
+                         "git@github.com:<owner>/<repo> 꼴이어야 한다")  # the URL can hold a token
     return repo, pr
 
 
@@ -3284,7 +3289,7 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
                 # the merge-queue-dequeued workflow's notice (the marker is the whole first line) holds no finding
                 continue
             if path == "issues" and bot_notice(c):
-                continue  # "review skipped", "rate limit": the bot says it did not review, so there is nothing to judge
+                continue  # "review skipped", "rate limit", "review finished": the bot's status, so there is nothing to judge
             # shortcut: a finding added only by editing a bot's old comment (by the bot, or by a person with
             # write access) goes unseen, e.g. a pre-merge check turning red; count those edits if that happens.
             items.append((c["created_at"] if is_bot(c.get("user")) else max(c["created_at"], c.get("updated_at") or ""), c))
@@ -3292,15 +3297,32 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
 
 
 HAND_WRITTEN = "(Review 칸은 손으로 쓰지 않고 `review-report`로 쓴다)"
-# A bot's own status notice (review skipped, rate limit) holds no finding. The first marker is read from a real
-# comment (2026-11-29); the second is from memory and not confirmed.
-BOT_NOTICE = re.compile(r"<!-- This is an auto-generated comment: (?P<why>skip review|rate limited) by coderabbit\.ai -->")
+# A bot's own status notice (review skipped, rate limit) and its answer to a review request (finished, skipped, not
+# completed) hold no finding. Both are read from real comments (2026-12-24). The whole answer, without its frame, must be
+# one known status line: any other text in it makes it a finding.
+BOT_NOTICE = re.compile(r"<!-- This is an auto-generated comment: (?:skip review|rate limited) by coderabbit\.ai -->")
+BOT_REPLY = "<!-- This is an auto-generated reply by CodeRabbit -->"
+BOT_FRAME = re.compile(r"<!-- (?:coderabbit-ai-generated:v\d+|CodeRabbit review command invocation: [^\s<>]*) -->|</?(?:details|summary|dl|dd|br)>")
+BOT_STATUS = re.compile(
+    r"(?:(?:✅ )?Action (?:performed|not completed) )?"
+    r"(?:(?:Full review|Review|Reviews resumed and review) finished\.|Review skipped\.|Review skipped: \d+ files exceed the limit of \d+\."
+    r"|Review rate limited\.(?: More included reviews will be available in \d+ \w+\.)?|Head commit changed\.|Pull request is closed\."
+    r"|Already reviewed the last commit\. Use `@coderabbitai full review` to rerun a review of the entire changeset\.)"
+    r"(?: > Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits\."
+    r" This command is applicable only when automatic reviews are paused\.)?")
+
+# Gemini Code Assist's whole comment when its quota is used up (BGLike PR 1159, 2026-12-24).
+GEMINI_QUOTA = re.compile(r"> \[!WARNING\]\s+> You have reached your daily quota limit\. Please wait up to \d+ hours"
+                          r" and I will start processing your requests again!")
 
 
 def bot_notice(comment):
-    """Why a bot's status notice says it did not review ("skip review", "rate limited"), or None for any other comment."""
-    found = is_bot(comment.get("user")) and BOT_NOTICE.search(comment.get("body") or "")
-    return found.group("why") if found else None
+    """True when a bot's comment only says how its review went (skipped, rate limited, finished): nothing to judge."""
+    body = comment.get("body") or ""
+    if not is_bot(comment.get("user")):
+        return False
+    return bool(BOT_NOTICE.search(body) or GEMINI_QUOTA.fullmatch(body.strip())
+                or (BOT_REPLY in body and BOT_STATUS.fullmatch(" ".join(BOT_FRAME.sub(" ", body.replace(BOT_REPLY, " ")).split()))))
 
 
 def open_review_threads(repo, number, comments=None, node=None):
@@ -3673,7 +3695,8 @@ def cmd_enqueue_comment(args):
         github_post(f"repos/{repo}/issues/{number}/comments",
                     {"body": ENQUEUE_MARK.format(id=comment["id"], result=result) + "\n" + "\n".join(lines)})
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"enqueue-comment: 답 댓글을 쓰지 못했다: {error}", file=sys.stderr)
+        why = (getattr(error, "stderr", None) or "").strip()  # gh's own message: the HTTP status and the reason
+        print(f"enqueue-comment: 답 댓글을 쓰지 못했다: {error} {why}".rstrip(), file=sys.stderr)
         return 2
     return code
 

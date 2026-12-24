@@ -63,7 +63,7 @@ SAFE = re.compile(r"[\w '\".,:/=@+%\-·「」—…]*")
 GIT_ENV_OK = re.compile(r"GIT_(EDITOR|SEQUENCE_EDITOR|PAGER|TERMINAL_PROMPT|ASKPASS|(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE))")
 LIMIT = 4 << 20  # bytes of baseline.py the hook hashes; the real copy is far smaller
 # baseline.py's GITHUB_REMOTE: keep the two in step.
-GITHUB_REMOTE = re.compile(r"github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+GITHUB_REMOTE = re.compile(r"^(?:(?:https?|ssh)://(?:[^\s/@?#\\]*@)?github\.com/|(?:[\w.-]+@)?github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 REVIEW_FILE = "baseline-review.md"  # `git rev-parse --git-path` of it is the one file `review-report --file` may read
 
