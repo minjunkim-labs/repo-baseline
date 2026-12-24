@@ -927,6 +927,7 @@ WORKFLOWS = {
     ".github/workflows/claude-review.yml": "6b8bff12dae8e860f97b7cbd6c986dddf67b7b4d7252cf7eb9166079d4bdf23d",
     ".github/workflows/enqueue.yml": "57ee176b7a481d985763e1ada9f423650a4ee0d15227eacf6f43aaf087ce8818",
     ".github/workflows/merge-queue-dequeued.yml": "a82c84646edf1a13eefaa48778d91090a96e3eae4a8a4866d72c85e6fd9b0ce6",
+    ".github/workflows/rerun-unacquired.yml": "bdba7ed94af89854a1c66a09f3193a9ec6d132852ca2d7ebb07c5a626b63a955",
 }
 SKILLS = ".claude/skills/"  # skill copies: managed files whose source is skills/ (skills-bump)
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.
