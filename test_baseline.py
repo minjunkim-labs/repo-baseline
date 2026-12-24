@@ -3148,11 +3148,16 @@ class EnqueueTests(unittest.TestCase):
             self.assertQueued(gh)
         head = "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated reply by CodeRabbit -->\n"
         action = (head + "<!-- CodeRabbit review command invocation: v1:0a1b -->\n<details>\n<summary>Action {}</summary>\n<dl>\n<dd>\n<br>\n\n{}\n\n"
-                  "> Note: CodeRabbit is an incremental review system.\n\n</dd>\n</dl>\n</details>")
+                  "> Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits. "
+                  "This command is applicable only when automatic reviews are paused.\n\n</dd>\n</dl>\n</details>")
         for answer, queued in ((head + "Review skipped: 511 files exceed the limit of 100.", True),
                                (action.format("performed", "Review finished."), True),
                                (action.format("not completed", "Review rate limited. More included reviews will be available in 7 minutes."), True),
                                (head + "Review skipped.\n\n여기가 틀렸다", False),  # a finding beside the status line
+                               (head + "Review skipped: a.py:3 여기가 틀렸다", False),
+                               (action.format("performed", "a.py:3 여기가 틀렸다"), False),
+                               (action.format("performed", "Review finished.").replace("> Note:", "> Note: 여기가 틀렸다"), False),
+                               (action.format("performed", "Review finished.").replace("v1:0a1b", "v1:0a1b 여기가 틀렸다"), False),
                                (action.format("performed", "Review finished.") + "\n여기가 틀렸다", False),
                                (head + "여기가 틀렸다", False), ("여기가 틀렸다", False)):
             with self.subTest(answer=answer):

@@ -3293,20 +3293,27 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
 
 HAND_WRITTEN = "(Review 칸은 손으로 쓰지 않고 `review-report`로 쓴다)"
 # A bot's own status notice (review skipped, rate limit) and its answer to a review request (finished, skipped, not
-# completed) hold no finding. Both are read from real comments (2026-12-24). The answer must match as a whole: any other
-# text beside the one status line makes it a finding.
+# completed) hold no finding. Both are read from real comments (2026-12-24). The whole answer, without its frame, must be
+# one known status line: any other text in it makes it a finding.
 BOT_NOTICE = re.compile(r"<!-- This is an auto-generated comment: (?:skip review|rate limited) by coderabbit\.ai -->")
-BOT_ANSWER = re.compile(
-    r"(?:<!-- coderabbit-ai-generated:v\d+ -->\s*)?<!-- This is an auto-generated reply by CodeRabbit -->\s*"
-    r"(?:Review skipped[^\n]{0,200}|<!-- CodeRabbit review command invocation: [^\n]*? -->\s*<details>\s*"
-    r"<summary>(?:✅ )?Action (?:performed|not completed)</summary>\s*<dl>\s*<dd>\s*(?:<br>\s*)?[^\n<>]{1,200}\n\s*"
-    r"(?:> Note: [^\n]*\n\s*)?</dd>\s*</dl>\s*</details>)\s*")
+BOT_REPLY = "<!-- This is an auto-generated reply by CodeRabbit -->"
+BOT_FRAME = re.compile(r"<!-- (?:coderabbit-ai-generated:v\d+|CodeRabbit review command invocation: [^\s<>]*) -->|</?(?:details|summary|dl|dd|br)>")
+BOT_STATUS = re.compile(
+    r"(?:(?:✅ )?Action (?:performed|not completed) )?"
+    r"(?:(?:Full review|Review|Reviews resumed and review) finished\.|Review skipped\.|Review skipped: \d+ files exceed the limit of \d+\."
+    r"|Review rate limited\.(?: More included reviews will be available in \d+ \w+\.)?|Head commit changed\.|Pull request is closed\."
+    r"|Already reviewed the last commit\. Use `@coderabbitai full review` to rerun a review of the entire changeset\.)"
+    r"(?: > Note: CodeRabbit is an incremental review system and does not re-review already reviewed commits\."
+    r" This command is applicable only when automatic reviews are paused\.)?")
 
 
 def bot_notice(comment):
     """True when a bot's comment only says how its review went (skipped, rate limited, finished): nothing to judge."""
     body = comment.get("body") or ""
-    return is_bot(comment.get("user")) and bool(BOT_NOTICE.search(body) or BOT_ANSWER.fullmatch(body))
+    if not is_bot(comment.get("user")):
+        return False
+    return bool(BOT_NOTICE.search(body)
+                or (BOT_REPLY in body and BOT_STATUS.fullmatch(" ".join(BOT_FRAME.sub(" ", body.replace(BOT_REPLY, " ")).split()))))
 
 
 def open_review_threads(repo, number, comments=None, node=None):
