@@ -8,7 +8,7 @@
 
 ```bash
 B="$(mktemp -d)/repo-baseline"
-git clone --depth 1 --branch v2.15.0 https://github.com/minjunkim-labs/repo-baseline "$B"
+git clone --depth 1 --branch v2.15.1 https://github.com/minjunkim-labs/repo-baseline "$B"
 ```
 
 아래 `B`는 이 클론이다. 고정 경로(`/tmp/repo-baseline` 등)에 이미 있는 폴더는 다른 판이거나 남이 만든 것일 수 있으니 쓰지 않는다.
@@ -92,7 +92,7 @@ python3 -I .baseline/baseline.py doctor
 - 클라우드 세션이 PR을 큐에 넣게 하려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 쓰지 않으면 클라우드의 `enqueue`는 그 파일이 없다고 멈춘다. [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다. 없으면 workflow가 큐에 넣지 않고 `error`로 답한다.
 - `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다.
 - 소유자가 최신 기본 브랜치에서 `python3 -I .baseline/baseline.py github plan`을 읽고 `github apply`로 적용한다. 에이전트는 `apply`를 돌리지 않는다.
-- Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `rerun-unacquired.yml`(서버를 못 받는 일이 있는 저장소만), `ISSUE_TEMPLATE/bug.yml`은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
+- Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `rerun-unacquired.yml`(서버를 못 받는 일이 있는 저장소만), `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`·`.gemini/config.yaml`(그 앱을 설치한 저장소만)은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
 
 배포하는 앱이면 [ops 프로필](../ops/README.md), 쓰기 권한자가 둘 이상이면 [team 프로필](../team/README.md)을 켠다.
 

@@ -11,6 +11,8 @@
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
 | 큐에서 빠진 이유 댓글 | [merge-queue-dequeued.yml](merge-queue-dequeued.yml)을 `.github/workflows/merge-queue-dequeued.yml`로 복사한다. 아래 「큐에서 빠진 이유」 |
 | 서버를 못 받은 job 다시 돌리기 | macOS job처럼 서버(runner)를 못 받는 일이 있는 저장소만 [rerun-unacquired.yml](rerun-unacquired.yml)을 `.github/workflows/rerun-unacquired.yml`로 복사한다. 아래 「서버를 못 받은 job 다시 돌리기」 |
+| `.coderabbit.yaml` | CodeRabbit 앱을 설치한 저장소만. 아래 「CodeRabbit 설정」 |
+| `.gemini/config.yaml` | Gemini Code Assist 앱을 설치한 저장소만. 아래 「Gemini Code Assist 설정」 |
 | 버그 Issue 양식 | [ISSUE_TEMPLATE/bug.yml](ISSUE_TEMPLATE/bug.yml)을 `.github/ISSUE_TEMPLATE/bug.yml`로 복사한다. 재현 판정 절차는 [WORKFLOW.md](../WORKFLOW.md)의 「버그 Issue 재현 판정」 |
 
 `upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고 이름을 출력한다. 그 사본은 손으로 맞춘다. workflow가 바뀐 upgrade PR은 소유자 병합이다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 자동 병합이다.
@@ -140,6 +142,22 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 - 문서에 없는 것: annotation 문구 둘. 실제 check run에서 읽은 값이다. GitHub이 문구를 바꾸면 이 workflow는 다시 돌리지 않는다.
 - 문서에 없는 것: `GITHUB_TOKEN`으로 다시 돌린 실행이 끝날 때 `workflow_run`이 다시 오는지. [GITHUB_TOKEN 문서](https://docs.github.com/en/actions/concepts/security/github_token)는 이 토큰이 일으킨 이벤트가 새 실행을 만들지 않는다고 하고, 예외 목록에 `workflow_run`이 없다. 다른 공개 저장소의 기록에서는 왔다. `github-actions[bot]`이 다시 돌린 [실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51406319826)이 끝나고 3초 뒤 [`workflow_run` 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51410953975)이 생겼다(두 실행은 시각으로 짝지었다). 같은 저장소의 [다른 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51409101016)은 봇이 2번째와 3번째 시도를 이어서 돌렸다. 그 저장소는 실행 전체를 다시 돌리는 API(`/rerun`)를 쓴다. 이 workflow가 쓰는 `rerun-failed-jobs`에서도 이벤트가 오는지와 봇이 4번째부터 돌린 기록은 보지 못했다. 이벤트가 오지 않으면 거기서 멈추고, 남은 실행은 손으로 다시 돌린다.
 - 이 workflow는 아직 실제로 돈 적이 없다. 기다리는 시간 10분은 데이터에서 얻은 값이 아니다.
+
+## CodeRabbit 설정
+
+[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고, 자동 리뷰를 켜고, push마다 다시 리뷰하지 않게 한다. 이 리뷰는 선택이다. 없거나 실패하거나 한도에 걸려도 병합을 막지 않고, `code-review`나 보안 리뷰를 대신하지 않는다. 에이전트는 요청하거나 기다리지 않고, 달린 지적만 판정해 `review-report`로 답한다. 판정하지 않은 지적은 병합을 막는다(POLICY §3). 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다.
+
+- 저장소 루트에 CodeRabbit 설정 파일이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.coderabbit.yaml .coderabbit.yaml`이 아무것도 출력하지 않아야 한다.
+- `.coderabbit.yaml`이 이미 있으면 `language` 줄, `reviews.auto_review`의 두 줄, `reviews.path_filters`의 세 줄을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 이 파일을 보지 않는다.
+- `.coderabbit.yml`이나 `.coderabbit.config.ts`가 있으면 넣지 않고 PR 본문에 적어 소유자에게 남긴다. YAML 파일이 있으면 CodeRabbit은 `.coderabbit.config.ts`를 무시한다([configuration-overview](https://docs.coderabbit.ai/guides/configuration-overview), 2026-11-16 확인).
+- 설정대로 돌지 않으면 CodeRabbit 웹의 조직 global override를 소유자가 본다. 그 값이 저장소 YAML보다 우선한다(같은 문서).
+
+## Gemini Code Assist 설정
+
+[.gemini/config.yaml](.gemini/config.yaml)은 Gemini Code Assist(GitHub 앱)가 PR이 열릴 때 리뷰·요약·도움말을 달지 않게 한다(`code_review.pull_request_opened`). 앱은 남겨 두고, 소유자가 원할 때 PR 댓글 `/gemini review`로 부른다. 근거 문서와 확인일은 파일 주석에 있다.
+
+- `.gemini/config.yaml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.gemini/config.yaml .gemini/config.yaml`이 아무것도 출력하지 않아야 한다.
+- 이미 있으면 `code_review.pull_request_opened`의 세 줄(`help`·`summary`·`code_review`를 `false`)과 `ignore_patterns`의 세 줄을 합친다. `check`는 이 파일을 보지 않는다.
 
 ## 조직 설정
 
