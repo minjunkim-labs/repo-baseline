@@ -3276,6 +3276,27 @@ class AutoCodeTests(unittest.TestCase):
         self.assertEqual((code, lowered.mutations), (1, []), out)
         self.assertIn("소유자 병합 등급이다", out)
 
+    def test_status_names_the_owner_when_enqueue_would_refuse_a_ready_pr(self):
+        def fork():
+            gh = self.gh()
+            gh.fork = True
+            return gh
+
+        def opted_out():  # the owner deleted the core standing line
+            gh = self.gh()
+            kept = [x for x in gh.base["AGENTS.md"].split(b"\n") if not x.startswith("- 상시 지시:".encode())]
+            for tree, sha in ((gh.base, BASE), (gh.head, HEAD)):
+                tree["AGENTS.md"] = gh.raw[("o/r", "AGENTS.md", sha)] = b"\n".join(kept)
+            return gh
+        for make in (fork, opted_out):
+            with self.subTest(make=make.__name__):
+                gh = make()
+                code, out = EnqueueTests.enqueue(self, gh)
+                self.assertEqual((code, gh.mutations), (1, []), out)
+                code, out = ReviewStatusTests.status(self, make())
+                self.assertEqual(code, 0, out)
+                self.assertIn("큐에 넣는 사람: 소유자", out)
+
     def test_a_grade_name_from_before_is_refused(self):
         for grade in ("문서", "쉬움", "일반", "어려움"):
             with self.subTest(grade=grade):

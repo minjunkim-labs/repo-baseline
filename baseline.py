@@ -1962,6 +1962,12 @@ def auto_code_on(agents):
                for line in (outside(agents) or b"").decode("utf-8", "replace").splitlines())
 
 
+def standing_on(agents):
+    """Does the repo let agents queue PRs at all? agents: the base AGENTS.md bytes, or None."""
+    return any(line.startswith(STANDING) and STANDING_COMMAND in line
+               for line in (agents or b"").decode("utf-8", "replace").splitlines())
+
+
 def not_auto_code(logic, files):
     """Why code that touches no sensitive file is still 소유자 병합 in a repo that opted in (POLICY §3). Empty: 자동 병합.
 
@@ -3363,6 +3369,7 @@ def cmd_review_status(args):
         if kind == "light" and reported != head:
             docs = docs_after_review(snap, reported)
         unready = auto_code_problems(snap, fields, body) if kind == "code" else []
+        by_owner = kind == "owner" or report["fork"] or not standing_on(snap.read(snap.base, "AGENTS.md"))  # enqueue refuses these
         moved = snap.moved()  # read again after the last call: a push during the reads above is caught too
         last = snap.pr
         if last["head"]["sha"] != head:
@@ -3444,7 +3451,7 @@ def cmd_review_status(args):
         print(f"알림: {note}")
     print("병합 준비: " + ("아니요" if left else "소유자 판단 대기" if owner else "예"))
     if not left and not owner:
-        print("큐에 넣는 사람: " + ("소유자(GitHub 화면)" if kind == "owner" else f"에이전트(`enqueue {number} {head}`)"))
+        print("큐에 넣는 사람: " + ("소유자(GitHub 화면)" if by_owner else f"에이전트(`enqueue {number} {head}`)"))
     for item in left:
         print(f"  - {show(item)}")
     if owner and not left:  # POLICY §3: the owner decides these, reads the diff and merges; the session reports this state
@@ -3505,8 +3512,7 @@ def enqueue_problems(repo, number, sha, remote):
     problems = [] if report["head"] == sha else [f"head가 {sha}가 아니라 {report['head']}다"]
     if report["fork"]:
         problems.append("fork PR이다")
-    agents = (snap.read(snap.base, "AGENTS.md") or b"").decode("utf-8", "replace").splitlines()
-    if not any(line.startswith(STANDING) and STANDING_COMMAND in line for line in agents):
+    if not standing_on(snap.read(snap.base, "AGENTS.md")):
         problems.append("base의 AGENTS.md에 상시 지시 줄이 없다")
     problems += account_problems(repo, report, snap.commits())
     fields = review_fields(pr["body"] or "")
