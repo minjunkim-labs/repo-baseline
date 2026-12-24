@@ -119,12 +119,12 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 - 포크 PR.
 - GitHub API가 오류를 내거나 응답이 온전하지 않을 때. 이때는 이 workflow의 실행이 실패로 끝난다.
 
-판정과 이유는 이 workflow 실행의 요약(job summary)과 로그에 남는다.
+판정과 이유는 이 workflow 실행의 요약(job summary)과 로그에 남는다. 두 번째 확인과 다시 돌리기 요청 사이에 새 push가 오는 일은 막지 못한다. 그때 새 커밋의 실행이 취소되었으면 손으로 다시 돌린다.
 
 복사하는 법은 아래와 같다.
 
 - 그대로 복사한다. `cmp <repo-baseline>/github/rerun-unacquired.yml .github/workflows/rerun-unacquired.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 어려움이고 소유자가 병합한다. `workflow_run`은 파일이 기본 브랜치에 있을 때만 돌므로 병합한 뒤부터 동작한다.
-- CI workflow의 `name:`이 `ci`나 `CI`가 아니면 `on.workflow_run.workflows`에 그 이름을 적는다. 다른 job의 실패 때문에만 실패하는 job의 이름이 `ci`가 아니면 `AGGREGATE_JOBS`에 그 이름을 적는다. 스스로 빌드나 테스트를 돌리는 job은 적지 않는다. 적으면 그 job의 진짜 실패를 가리지 못한다.
+- CI workflow의 `name:`이 `ci`나 `CI`가 아니면 `on.workflow_run.workflows`에 그 이름을 적는다. macOS job이 있는 다른 workflow도 다시 돌리려면 그 이름을 함께 적는다. 다른 job의 실패 때문에만 실패하는 job의 이름이 `ci`가 아니면 `AGGREGATE_JOBS`에 그 이름을 적는다. 스스로 빌드나 테스트를 돌리는 job은 적지 않는다. 적으면 그 job의 진짜 실패를 가리지 못한다.
 - 고친 사본은 `upgrade`가 그대로 두고 이름만 출력한다. 새 판은 손으로 맞춘다.
 - `WAIT_SECONDS`를 늘리면 `timeout-minutes`도 그보다 길게 둔다.
 
