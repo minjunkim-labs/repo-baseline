@@ -3284,7 +3284,7 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
                 # the merge-queue-dequeued workflow's notice (the marker is the whole first line) holds no finding
                 continue
             if path == "issues" and bot_notice(c):
-                continue  # "review skipped", "rate limit": the bot says it did not review, so there is nothing to judge
+                continue  # "review skipped", "rate limit", "review finished": the bot's status, so there is nothing to judge
             # shortcut: a finding added only by editing a bot's old comment (by the bot, or by a person with
             # write access) goes unseen, e.g. a pre-merge check turning red; count those edits if that happens.
             items.append((c["created_at"] if is_bot(c.get("user")) else max(c["created_at"], c.get("updated_at") or ""), c))
@@ -3292,15 +3292,21 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
 
 
 HAND_WRITTEN = "(Review 칸은 손으로 쓰지 않고 `review-report`로 쓴다)"
-# A bot's own status notice (review skipped, rate limit) holds no finding. The first marker is read from a real
-# comment (2026-11-29); the second is from memory and not confirmed.
-BOT_NOTICE = re.compile(r"<!-- This is an auto-generated comment: (?P<why>skip review|rate limited) by coderabbit\.ai -->")
+# A bot's own status notice (review skipped, rate limit) and its answer to a review request (finished, skipped, not
+# completed) hold no finding. Both are read from real comments (2026-12-24). The answer must match as a whole: any other
+# text beside the one status line makes it a finding.
+BOT_NOTICE = re.compile(r"<!-- This is an auto-generated comment: (?:skip review|rate limited) by coderabbit\.ai -->")
+BOT_ANSWER = re.compile(
+    r"(?:<!-- coderabbit-ai-generated:v\d+ -->\s*)?<!-- This is an auto-generated reply by CodeRabbit -->\s*"
+    r"(?:Review skipped[^\n]{0,200}|<!-- CodeRabbit review command invocation: [^\n]*? -->\s*<details>\s*"
+    r"<summary>(?:✅ )?Action (?:performed|not completed)</summary>\s*<dl>\s*<dd>\s*(?:<br>\s*)?[^\n<>]{1,200}\n\s*"
+    r"(?:> Note: [^\n]*\n\s*)?</dd>\s*</dl>\s*</details>)\s*")
 
 
 def bot_notice(comment):
-    """Why a bot's status notice says it did not review ("skip review", "rate limited"), or None for any other comment."""
-    found = is_bot(comment.get("user")) and BOT_NOTICE.search(comment.get("body") or "")
-    return found.group("why") if found else None
+    """True when a bot's comment only says how its review went (skipped, rate limited, finished): nothing to judge."""
+    body = comment.get("body") or ""
+    return is_bot(comment.get("user")) and bool(BOT_NOTICE.search(body) or BOT_ANSWER.fullmatch(body))
 
 
 def open_review_threads(repo, number, comments=None, node=None):

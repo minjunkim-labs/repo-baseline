@@ -3146,9 +3146,22 @@ class EnqueueTests(unittest.TestCase):
             gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "user": bot, "created_at": late,
                                                          "body": f"<!-- This is an auto-generated comment: {marker} by coderabbit.ai -->\n> Review skipped"}]
             self.assertQueued(gh)
-        gh = self.gh()
-        gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "user": bot, "created_at": late, "body": "여기가 틀렸다"}]
-        self.assertRefused(gh, "판정하지 않은 외부 리뷰")
+        head = "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- This is an auto-generated reply by CodeRabbit -->\n"
+        action = (head + "<!-- CodeRabbit review command invocation: v1:0a1b -->\n<details>\n<summary>Action {}</summary>\n<dl>\n<dd>\n<br>\n\n{}\n\n"
+                  "> Note: CodeRabbit is an incremental review system.\n\n</dd>\n</dl>\n</details>")
+        for answer, queued in ((head + "Review skipped: 511 files exceed the limit of 100.", True),
+                               (action.format("performed", "Review finished."), True),
+                               (action.format("not completed", "Review rate limited. More included reviews will be available in 7 minutes."), True),
+                               (head + "Review skipped.\n\n여기가 틀렸다", False),  # a finding beside the status line
+                               (action.format("performed", "Review finished.") + "\n여기가 틀렸다", False),
+                               (head + "여기가 틀렸다", False), ("여기가 틀렸다", False)):
+            with self.subTest(answer=answer):
+                gh = self.gh()
+                gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "user": bot, "created_at": late, "body": answer}]
+                if queued:
+                    self.assertQueued(gh)
+                else:
+                    self.assertRefused(gh, "판정하지 않은 외부 리뷰")
         gh = self.gh()  # a person cannot hide a finding behind the marker
         gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "user": {"login": "someone"}, "created_at": late,
                                                      "body": "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n여기가 틀렸다"}]

@@ -10,7 +10,8 @@
 #   그 단계에 inheritance가 없으면 상속은 거기서 멈춘다. https://docs.coderabbit.ai/configuration/configuration-inheritance
 # 근거(2026-12-24 확인):
 # - reviews.auto_review.enabled: 기본값 true. false면 PR을 자동으로 리뷰하지 않는다. https://docs.coderabbit.ai/reference/configuration
-#   별이 10개 미만인 공개 저장소는 true여도 자동 리뷰를 받지 못한다(CodeRabbit이 PR에 단 안내 댓글).
+#   별이 10개 미만인 공개 저장소는 true여도 자동 리뷰를 받지 못한다. 문서에서 찾지 못했고 CodeRabbit이 PR에 단 댓글이 근거다.
+#   https://github.com/minjunkim-labs/repo-baseline/pull/486#issuecomment-8029110719
 #   그래서 끄고, PR을 연 세션이 PR마다 한 번 댓글 `@coderabbitai review`로 요청한다(POLICY §3).
 #   이 명령은 자동 리뷰를 꺼도 동작한다. https://docs.coderabbit.ai/reference/review-commands
 # 근거(2026-11-29 확인):
