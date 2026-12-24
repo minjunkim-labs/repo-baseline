@@ -1,1 +1,0 @@
-- `github/rerun-unacquired.yml`을 더했다. 서버를 못 받아 끝난 CI job만 최대 6번째 시도까지 자동으로 다시 돌린다. macOS job이 있는 저장소는 `.github/workflows/rerun-unacquired.yml`로 복사하고, CI workflow의 `name:`이나 결과를 모으는 job의 이름이 `ci`가 아니면 파일의 `workflows:`와 `AGGREGATE_JOBS`를 고친다. 권한이 늘어 소유자 병합이다([github/README.md](../github/README.md) 「서버를 못 받은 job 다시 돌리기」).

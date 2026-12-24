@@ -24,7 +24,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-VERSION = "2.14.1"
+VERSION = "2.15.0"
 START, END = b"<!-- baseline:start -->\n", b"<!-- baseline:end -->\n"
 ENV_IGNORE = (".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12")  # the v1 core gitignore had the same
 ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
@@ -105,7 +105,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "e6792d4259ffe934c01453a8ff96faf8069e401f84d320338c33cb22dcd193a2"},
+    "AGENTS.md": {"block_sha256": "cfdb408e1040c8bb7a534c0d677d606655de5e8ec9c7e1f04c15b06290a84c36"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "8315bca503bb24a81e8d6a3cf68cf5977c41898b04c6ab6ff07352d9c2a6a662"},
     ".github/pull_request_template.md": {"sha256": "cddc144a2122f56e0745789dbc9ea27a3bbcb8b6b88f71962dd33dd27694c6c8"},
