@@ -107,8 +107,8 @@ MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
     "AGENTS.md": {"block_sha256": "e6792d4259ffe934c01453a8ff96faf8069e401f84d320338c33cb22dcd193a2"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "8aec903781a74e6378997c9de62393c062010464d3051d5ffc4ca79c22ddea5c"},
-    ".github/pull_request_template.md": {"sha256": "9801c3dfffb37edf033db6cbbd1a7263fea85186db0be4141226534abdba14c9"},
+    "REVIEW.md": {"block_sha256": "8315bca503bb24a81e8d6a3cf68cf5977c41898b04c6ab6ff07352d9c2a6a662"},
+    ".github/pull_request_template.md": {"sha256": "cddc144a2122f56e0745789dbc9ea27a3bbcb8b6b88f71962dd33dd27694c6c8"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "b55887484f0a98c52cf45b9ae63717401ae3d9252a00ecd71ac399445c5520a7"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -1003,13 +1003,15 @@ PASSED = {"success", "neutral", "skipped"}
 PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest("
             "number:$number){id body createdAt userContentEdits(last:100){nodes{editedAt editor{__typename}}} "
             "reviewThreads(first:100){totalCount nodes{id isResolved comments(first:100){nodes{databaseId}}}}}}}")
-REPORT_FIELDS = ("구현:", "리뷰:", "리뷰한 head:", "검토 범위:", "등급:", "버린 지적:", "남은 지적:", "재리뷰 예외:")
+REPORT_FIELDS = ("구현:", "리뷰:", "리뷰한 head:", "검토 범위:", "보안 리뷰:", "등급:", "버린 지적:", "남은 지적:", "재리뷰 예외:")
 SHOWN_FIELDS = ("등급:", "버린 지적:", "남은 지적:")  # review-report shows these and folds the others into this block. section()
 # drops the two wrapper lines, so every parser reads a folded section and an older unfolded one alike.
 REVIEW_FOLD = ("<details><summary>리뷰 기록</summary>", "</details>")
 # POLICY §5: a commit after the reviewed head of an owner-merge PR that is not re-reviewed (docs only, or a reported finding fixed
 # as written) is recorded as one `재리뷰 예외: <sha> <까닭>` line in the Review section, by `review-report --exception`.
+# The same lines cover the commits after the head the security review saw.
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
+SECURITY_RE = re.compile(r"([0-9a-f]{40})`? · (?:없음|지적 [1-9][0-9]*개)")  # 「보안 리뷰」 of an owner-merge PR (POLICY §3)
 SCOPE_RE = re.compile(r"(\d+)/(\d+)(?: \(건너뜀: (.+)\))?")
 # Binary or generated files: a light PR may be made of them (POLICY §3), and 「검토 범위」 may skip a whole extension at once
 # (`*.png 25개`, `*.png.import 25개`). An allow list, so an extension that can hold logic is read file by file. svg is XML a
@@ -3107,12 +3109,12 @@ def gh_graphql(query, token=None, **fields):
 
 
 def review_fields(body):
-    """The `## Review` fields enqueue reads, each from exactly one `name: value` line.
+    """The `## Review` fields enqueue and review-status read, each from exactly one `name: value` line.
 
     None: no line, or one line left blank as the PR template has it. "": two lines, so neither is read."""
     lines = section(body.encode("utf-8"), "Review")
     fields = {}
-    for name in ("리뷰한 head", "등급", "남은 지적"):
+    for name in ("리뷰한 head", "보안 리뷰", "등급", "남은 지적"):
         at = [i for i, line in enumerate(lines) if line.startswith(f"{name}:")]
         if len(at) != 1:
             fields[name] = None if not at else ""
@@ -3342,6 +3344,25 @@ def auto_code_problems(snap, fields, body):
     return why
 
 
+def security_problem(snap, fields, body, same):
+    """Why the 「보안 리뷰」 of an owner-merge PR does not stand at head (POLICY §3), or None. The head it saw counts as the
+    reviewed head does (POLICY §5). same: a reviewed head whose own change is already known to equal head's, or None."""
+    match = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")
+    if not match:
+        return ("Review 칸의 「보안 리뷰」가 없거나 `<본 head의 40자 SHA> · 없음`·`<SHA> · 지적 <N>개` 꼴이 아니다. "
+                "prompts/review.md로 보안 리뷰를 한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
+    seen = match[1]
+    if seen in (snap.head, same) or snap.same_change(seen):
+        return None
+    commits, why = snap.compare(seen)
+    if why:
+        return f"「보안 리뷰」가 본 {seen[:7]} 뒤의 커밋을 확인하지 못했다. 지금 head로 보안 리뷰를 다시 한다"
+    named = excepted(commits, exception_reasons(section(body.encode("utf-8"), "Review")))
+    missing = [sha[:7] for sha in commits if sha not in named]
+    return (f"「보안 리뷰」가 본 {seen[:7]} 뒤 커밋의 `재리뷰 예외:` 줄이 Review 칸에 없다: " + ", ".join(missing)
+            + ". POLICY §5의 재리뷰 예외이면 `review-report <PR> --exception <SHA>=<까닭>`으로 쓰고, 아니면 보안 리뷰를 다시 한다") if missing else None
+
+
 def cmd_review_status(args):
     """Read only: what is left before the PR can be called ready to merge (POLICY §3). 0 when nothing is left."""
     try:
@@ -3369,6 +3390,8 @@ def cmd_review_status(args):
         if kind == "light" and reported != head:
             docs = docs_after_review(snap, reported)
         unready = auto_code_problems(snap, fields, body) if kind == "code" else []
+        if kind == "owner":
+            unready += [problem for problem in [security_problem(snap, fields, body, same)] if problem]
         by_owner = kind == "owner" or report["fork"] or not standing_on(snap.read(snap.base, "AGENTS.md"))  # enqueue refuses these
         moved = snap.moved()  # read again after the last call: a push during the reads above is caught too
         last = snap.pr
@@ -3899,11 +3922,17 @@ def exception_problems(snap, text, given, kind):
     given: {SHA as typed: reason}. kind: pr_kind's, as review-status reads it."""
     if kind != "owner":
         return ["재리뷰 예외는 소유자 병합 PR만 쓴다. 자동 병합 PR은 새 head를 다시 리뷰한다(POLICY §5)"], {}
-    reported = review_fields("## Review\n" + text)["리뷰한 head"]
-    commits, why = snap.compare(reported)
-    if why:
-        return [why], {}
-    if snap.same_change(reported):
+    fields = review_fields("## Review\n" + text)
+    reported, security = fields["리뷰한 head"], SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")
+    seen = {reported} | ({security[1]} if security else set())  # the lines cover the commits after either review
+    commits = []
+    for start in sorted(seen - {snap.head}, key=lambda sha: sha != reported) or [reported]:
+        later, why = snap.compare(start)
+        if why:
+            return [why if start == reported else f"「보안 리뷰」가 본 {start[:7]} 뒤의 커밋을 확인하지 못했다. 지금 head로 보안 리뷰를 다시 한다"], {}
+        if not snap.same_change(start):
+            commits += [sha for sha in later if sha not in commits]
+    if not commits:
         return ["리뷰한 head 뒤 PR 자신의 변경(diff 줄)이 같아 재리뷰 예외가 필요 없다. review-status가 지금 head를 리뷰한 것으로 본다"], {}
     problems, resolved = [], {}
     for typed, reason in given.items():
@@ -5789,7 +5818,7 @@ def main(argv=None):
     report_parser.add_argument("--file", help="Review 칸의 줄(「리뷰한 head:」「등급:」「남은 지적:」 등). -면 stdin에서 읽는다. "
                                "에이전트는 `git rev-parse --git-path baseline-review.md`가 가리키는 파일을 준다(POLICY §5)")
     report_parser.add_argument("--exception", action="append", default=[], metavar="SHA=까닭",
-                               help="소유자 병합 PR의 리뷰한 head 뒤 커밋과 다시 리뷰하지 않는 까닭(POLICY §5, 여러 번). "
+                               help="소유자 병합 PR의 리뷰한 head나 보안 리뷰가 본 head 뒤 커밋과 다시 리뷰하지 않는 까닭(POLICY §5, 여러 번). "
                                     "이미 쓴 칸은 두고 `재리뷰 예외:` 줄만 더한다. --file과 함께 쓰지 않는다")
     report_parser.add_argument("--owner-decision", action="store_true",
                                help="소유자 병합 PR만: 이미 쓴 칸은 두고 「남은 지적」의 `[Spec|Standards] P1:` 항목을 모두 "

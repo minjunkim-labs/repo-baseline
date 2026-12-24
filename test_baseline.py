@@ -1143,7 +1143,7 @@ class SourceTests(unittest.TestCase):
     def test_pr_template_has_the_review_fields_the_report_tools_read(self):
         text = (ROOT / "core/.github/pull_request_template.md").read_text(encoding="utf-8")
         review = text.split("## Review\n", 1)[1].splitlines()
-        for field in ("리뷰한 head:", "검토 범위:", "등급:", "남은 지적:"):
+        for field in ("리뷰한 head:", "검토 범위:", "보안 리뷰:", "등급:", "남은 지적:"):
             self.assertEqual([line for line in review if line.startswith(field)], [field], field)
 
 
@@ -3268,7 +3268,8 @@ class AutoCodeTests(unittest.TestCase):
         code, out = EnqueueTests.enqueue(self, raised)
         self.assertEqual((code, raised.mutations), (1, []), out)
         self.assertIn("소유자 병합 등급이다", out)
-        code, out = ReviewStatusTests.status(self, self.gh(grade="소유자 병합"))
+        raised.body = raised.body.replace("등급: 소유자", f"보안 리뷰: {HEAD} · 없음\n등급: 소유자")
+        code, out = ReviewStatusTests.status(self, raised)
         self.assertEqual(code, 0, out)
         self.assertIn("큐에 넣는 사람: 소유자", out)
         lowered = self.gh(on=False)  # the report says 자동 병합 but the paths say 소유자 병합
@@ -3307,6 +3308,8 @@ class ReviewStatusTests(unittest.TestCase):
     def gh(self, reviewed=HEAD, changes=None, grade="자동 병합", left="없음"):
         tree = core_tree()
         body = REPORT.format(head=reviewed, grade=grade, left=left) if grade else DOC_BODY
+        if grade == "소유자 병합":
+            body = body.replace("등급: 소유자", f"보안 리뷰: {reviewed} · 없음\n등급: 소유자")
         gh = EnqueueGitHub(tree, dict(tree, **(changes or {"assets/app.png.import": b"x\n"})), body=body)
         gh.threads = [{"id": "T1", "isResolved": False, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}},
                       {"id": "T2", "isResolved": True, "comments": {"nodes": [{"databaseId": 6}]}}]
@@ -3576,6 +3579,48 @@ class ReviewStatusTests(unittest.TestCase):
     def hard(self, **kwargs):
         return self.resolved(self.gh(changes=dict(self.HARD, **kwargs.pop("more", {})), grade="소유자 병합", **kwargs))
 
+    def test_an_owner_pr_needs_a_security_review_in_its_form(self):
+        line = f"보안 리뷰: {HEAD} · 없음\n"
+        for value, ready in ((line, True), (f"보안 리뷰: {HEAD} · 지적 2개\n", True), (f"보안 리뷰: `{HEAD}` · 없음\n", True),
+                             ("", False), ("보안 리뷰:\n", False), (line + line, False), ("보안 리뷰: 없음\n", False),
+                             (f"보안 리뷰: {HEAD[:7]} · 없음\n", False), (f"보안 리뷰: {HEAD} · 지적 0개\n", False),
+                             (f"보안 리뷰: {HEAD} · 리뷰 미완\n", False)):
+            gh = self.hard()
+            self.assertIn(line, gh.body)
+            gh.body = gh.body.replace(line, value)
+            code, out = self.status(gh)
+            self.assertEqual(code, 0 if ready else 1, (value, out))
+            self.assertIn("병합 준비: 예" if ready else "「보안 리뷰」가 없거나", out)
+        code, out = self.status(self.resolved(self.gh()))  # an auto-merge PR has no such field
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("보안 리뷰", out)
+
+    def test_a_security_review_of_an_earlier_head_needs_the_re_review_exception(self):
+        seen = "9" * 40  # the code review saw head, the security review the commit before the fix
+        for left, ready in (("없음", True), ("\n- [Spec] P1: 틀렸다", False)):  # the lines do not relax a P1 found at head
+            gh = self.hard(left=left)
+            gh.body = gh.body.replace(f"보안 리뷰: {HEAD} · 없음", f"보안 리뷰: {seen} · 지적 1개")
+            gh.extra[f"repos/o/r/compare/{seen}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
+            code, out = self.status(gh)
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"「보안 리뷰」가 본 {seen[:7]} 뒤 커밋의 `재리뷰 예외:` 줄이 Review 칸에 없다: {HEAD[:7]}", out)
+            code, out = ReviewReportTests.exception(self, gh, "--exception", f"{HEAD[:7]}=보안 지적을 그대로 고쳤다")
+            self.assertEqual(code, 0, out)
+            fold = gh.body.split("<details>")[1].split("</details>")[0]
+            self.assertIn(f"보안 리뷰: {seen} · 지적 1개\n", fold)
+            code, out = self.status(gh)
+            self.assertEqual(code, 0 if ready else 1, out)
+            self.assertNotIn("「보안 리뷰」가", out)
+            if not ready:
+                code, out = ReviewReportTests.exception(self, gh, "--owner-decision")
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"보안 리뷰: {seen} · 지적 1개\n", gh.body.split("<details>")[1].split("</details>")[0])
+                self.assertIn("병합 준비: 소유자 판단 대기", self.status(gh)[1])
+        gh.extra[f"repos/o/r/compare/{seen}...{HEAD}"] = {"status": "diverged"}
+        code, out = self.status(gh)
+        self.assertIn("보안 리뷰를 다시 한다", out)
+        self.assertIn("병합 준비: 아니요", out)
+
     def test_a_person_s_change_request_closed_merged_and_draft_prs_are_not_ready(self):
         gh = self.resolved(self.gh())
         gh.extra["repos/o/r/pulls/7/reviews"] = [{"id": 1, "user": {"login": "owner"}, "state": "CHANGES_REQUESTED",
@@ -3731,7 +3776,7 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn("\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: \n- [Spec] P2: 이름\n\n## Summary by CodeRabbit", folded)
         for body in (old, folded):
             lines = b.section(body.encode(), "Review")
-            self.assertEqual(b.review_fields(body), {"리뷰한 head": HEAD, "등급": "소유자 병합", "남은 지적": " (목록이 이어진다)"})
+            self.assertEqual(b.review_fields(body), {"리뷰한 head": HEAD, "보안 리뷰": None, "등급": "소유자 병합", "남은 지적": " (목록이 이어진다)"})
             self.assertEqual(b.findings_block(body), (False, ["[Spec] P2: 이름"]))
             self.assertEqual(b.exception_reasons(lines), {HEAD[:7]: "문서만 고쳤다"})
             self.assertEqual(b.report_problems("\n\n".join(b.review_parts(body)[1]), HEAD), [])
@@ -3745,7 +3790,8 @@ class ReviewStatusTests(unittest.TestCase):
             old = REPORT.format(head=HEAD, grade="자동 병합", left=left)
             body = b.replace_review(old, b.fold_review("\n\n".join(b.review_parts(old)[1])))
             self.assertIn(b.REVIEW_FOLD[0], body)
-            self.assertEqual(main.review_fields(body), b.review_fields(body))
+            old_fields = main.review_fields(body)  # a newer parser may read more fields
+            self.assertEqual(old_fields, {name: b.review_fields(body)[name] for name in old_fields})
             self.assertEqual(main.findings_block(body), (False, items), body)
 
     def test_a_field_with_leading_spaces_stays_visible(self):

@@ -42,7 +42,7 @@
   4. 병합 뒤 태그가 나오지 않으면 Actions에서 `release-tag`를 `workflow_dispatch`로 돌린다. 릴리스 노트가 그 commit에 없어 실패했으면 노트와 `VERSION`을 함께 올린 새 릴리스 PR로 고친다.
 - 릴리스 노트 누락으로 태그 생성에 실패하면 위 절차대로 복구 PR을 연다. 새 변경을 배포하는 릴리스 PR은 `changelog.d`에 소비 레포가 손으로 할 일이 있는 항목이나 `upgrade`가 쓰는 파일을 바꾸는 항목이 있을 때만 연다. 어느 조건에도 해당하지 않는 항목만 쌓였으면 다음 릴리스에 함께 낸다.
 - 같은 사실을 README, `docs/start.md`, `prompts/setup.md`에 적었으면 함께 고친다.
-- 리뷰는 `origin/main` 판의 `REVIEW.md`·`.baseline/baseline.py`로 하고, 보안 리뷰는 `origin/main` 판의 `prompts/review.md`로 한다.
+- 리뷰의 `REVIEW.md`·`.baseline/baseline.py`는 `origin/main` 판을 쓰고, `POLICY.md`·`prompts/review.md`는 `.baseline/baseline.json`에 적힌 판의 태그에서 읽는다.
 - 에이전트 도구의 문서를 근거로 쓰면 공식 문서 링크와 확인일을 적는다. 코어에 특정 도구·모델 이름을 넣지 않는다. 단 `skills/skills.lock.json`이 고정한 upstream 사본은 예외다.
 - 저장소 설정을 서버에 적용하지 않는다(`baseline.py github apply`는 소유자가 실행한다).
 
