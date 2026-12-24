@@ -94,15 +94,15 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual((ROOT / rel).read_bytes(), at_tag("core/" + rel), rel)
 
     def test_own_bot_configs_are_the_templates(self):
-        for name, lines in {
-            ".coderabbit.yaml": '\nlanguage: "ko-KR"\n|\ninheritance: true\n|\n  auto_review:\n    enabled: true\n    auto_incremental_review: false\n',
-            ".gemini/config.yaml": "\n  pull_request_opened:\n    help: false\n    summary: false\n    code_review: false\n",
+        for name, blocks in {
+            ".coderabbit.yaml": ('\nlanguage: "ko-KR"\n', "\ninheritance: true\n", "\n  auto_review:\n    enabled: false\n"),
+            ".gemini/config.yaml": ("\n  pull_request_opened:\n    help: false\n    summary: false\n    code_review: false\n",),
         }.items():
             template = (ROOT / "github" / name).read_text(encoding="utf-8")
             with self.subTest(config=name):
                 self.assertEqual((ROOT / name).read_text(encoding="utf-8"), template)
-                for line in lines.split("|"):
-                    self.assertIn(line, template)
+                for block in blocks:
+                    self.assertIn(block, template)
 
     def test_own_workflows_are_the_templates(self):
         import baseline
