@@ -84,3 +84,4 @@
 
 리뷰가 놓친 버그나 반복된 오탐은 사용자가 승인한 것만 한 줄씩 더한다.
 
+- 2026-12-25 workflow의 `permissions:`나 토큰을 바꾼 PR은 그 권한을 쓰는 호출을 실제 runner에서 돌린 결과가 Evidence에 있어야 한다. 병합 전에 돌 수 없는 workflow(예: `issue_comment`)는 시험 저장소에서 같은 권한으로 돌린 결과면 된다. 문서와 코드만 대조했으면 P1이다. (적용: `.github/workflows/**`, `github/*.yml`, 출처: https://github.com/minjunkim-labs/repo-baseline/pull/486)

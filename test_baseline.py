@@ -147,6 +147,15 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(b.body_problems(numbered, {"reasons": []}), [])
         empty = "## Summary\n완료 기준:\nCloses #\n\n## Evidence\n실행 확인:\n"
         self.assertEqual(len(b.body_problems(empty, {"reasons": []})), 2)
+        # `gh` prints a hint on stderr when it reads a PR: a session that read both streams wrote it back into the body (#471, #484, #487, #491)
+        hint = ("hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:\n"
+                "    gh event listen --resource https://github.com/o/r/pull/1\n")
+        for body in (hint + listed, listed + hint, (hint + listed).replace("\n", "\r\n")):
+            problems = b.body_problems(body, {"reasons": []})
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("gh pr view <PR> --json body --jq .body 2>/dev/null", problems[0])
+        for text in ("`hint: …` 줄을 막는다\n", "hint: 사람이 쓴 한 줄\n"):  # a body that only talks about it
+            self.assertEqual(b.body_problems(listed + text, {"reasons": []}), [])
         # only the managed hook's pin changes
         own = b'"args": ["-I", "hooks/my_allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"]'
         self.assertEqual(b.pin_settings(own, "2" * 64), own)

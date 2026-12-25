@@ -17,7 +17,7 @@ Matt Pocock 스킬이 뼈대이고, pstack은 Matt가 비우는 칸에만 쓴다
 | 검증 | 바뀐 동작을 직접 돌려 보고 Evidence 「실행 확인」에 쓴다(POLICY §2). 돌리는 법이 까다로운 앱(화면·게임 등)은 그 절차를 pstack `create-verification-skill`(사람)로 프로젝트 스킬에 남긴다. 검증 절차가 바뀌면 pstack `maintain-verification-skill`(사람)로 그 프로젝트 스킬을 고친다 | |
 | 리뷰 | 구현 세션이 부른 `code-review`가 새 컨텍스트의 하위 에이전트 둘로 Spec과 Standards를 본다. 기준 문서로 `REVIEW.md`를 준다. PR을 연 뒤 결과를 `review-report`로 쓰고, 소유자 병합 PR은 새 컨텍스트에서 `prompts/review.md`로 보안 리뷰를 한 번 더 한다(POLICY §3). pstack `blast-radius`(사람, 영향 범위)·`interrogate`(사람, 보안 관점)는 소유자가 원할 때만 | |
 | PR 본문 | 칸은 PR 템플릿이 정한다. Matt `pr`은 글쓰기 지침으로만 쓴다 | pstack `ketchup`·`show-me-your-work` |
-| 회고 | `prompts/retro.md`. pstack `correct`는 소유자가 원할 때 쓴다 | |
+| 회고 | 세션 하나는 `/retro`. 같은 지적이나 되돌림이 여러 PR에 쌓였으면 `/retro`에 `prompts/retro.md`를 함께 준다. pstack `correct`는 소유자가 원할 때 쓴다 | |
 
 pstack 스킬에 적힌 Cursor 경로는 다른 도구에서 바꿔 읽는다. `create-verification-skill`이 만드는 `.cursor/skills/verify-<app>/`는 `.claude/skills/verify-<app>/`에 두고, 그 `SKILL.md` 경로를 프로젝트 `AGENTS.md` 길잡이 표에 한 줄로 적는다(`.agents/skills/`만 읽는 도구도 찾게). 이 스킬은 프로젝트만의 스킬이다. `arena`가 읽는 `~/.cursor/rules/pstack-models.mdc`가 없으면 스킬에 적힌 기본값을 쓴다.
 

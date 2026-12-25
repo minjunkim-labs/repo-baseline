@@ -3,8 +3,10 @@ name: ci
 on:
   pull_request:
   # The merge queue tests the queued result here; without it a queued PR never merges.
-  # No push on main: the merge queue already tested the commit that main gets.
   merge_group:
+  # Pull request and queue runs skip macOS, so this is the only automatic macOS run.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -24,8 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The merge queue skips macOS: hosted macOS arm64 runners were out of capacity and cancelled queued runs.
-        os: ${{ github.event_name == 'merge_group' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04","macos-15"]') }}
+        # Pull request and queue runs skip macOS: hosted macOS arm64 runners run short, and jobs that got none were
+        # cancelled. A failure that only macOS shows appears on main after the merge.
+        os: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04","macos-26"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15  # about twice the slowest leg (macOS unit tests)
     steps:
@@ -86,11 +89,11 @@ jobs:
           CORE: ${{ needs.test-core.result }}
           SELF: ${{ needs.self.result }}
         run: test "$CORE" = success && test "$SELF" = success
-      - if: ${{ github.event_name != 'merge_group' }}  # no macOS result in the merge queue
+      - if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}  # those runs have no macOS result
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: init-sha256-*
           merge-multiple: true
       - name: compare init output across OSes
-        if: ${{ github.event_name != 'merge_group' }}  # no macOS result in the merge queue
-        run: cmp init-sha256-ubuntu-24.04.txt init-sha256-macos-15.txt
+        if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}  # those runs have no macOS result
+        run: cmp init-sha256-ubuntu-24.04.txt init-sha256-macos-26.txt
