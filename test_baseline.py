@@ -4593,8 +4593,9 @@ class ReviewReportTests(unittest.TestCase):
         gh.extra["repos/o/r/pulls/7/comments"] = [dict(old, id=5), dict(old, id=9, in_reply_to_id=5)]
         return gh
 
-    def recorded(self, gh, text, *extra, agents=(), session="s-1"):
-        """report() inside a Claude Code session whose subagents left these (prompt, model, effort, stop reason) records."""
+    def recorded(self, gh, text, *extra, agents=(), forked=(), session="s-1"):
+        """report() inside a Claude Code session whose subagents left these (prompt, model, effort, stop reason) records.
+        forked: the indexes of the forks. The first row of their record is as Claude Code 2.1.358 writes it."""
         from unittest import mock
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home, "projects", "-repo", "s-1", "subagents")
@@ -4604,17 +4605,19 @@ class ReviewReportTests(unittest.TestCase):
                         {"type": "user", "message": {"content": [{"type": "tool_result", "content": f"git log: {HEAD}"}]}},
                         {"type": "assistant", "effort": effort, "message": {"model": model, "stop_reason": stop, "content": [
                             {"type": "tool_use", "id": "h", "name": "SubagentHandback"}]}}, *after]
+                if i in forked:
+                    rows[0] = {"type": "fork-context-ref", "agentId": str(i), "parentSessionId": "s-1", "contextLength": 81}
                 (folder / f"agent-{i}.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\nnot json\n", encoding="utf-8")
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": home, "CLAUDE_CODE_SESSION_ID": session}):
                 return self.report(gh, text, *extra, no_record=None)
 
-    REVIEW = (f"review {HEAD}", "model-a", "high", "end_turn")
+    REVIEW = (f"review\n코드 리뷰: {HEAD}", "model-a", "high", "end_turn")
     SECURITY = (f"prompts/review.md\n보안 리뷰: {HEAD}", "model-b", "high", "end_turn")
 
     def test_the_review_line_comes_from_the_run_record_of_the_subagent_told_to_review_the_head(self):
         gh = self.gh()
         code, out = self.recorded(gh, self.SECTION.format(head=HEAD, left="없음"),
-                                  agents=[self.REVIEW, ("review " + "1" * 40, "model-c", "low", "end_turn")])
+                                  agents=[self.REVIEW, ("코드 리뷰: " + "1" * 40, "model-c", "low", "end_turn")])
         self.assertEqual(code, 0, out)
         self.assertIn("\n리뷰: Claude Code · model-a · high (실행 기록 1개)\n", gh.body)
         self.assertNotIn("도구 · 모델 · 보통", gh.body)
@@ -4690,7 +4693,7 @@ class ReviewReportTests(unittest.TestCase):
     def test_the_other_tools_are_held_to_the_same_two_reviews(self):
         text = self.SECTION.format(head=HEAD, left="없음")
         owner = text.replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
-        plain = (f"review {HEAD}", f"보안 리뷰: {HEAD}", "implement it")
+        plain = (f"코드 리뷰: {HEAD}", f"보안 리뷰: {HEAD}", f"fix the bug on {HEAD}")
         for tool, line, (review, security, other) in (
                 ("codex", "Codex · gpt-x · high", ((f"review_{HEAD}_spec", False), (f"security_{HEAD}", False), ("worker", False))),
                 ("antigravity", "Antigravity · gemini-x-high · 확인 못 함", plain),
@@ -4831,6 +4834,24 @@ class ReviewReportTests(unittest.TestCase):
                                       agents=[(self.REVIEW[0], "model-a", "high", "tool_use", result)])
             self.assertEqual(code, want, out)
 
+    def test_only_a_prompt_with_the_code_review_line_is_a_code_review(self):
+        text = self.SECTION.format(head=HEAD, left="없음")
+        for prompt in (f"Run the game at {HEAD} and only report.", f"Fix the bug on {HEAD} and commit.", f"코드 리뷰: {HEAD[:7]}",
+                       f"코드 리뷰: {'1' * 40}\n{HEAD}", f"코드 리뷰: {HEAD}\n보안 리뷰: {HEAD}"):
+            gh = self.gh()
+            code, out = self.recorded(gh, text, agents=[(prompt, "model-a", "high", "end_turn")])
+            self.assertEqual((code, gh.body), (1, self.BODY), prompt + out)
+            self.assertIn(f"`코드 리뷰: {HEAD}`", out)  # the line to add
+        for form in ("- 코드 리뷰: {}", "`코드 리뷰: {}`", "**코드 리뷰:** {}.", "코드 리뷰: {}\r\n끝"):
+            code, out = self.recorded(self.gh(), text, agents=[(form.format(HEAD), "model-a", "high", "end_turn")])
+            self.assertEqual(code, 0, form + out)
+
+    def test_a_claude_fork_has_the_conversation_and_is_not_a_review(self):
+        owner = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
+        for forked, want in (((), 0), ((0,), 1), ((1,), 1)):
+            code, out = self.recorded(self.gh({"app.py": b"x\n"}), owner, agents=[self.REVIEW, self.SECURITY], forked=forked)
+            self.assertEqual(code, want, out)
+
     def test_the_security_line_may_be_a_list_item_or_quoted_whole(self):
         text = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
         for form in ("- 보안 리뷰: {}", "`보안 리뷰: {}`", "**보안 리뷰:** {}.", "보안 리뷰: {}\r\n끝"):
@@ -4847,10 +4868,10 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_a_quoted_review_section_does_not_make_a_security_review(self):
         text = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
-        quoted = (f"review {HEAD}\n보안 리뷰: {HEAD} · 없음", "model-a", "high", "end_turn")
+        quoted = (f"코드 리뷰: {HEAD}\n보안 리뷰: {HEAD} · 없음", "model-a", "high", "end_turn")
         code, out = self.recorded(self.gh({"app.py": b"x\n"}), text, agents=[quoted, quoted])
         self.assertEqual(code, 1, out)
-        self.assertNotIn("「리뷰한 head」", out)  # the quote does not hide the code review either
+        self.assertNotIn(f"`코드 리뷰: {HEAD}`", out)  # the quote does not hide the code review either
 
     def test_the_two_code_review_subagents_do_not_stand_in_for_the_security_review(self):
         owner = {"app.py": b"x\n"}

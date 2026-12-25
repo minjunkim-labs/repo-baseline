@@ -105,7 +105,7 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "a0d5f4e8a7335519355d4de22ef3c28566a73d5c125bc0ed239dedb23c6a7a3b"},
+    "AGENTS.md": {"block_sha256": "4b0cd2eb7a2e41a1ea8d773edfcc40a2fc9c65cef53efbd6862c2b480d8dc015"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "87b2ea3f7b186f14c1ec8742ab7ba1121cc567ebb4f6083f2c62842d32abf5e1"},
     ".github/pull_request_template.md": {"sha256": "dd085ab0bccf989f7c649e0a9187c8a0c1b02c743fb8c5ee819d258765659660"},
@@ -4022,14 +4022,16 @@ def claude_runs(session):
     """[(first prompt, {used_line()})] of the subagents this Claude Code session started and that finished, from
     projects/<project>/<session>/subagents/agent-<id>.jsonl (https://code.claude.com/docs/en/sub-agents, 2026-12-25).
     The fields inside are not documented: a record that does not read as expected is left out, so a format change ends in
-    a refusal, not in a pass."""
+    a refusal, not in a pass. A fork has the conversation of the session that wrote the code (POLICY §3). It is told apart only
+    by its `fork-context-ref` row (seen in the records of 2.1.358, 2026-12-25): if a later version drops that row, a fork counts."""
     root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     runs = []
     for path in sorted(root.glob(f"projects/*/{session}/subagents/**/agent-*.jsonl")):
-        prompt, used, done, handback = None, set(), False, set()
+        prompt, used, done, handback, forked = None, set(), False, set(), False
         for row in json_rows(path):
             try:
                 kind = row["type"]
+                forked = forked or kind == "fork-context-ref"
                 done = done and kind != "assistant"  # before the rest, so a turn that cannot be read is not finished
                 message = row["message"]
                 content = message["content"]
@@ -4047,15 +4049,15 @@ def claude_runs(session):
                 continue
             if model != "<synthetic>":  # the tool's own message
                 used.add(used_line("Claude Code", model, row.get("effort")))
-        if prompt and used and done:
+        if prompt and used and done and not forked:
             runs.append((prompt, used))
     return runs
 
 
 def codex_runs(session):
     """As claude_runs(), from sessions/**/rollout-*.jsonl. The prompt is stored encrypted, so the subagent's name stands in for
-    it: `review_<SHA>`, or `security_<SHA>` for the `보안 리뷰: <SHA>` line, and any `_suffix`. The name takes a-z, 0-9 and _
-    (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/agent_path.rs, 2026-12-25). Old records are
+    it: `review_<SHA>` for the `코드 리뷰: <SHA>` line, `security_<SHA>` for `보안 리뷰: <SHA>`, and any `_suffix`.
+    The name takes a-z, 0-9 and _ (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/agent_path.rs, 2026-12-25). Old records are
     compressed (.jsonl.zst) and not read."""
     runs = []
     for path in sorted(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").glob("sessions/**/rollout-*.jsonl")):
@@ -4078,7 +4080,7 @@ def codex_runs(session):
             elif row.get("type") == "event_msg" and kind in ("task_started", "task_complete", "turn_aborted"):
                 done = kind == "task_complete" and bool(str(item.get("last_agent_message") or "").strip())
         if used and done:
-            runs.append((("보안 리뷰: " if name[1] == "security" else "") + name[2], used))
+            runs.append((("보안 리뷰: " if name[1] == "security" else "코드 리뷰: ") + name[2], used))
     return runs
 
 
@@ -4220,9 +4222,9 @@ def review_line(text, value):
 def match_review_runs(text, kind, no_record):
     """(the text with 「리뷰」 filled from the run records, why the report may not be written). kind: preflight's, not the report's.
 
-    The report needs a finished subagent of this session whose prompt named the reviewed head, and for an owner-merge PR
-    another whose prompt said `보안 리뷰: <SHA>`. That a review ran, not that it was right: the session could still forge
-    the files (POLICY §5)."""
+    The report needs a finished subagent of this session whose prompt said `코드 리뷰: <the reviewed head>`, and for an owner-merge
+    PR another whose prompt said `보안 리뷰: <SHA>`. A prompt that only names the SHA may be any other work on that commit.
+    That a review ran, not that it was right: the session could still forge the files (POLICY §5)."""
     if no_record:
         old = " / ".join(line[len("리뷰:"):].strip() for line in text.split("\n") if line.startswith("리뷰:"))
         old = re.sub(r" \(실행 기록 .*\)$", "", old) or "확인 못 함"  # a report read back from the PR
@@ -4232,24 +4234,25 @@ def match_review_runs(text, kind, no_record):
         return text, []  # docs need no review
     records = [run for name, read in RUN_RECORDS if re.fullmatch(r"[0-9A-Za-z_-]+", os.environ.get(name) or "")
                for run in read(os.environ[name])]
-    mark = re.compile(r"^[ \t*`-]*보안 리뷰:[ *`]*([0-9a-f]{40})[ \t\r*`.]*$", re.M)  # not a quoted Review line, which goes on
-    runs = [(mark.findall(prompt), prompt, used) for prompt, used in records]
+    code, secure = (re.compile(rf"^[ \t*`-]*{name}:[ *`]*([0-9a-f]{{40}})[ \t\r*`.]*$", re.M)  # not a quoted Review line, which goes on
+                    for name in ("코드 리뷰", "보안 리뷰"))
+    runs = [(code.findall(prompt), secure.findall(prompt), used) for prompt, used in records]
     seen, problems = [], []
     if SHA_RE.fullmatch(fields["리뷰한 head"] or ""):  # report_problems says so if not
-        found = [used for marked, prompt, used in runs if not marked and fields["리뷰한 head"] in prompt]
+        found = [used for coded, secured, used in runs if fields["리뷰한 head"] in coded and not secured]
         seen += found
         if not found:
-            problems.append(f"지시문에 「리뷰한 head」 {fields['리뷰한 head']}가 있는 끝난 리뷰 하위 에이전트가 이 세션에 없다")
+            problems.append(f"지시문에 `코드 리뷰: {fields['리뷰한 head']}` 줄이 있고 `보안 리뷰:` 줄은 없는 끝난 하위 에이전트가 이 세션에 없다")
     security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")  # review-status refuses an owner-merge PR without it
     if security and (kind == "owner" or fields["등급"] == OWNER):
-        found = [used for marked, _, used in runs if security[1] in marked]
+        found = [used for _, secured, used in runs if security[1] in secured]
         seen += found
         if not found:
             problems.append(f"지시문에 `보안 리뷰: {security[1]}` 줄이 있는 끝난 하위 에이전트가 이 세션에 없다")
     if problems:
         # Codex gives no prompt to read, so its subagent has to be told apart by name.
         name = " Codex에서는 이름을 `review_<40자 SHA>`, `security_<40자 SHA>`로 짓고(뒤에는 `_spec`처럼 `_`로 이어 붙인다) `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
-        return text, [f"{p}. 리뷰를 띄운다.{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
+        return text, [f"{p}. 지시문에 그 줄을 넣어 새 컨텍스트로 리뷰를 띄운다(구현 대화를 물려받는 fork에는 맡기지 않는다).{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
                       for p in problems]
     return (review_line(text, f"{', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []
 
