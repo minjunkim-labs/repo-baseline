@@ -4,7 +4,7 @@
 # any job failed for another reason, and it never changes a check result: the re-run jobs report their own.
 # It checks out nothing and runs no PR code. A workflow_run job has a write token, so event values reach the shell only
 # through env, and the head branch name (the PR author picks it) only as a gh field.
-# This file changes workflow permissions, so the PR that adds it is hard (POLICY §3) and the owner merges it.
+# This file changes workflow permissions, so the PR that adds it is merged by the owner (POLICY §3).
 # Docs checked 2026-12-24:
 # - https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
 #   (runs only when this file is on the default branch; can hold write tokens even if the first workflow could not; "You can't
@@ -26,10 +26,10 @@
 #   (https://docs.github.com/en/actions/concepts/security/github_token). Public records of another repository show that it does:
 #   https://github.com/laurentftech/ntfy-macos/actions/runs/51406319826 (attempt 2 started by github-actions[bot], completed
 #   2026-12-23T18:48:12Z) was followed by https://github.com/laurentftech/ntfy-macos/actions/runs/51410953975 (workflow_run,
-#   created 18:48:15Z); the two are matched by time. Run 51409101016 there got attempts 2 and 3 that way. That repository
-#   re-runs whole runs (POST .../rerun), so nothing shows the same for rerun-failed-jobs, and later attempts by the bot were
-#   not seen. If the event does not come, the re-runs just stop.
-# This workflow has not run yet. WAIT_SECONDS is a choice, not a value derived from data.
+#   created 18:48:15Z); the two are matched by time. That repository re-runs whole runs (POST .../rerun). With
+#   rerun-failed-jobs it comes too: https://github.com/minjunkim-labs/repo-baseline/actions/runs/51593537945 got attempts 2
+#   and 3 from this workflow (2026-12-24). A 4th attempt by the bot was not seen. If the event does not come, the re-runs just stop.
+# WAIT_SECONDS is a choice, not a value derived from data.
 name: rerun-unacquired
 
 on:
@@ -174,7 +174,8 @@ jobs:
                 | if . == $sha then "ok" else "이 커밋은 기본 브랜치의 head가 아니다" end'
             fi
 
-            # A re-run of an older run would cancel the newer one through the CI concurrency group.
+            # A newer run of the same commit makes this one useless. A push after this check is not seen here: github/ci.yml's
+            # concurrency lets no re-run cancel the newer commit's running run.
             read_api runs "repos/$REPO/actions/runs" -f head_sha="$HEAD_SHA" -f event="$EVENT" -f per_page=100 --paginate
             judge runs --argjson id "$RUN_ID" --slurpfile run "$work/run" '
               if length > 0 and all(.[]; (.total_count | type) == "number" and (.workflow_runs | type) == "array")

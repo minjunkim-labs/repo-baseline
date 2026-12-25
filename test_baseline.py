@@ -1358,7 +1358,7 @@ class PreflightTests(unittest.TestCase):
             "skills/tdd/SKILL.md": b"x\n",
             "notes/SKILL.md": b"x\n",
         }
-        for path, data in cases.items():  # not a doc: an agent reads it, so it is hard (POLICY §3 allow list)
+        for path, data in cases.items():  # not a doc: an agent reads it, so the owner merges it (POLICY §3 allow list)
             self.assertEqual(self.grade({path: data})[0], "owner", path)
 
     def test_managed_files_and_sensitive_paths_are_hard(self):
@@ -1413,7 +1413,7 @@ class PreflightTests(unittest.TestCase):
         listed = tree["REVIEW.md"].replace("- 아직 없음.\n\n## 코딩".encode(), "- `src/auth/**` 인증\n\n## 코딩".encode())
         base = dict(tree, **{"REVIEW.md": listed})
         self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=base)[0], "owner")
-        # Removing the line in the same PR does not lower the grade, and the removal itself is hard.
+        # Removing the line in the same PR does not lower the grade, and the owner merges the removal itself.
         self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"], "src/auth/a.py": b"x\n"}, base=base)[0],
                          "owner")
         self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"]}, base=base)[0], "owner")
@@ -1916,6 +1916,16 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual((self.repo / self.FLOW).read_bytes(), edited)
         self.assertIn(f"upgrade: {self.FLOW}: 판 2.0.0의 사본과 달라 그대로 둔다", out)
+
+    def test_upgrade_says_nothing_of_a_hand_edited_workflow_whose_source_did_not_change(self):
+        edited = (ROOT / "github/merge-queue-dequeued.yml").read_bytes() + b"# mine\n"
+        path = self.repo / self.FLOW
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(edited)
+        code, out = self.run_upgrade()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(path.read_bytes(), edited)
+        self.assertNotIn(self.FLOW, out)
 
     def test_upgrade_leaves_a_workflow_the_recorded_version_did_not_have(self):
         b = self.b
@@ -3771,6 +3781,8 @@ class ReviewStatusTests(unittest.TestCase):
         gh.extra[f"repos/o/r/compare/{BASE}...{reviewed}"] = {"status": "ahead", "files": [file],
                                                               "merge_base_commit": {"sha": old_base}}
         gh.extra[f"repos/o/r/compare/{old_base}...{BASE}"] = {"status": "ahead", "files": [{"filename": f} for f in between]}
+        gh.extra[f"repos/o/r/git/trees/{reviewed}"] = {"truncated": False, "tree": [
+            {"path": ".github/workflows/x.yml", "mode": "100644"}]}
         return gh
 
     def test_merges_that_leave_the_pr_s_own_change_unchanged_need_no_exception_line(self):  # smallnext#575
@@ -3793,6 +3805,21 @@ class ReviewStatusTests(unittest.TestCase):
             code, out = self.status(self.merged(between=between))
             self.assertEqual(code, 1, out)
             self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
+
+    def test_a_mode_change_after_the_review_is_not_the_same_change(self):  # compare gives no mode
+        gh = self.merged()
+        gh.modes[".github/workflows/x.yml"] = "100755"
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
+
+    def test_a_changed_file_missing_from_both_trees_is_not_the_same_change(self):  # its mode is unknown
+        gh = self.merged()
+        answer = gh.answer
+        gh.answer = lambda path: ({"truncated": False, "tree": []} if path.startswith("repos/o/r/git/trees/") else answer(path))
+        code, out = self.status(gh)
+        self.assertNotEqual(code, 0, out)
+        self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
 
     def test_a_change_after_the_review_still_needs_lines_for_the_pr_s_own_commits_only(self):
         main = "e" * 40
@@ -4671,6 +4698,8 @@ class ReviewReportTests(unittest.TestCase):
         gh.patches["assets/app.png.import"] = "@@ -0,0 +1 @@\n+x"
         gh.extra[f"repos/o/r/compare/{BASE}...{self.REVIEWED}"] = {"status": "ahead", "files": gh.files(),  # only merges came after
                                                                    "merge_base_commit": {"sha": BASE}}
+        gh.extra[f"repos/o/r/git/trees/{self.REVIEWED}"] = {"truncated": False, "tree": [
+            {"path": f["filename"], "mode": "100644"} for f in gh.files()]}
         body = gh.body
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서")
         self.assertEqual(code, 1, out)
