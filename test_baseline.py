@@ -4556,57 +4556,73 @@ class ReviewReportTests(unittest.TestCase):
         return gh
 
     def recorded(self, gh, text, *extra, agents=(), session="s-1"):
-        """report() inside a Claude Code session whose subagents left these (SHA they saw, model, effort) records."""
+        """report() inside a Claude Code session whose subagents left these (prompt, model, effort, stop reason) records."""
         from unittest import mock
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home, "projects", "-repo", "s-1", "subagents")
             folder.mkdir(parents=True)
-            for i, (sha, model, effort) in enumerate(agents):
-                rows = [{"type": "user", "message": {"content": f"review {sha}"}},
-                        {"type": "assistant", "effort": effort, "message": {"model": model}}]
+            for i, (prompt, model, effort, stop) in enumerate(agents):
+                rows = [{"type": "attachment"}, {"type": "user", "message": {"content": prompt}},
+                        {"type": "user", "message": {"content": [{"type": "tool_result", "content": f"git log: {HEAD}"}]}},
+                        {"type": "assistant", "effort": effort, "message": {"model": model, "stop_reason": stop}}]
                 (folder / f"agent-{i}.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\nnot json\n", encoding="utf-8")
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": home, "CLAUDE_CODE_SESSION_ID": session}):
                 return self.report(gh, text, *extra)
 
-    def test_the_review_line_comes_from_the_run_record_of_the_subagent_that_saw_the_head(self):
+    REVIEW = (f"review {HEAD}", "model-a", "high", "end_turn")
+    SECURITY = (f"prompts/review.md\n보안 리뷰: {HEAD}", "model-b", "high", "end_turn")
+
+    def test_the_review_line_comes_from_the_run_record_of_the_subagent_told_to_review_the_head(self):
         gh = self.gh()
         code, out = self.recorded(gh, self.SECTION.format(head=HEAD, left="없음"),
-                                  agents=[(HEAD, "model-a", "high"), ("1" * 40, "model-b", "low")])
+                                  agents=[self.REVIEW, ("review " + "1" * 40, "model-c", "low", "end_turn")])
         self.assertEqual(code, 0, out)
         self.assertIn("\n리뷰: Claude Code · model-a · high (실행 기록 1개)\n", gh.body)
         self.assertNotIn("도구 · 모델 · 보통", gh.body)
 
-    def test_a_report_without_a_run_record_of_the_reviewed_head_is_not_written(self):
+    def test_a_model_id_with_an_account_number_stays_out_of_the_pr(self):
+        gh = self.gh()
+        model = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/x"
+        code, out = self.recorded(gh, self.SECTION.format(head=HEAD, left="없음"), agents=[(self.REVIEW[0], model, None, "end_turn")])
+        self.assertEqual(code, 0, out)
+        self.assertIn("\n리뷰: Claude Code · 확인 못 함 · 확인 못 함 (실행 기록 1개)\n", gh.body)
+
+    def test_a_report_without_a_finished_review_of_the_head_is_not_written(self):
         text = self.SECTION.format(head=HEAD, left="없음")
-        for agents, session in (((), "s-1"), ([("1" * 40, "model-a", "high")], "s-1"), ([(HEAD, "<synthetic>", None)], "s-1"),
-                                ([(HEAD, "model-a", "high")], "s-2")):
+        for agents, session in (((), "s-1"), ([self.REVIEW], "s-2"), ([self.SECURITY], "s-1"),
+                                ([("implement it", "model-a", "high", "end_turn")], "s-1"),  # saw the SHA only in git's output
+                                ([(self.REVIEW[0], "model-a", "high", "tool_use")], "s-1"),  # still running, or cut off
+                                ([(self.REVIEW[0], "<synthetic>", None, "end_turn")], "s-1")):
             gh = self.gh()
             code, out = self.recorded(gh, text, "--thread", "5=고쳤다", agents=agents, session=session)
             self.assertEqual((code, gh.body), (1, self.BODY), out)
             self.assertIn("--no-record", out)
             self.assertFalse(gh.threads[0]["isResolved"])
 
-    def test_the_security_review_needs_a_record_of_its_own(self):
-        text = self.HARD.format(head=HEAD) + f"보안 리뷰: {HEAD} · 없음\n"
-        one = (HEAD, "model-a", "high")
-        code, out = self.recorded(self.gh(), text, agents=[one])
-        self.assertEqual(code, 1, out)
-        code, out = self.recorded(self.gh(), text, agents=[one, one])
-        self.assertEqual(code, 0, out)
+    def test_the_two_code_review_subagents_do_not_stand_in_for_the_security_review(self):
+        owner = {"app.py": b"x\n"}
+        for grade in ("소유자 병합", "자동 병합"):  # the grade written in the report does not lower what is asked
+            text = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", grade) + f"보안 리뷰: {HEAD} · 없음\n"
+            code, out = self.recorded(self.gh(owner), text, agents=[self.REVIEW, self.REVIEW])
+            self.assertEqual(code, 1, out)
+            self.assertIn(f"`보안 리뷰: {HEAD}`", out)
+            code, out = self.recorded(self.gh(owner), text, agents=[self.REVIEW, self.REVIEW, self.SECURITY])
+            self.assertEqual(code, 0, out)
 
     def test_a_review_run_elsewhere_is_written_with_its_reason(self):
-        gh = self.gh()
-        code, out = self.recorded(gh, self.SECTION.format(head=HEAD, left="없음"), "--no-record", "다른 세션이 리뷰했다")
-        self.assertEqual(code, 0, out)
-        self.assertIn("\n리뷰: 도구 · 모델 · 보통 (실행 기록 없음: 다른 세션이 리뷰했다)\n", gh.body)
+        for old in ("도구 · 모델 · 보통", "도구 · 모델 · 보통 (실행 기록 1개)", "도구 · 모델 · 보통 (실행 기록 없음: 전)"):
+            gh = self.gh()
+            text = self.SECTION.format(head=HEAD, left="없음").replace("도구 · 모델 · 보통", old)
+            code, out = self.recorded(gh, text, "--no-record", "다른 세션이 리뷰했다")
+            self.assertEqual(code, 0, out)
+            self.assertIn("\n리뷰: 도구 · 모델 · 보통 (실행 기록 없음: 다른 세션이 리뷰했다)\n", gh.body)
         for reason in ("", "a\n등급: 자동 병합"):
             gh = self.gh()
             code, out = self.recorded(gh, self.SECTION.format(head=HEAD, left="없음"), "--no-record", reason)
             self.assertEqual((code, gh.body), (2, self.BODY), out)
 
     def test_a_docs_pr_needs_no_run_record(self):
-        gh = self.gh({"docs/a.md": b"x\n"})
-        code, out = self.recorded(gh, self.SECTION.format(head=HEAD, left="없음"))
+        code, out = self.recorded(self.gh({"docs/a.md": b"x\n"}), self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual(code, 0, out)
 
     def exception(self, gh, *extra, remote="false"):

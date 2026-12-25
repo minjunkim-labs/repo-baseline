@@ -3985,64 +3985,74 @@ def read_report(path):
 
 
 def review_runs(session):
-    """[(record text, {"model · effort"})] of the subagents this Claude Code session started, from the files it keeps at
+    """[(first prompt, {"model · effort"})] of the subagents this Claude Code session started and that finished, from
     projects/<project>/<session>/subagents/agent-<id>.jsonl (https://code.claude.com/docs/en/sub-agents, 2026-12-25).
-    The fields inside are not documented: a line that does not read as a model's reply is skipped, so a format change
-    ends in "no record" and a refusal, not in a pass."""
+    The fields inside are not documented: a record that does not read as expected is left out, so a format change ends in
+    a refusal, not in a pass."""
     root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     runs = []
     for path in sorted(root.glob(f"projects/*/{session}/subagents/**/agent-*.jsonl")):
-        record = path.read_text(encoding="utf-8", errors="replace")
-        used = set()
-        for line in record.split("\n"):
-            try:
-                row = json.loads(line)
-                model = row["message"]["model"] if row["type"] == "assistant" else None
-            except (ValueError, KeyError, TypeError):
-                continue
-            if isinstance(model, str) and re.fullmatch(r"[\w.:/@\[\]-]+", model):  # not `<synthetic>`, the tool's own message
-                effort = row.get("effort")
-                used.add(f"{model} · {effort if isinstance(effort, str) and re.fullmatch(r'[a-z]+', effort) else '확인 못 함'}")
-        if used:
-            runs.append((record, used))
+        prompt, used, last = None, set(), None
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                    kind, message = row["type"], row["message"]
+                    if kind == "user" and prompt is None:
+                        content = message["content"]
+                        prompt = content if isinstance(content, str) else "\n".join(b["text"] for b in content if b["type"] == "text")
+                    if kind != "assistant":
+                        continue
+                    last, model = message["stop_reason"], message["model"]
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if model != "<synthetic>":  # the tool's own message
+                    # Only a plain name goes into the public PR body: a cloud provider's model id can hold an account number.
+                    used.add(" · ".join(value if isinstance(value, str) and re.fullmatch(r"[A-Za-z][\w.-]*", value) else "확인 못 함"
+                                        for value in (model, row.get("effort"))))
+        if prompt and used and last == "end_turn":
+            runs.append((prompt, used))
     return runs
 
 
-def with_review_line(text, value):
+def review_line(text, value):
     """The report text with `리뷰: value` as its only 「리뷰」 line."""
     lines = text.split("\n")
     at = next((i for i, line in enumerate(lines) if line.startswith("리뷰:")), 0)
-    before, after = lines[:at], [line for line in lines[at:] if not line.startswith("리뷰:")]
-    return "\n".join(before + [f"리뷰: {value}"] + after)
+    return "\n".join(lines[:at] + [f"리뷰: {value}"] + [line for line in lines[at:] if not line.startswith("리뷰:")])
 
 
-def check_review_runs(text, no_record):
-    """(the text with 「리뷰」 filled from the run records, why the report may not be written).
+def match_review_runs(text, kind, no_record):
+    """(the text with 「리뷰」 filled from the run records, why the report may not be written). kind: preflight's, not the report's.
 
-    A report by a Claude Code session needs a subagent of that session that saw the reviewed head, and one more for the
-    security review. It shows a review ran, not that it was right, and the session could still forge the files (POLICY §5)."""
+    A Claude Code session's report needs a finished subagent whose prompt named the reviewed head, and for an owner-merge PR
+    another whose prompt said `보안 리뷰: <SHA>`. That a review ran, not that it was right: the session could still forge
+    the files (POLICY §5)."""
     if no_record:
-        old = next((line[len("리뷰:"):].strip() for line in text.split("\n") if line.startswith("리뷰:")), "") or "확인 못 함"
-        return with_review_line(text, f"{old} (실행 기록 없음: {no_record})"), []
+        old = " / ".join(line[len("리뷰:"):].strip() for line in text.split("\n") if line.startswith("리뷰:"))
+        old = re.sub(r" \(실행 기록 .*\)$", "", old) or "확인 못 함"  # a report read back from the PR
+        return review_line(text, f"{old} (실행 기록 없음: {no_record})"), []
     session = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
-    if not re.fullmatch(r"[0-9A-Za-z_-]+", session):
-        return text, []  # another tool, or a person: its records are not read
     fields = review_fields("## Review\n" + text)
-    needed = [("리뷰한 head", fields["리뷰한 head"])]
-    if fields["등급"] == OWNER and (security := SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")):
-        needed.append(("보안 리뷰", security[1]))
-    runs, seen, problems = review_runs(session), {}, []
-    for name, sha in needed:
-        if not SHA_RE.fullmatch(sha or ""):
-            continue  # report_problems says so
-        found = {i for i, (record, _) in enumerate(runs) if sha in record}
-        if len(found) < [s for _, s in needed].count(sha):
-            problems.append(f"「{name}」 {sha}를 본 하위 에이전트의 실행 기록이 이 세션에 모자란다({len(found)}개). 리뷰를 하지 않았으면 "
-                            "지시문에 이 SHA를 넣어 리뷰를 띄운다. 다른 세션이나 도구가 리뷰했으면 `--no-record <까닭>`을 준다")
-        seen.update((i, runs[i][1]) for i in found)
-    if problems or not seen:
-        return text, problems
-    return with_review_line(text, f"Claude Code · {', '.join(sorted(set().union(*seen.values())))} (실행 기록 {len(seen)}개)"), []
+    if not re.fullmatch(r"[0-9A-Za-z_-]+", session) or kind == "docs" and fields["등급"] != OWNER:
+        return text, []  # another tool or a person, whose records are not read; docs need no review
+    mark = re.compile(r"보안 리뷰: *`?([0-9a-f]{40})")
+    runs = [(mark.findall(prompt), prompt, used) for prompt, used in review_runs(session)]
+    seen, problems = [], []
+    if SHA_RE.fullmatch(fields["리뷰한 head"] or ""):  # report_problems says so if not
+        found = [used for marked, prompt, used in runs if not marked and fields["리뷰한 head"] in prompt]
+        seen += found
+        if not found:
+            problems.append(f"지시문에 「리뷰한 head」 {fields['리뷰한 head']}가 있는 끝난 리뷰 하위 에이전트가 이 세션에 없다")
+    security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")  # review-status refuses an owner-merge PR without it
+    if security and (kind == "owner" or fields["등급"] == OWNER):
+        found = [used for marked, _, used in runs if security[1] in marked]
+        seen += found
+        if not found:
+            problems.append(f"지시문에 `보안 리뷰: {security[1]}` 줄이 있는 끝난 하위 에이전트가 이 세션에 없다")
+    if problems:
+        return text, [p + ". 리뷰를 띄우거나, 다른 세션·도구가 리뷰했으면 `--no-record <까닭>`을 준다(POLICY §3)" for p in problems]
+    return (review_line(text, f"Claude Code · {', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []
 
 
 def cmd_review_report(args):
@@ -4110,8 +4120,11 @@ def cmd_review_report(args):
             # POLICY §5: a report on an earlier head stands when the commits after it changed only docs
             at = reviewed if reviewed != head and docs_after_review(snap, reviewed) is None else head
             problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
-            if no_record or review_fields("## Review\n" + text)["등급"] == OWNER or not all(map(is_doc, paths)):  # docs need no review
-                text, unseen = check_review_runs(text, no_record)
+            if no_record or os.environ.get("CLAUDE_CODE_SESSION_ID"):
+                checked = preflight(snap, args.remote)
+                if checked is None or checked["head"] != head:
+                    raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+                text, unseen = match_review_runs(text, checked["kind"], no_record)
                 problems += unseen
         if problems:
             for problem in problems:
