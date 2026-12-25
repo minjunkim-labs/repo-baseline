@@ -85,12 +85,20 @@ jobs:
             exit 0
           fi
 
+          case "$CONCLUSION" in
+            skipped | neutral) report "알리지 않는다: 실행이 ${CONCLUSION}로 끝났다"; exit 0 ;;
+          esac
+
           jobs=$(gh api --method GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" -f per_page=100 --paginate)
           # One row for each job that is neither success nor skipped: <had a runner> <check run id> <conclusion> <name>.
-          rows=$(jq -rs --argjson aggregates "$AGGREGATE_JOBS" '.[].jobs[]
-            | select(.conclusion != "success" and .conclusion != "skipped")
-            | select(.name as $n | any($aggregates[]; . == $n) | not)
-            | [(if .steps == [] and (.runner_name // "") == "" then "no" else "yes" end), (.check_run_url | split("/") | last),
+          # A failed aggregate job that ran is listed only when nothing else failed. Any other result of it counts, as in
+          # rerun-unacquired.yml.
+          rows=$(jq -rs --argjson aggregates "$AGGREGATE_JOBS" '
+            def ran: (.steps == [] and (.runner_name // "") == "") | not;
+            [.[].jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | map(select((.name as $n | any($aggregates[]; . == $n)) and .conclusion == "failure" and ran | not)) as $own
+            | (if $own == [] then . else $own end)[]
+            | [(if ran then "yes" else "no" end), (.check_run_url | split("/") | last),
                (.conclusion // "unknown"), (.name | gsub("[`<>[:cntrl:]]+"; " "))] | join("\t")' <<< "$jobs")
 
           lost=0 other=0 list=""
@@ -98,7 +106,8 @@ jobs:
             [ -n "$ran" ] || continue
             note=""
             if [ "$ran" = no ]; then
-              notes=$(gh api --method GET "repos/$REPO/check-runs/$check/annotations" -f per_page=100 --paginate < /dev/null)
+              # A failed read counts as "not a missing runner", so the Issue opens.
+              notes=$(gh api --method GET "repos/$REPO/check-runs/$check/annotations" -f per_page=100 --paginate < /dev/null) || notes=""
               # The same two messages as rerun-unacquired.yml.
               if jq -es 'any(.[][]; (.message // "") | contains("The job was not acquired by Runner of type hosted")
                   or contains("The job was not started because it repeatedly failed to be acquired"))' <<< "$notes" > /dev/null; then

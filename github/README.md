@@ -151,7 +151,7 @@ PR과 머지 큐는 macOS를 건너뛰므로 macOS에서만 나는 오류는 병
 - 실패하면 Issue를 열고 그 커밋의 PR 작성자를 담당자로 지정한다. 이미 열려 있으면 댓글을 단다. 봇이 연 PR이면 담당자가 없다.
 - 다음에 통과하면 열린 알림 Issue를 닫는다. 기본 브랜치의 head가 아닌 커밋의 결과로는 열지도 닫지도 않는다.
 - 서버를 못 받은 job만 있고 `rerun-unacquired.yml`이 있으면 `ALERT_ATTEMPT`(3)번째 시도부터 알린다. 그 workflow가 다시 돌리기를 멈추면 알림도 오지 않는다.
-- GitHub API를 읽지 못하면 이 workflow의 실행이 실패로 끝나고 Issue는 그대로다.
+- 기본 브랜치의 head, 열린 Issue, job 목록을 읽지 못하면 이 workflow의 실행이 실패로 끝나고 Issue는 그대로다. 서버를 못 받았는지 읽지 못하면 알린다.
 
 그대로 복사한다. CI workflow의 `name:`이 `ci`나 `CI`가 아니면 `on.workflow_run.workflows`에 그 이름을 적는다. 이름마다 Issue가 따로 열린다. 다른 job의 실패 때문에만 실패하는 job의 이름이 `ci`가 아니면 `AGGREGATE_JOBS`에 적는다. 이 workflow를 더하는 PR은 소유자 병합이고, 병합한 뒤부터 동작한다.
 

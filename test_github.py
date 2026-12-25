@@ -1452,9 +1452,26 @@ else:
         real = self.lost_jobs() + [self.job(4, "lint", "failure")]
         for name, changes in {"no rerun workflow": {"jobs": self.lost_jobs(), "rerun": False},
                               "cancelled by a person": {"jobs": self.lost_jobs(), "annotations": {}},
+                              "unreadable annotations": {"jobs": self.lost_jobs(), "broken": ["repos/o/r/check-runs/2/annotations"]},
+                              "the aggregate job was cancelled": {"jobs": self.lost_jobs()[:2] + [self.job(3, "ci", "cancelled")]},
                               "a real failure too": {"jobs": real}}.items():
             with self.subTest(name):
                 self.assertEqual(self.run_step(**changes)[0][:2], ["POST", "issues"])
+
+    def test_aggregate_job_without_a_runner_waits_like_the_rerun(self):
+        for conclusion in ("cancelled", "failure"):
+            with self.subTest(conclusion=conclusion):
+                jobs = [self.job(1, "test (linux)"), self.job(2, "ci", conclusion, ran=False)]
+                self.assertEqual(self.run_step(jobs=jobs), [])
+
+    def test_aggregate_job_that_fails_alone_is_listed(self):
+        jobs = [self.job(1, "test (linux)"), self.job(3, "ci", "failure")]
+        self.assertIn("- `ci`: failure\n", self.run_step(jobs=jobs)[0][2]["body"])
+
+    def test_run_that_neither_passed_nor_failed_writes_nothing(self):
+        for conclusion in ("skipped", "neutral"):
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(self.run_step(conclusion, issues=self.open_issues()), [])
 
     def test_run_without_jobs_still_alerts(self):
         self.assertIn("실패한 job을 찾지 못했다", self.run_step("startup_failure", jobs=[self.job(1, "x")])[0][2]["body"])
