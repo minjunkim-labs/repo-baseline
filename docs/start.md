@@ -13,7 +13,7 @@ git clone --depth 1 --branch v2.16.0 https://github.com/minjunkim-labs/repo-base
 
 아래 `B`는 이 클론이다. 고정 경로(`/tmp/repo-baseline` 등)에 이미 있는 폴더는 다른 판이거나 남이 만든 것일 수 있으니 쓰지 않는다.
 
-GitHub 원격이 개인 계정에 있으면 1·2절보다 먼저 소유자가 [「조직 설정」](../github/README.md#조직-설정)대로 저장소를 조직으로 옮기고, 클론의 `origin`을 새 주소로 바꾼다. 머지 큐는 조직 소유 공개 저장소에서만 쓸 수 있다([POLICY](../POLICY.md) §5). `init`·`migrate`가 그때의 `origin`을 `.claude/settings.json` 허용 훅의 `--repo`에 쓰므로, 나중에 옮기면 그 값을 손으로 고쳐야 한다.
+GitHub 원격이 개인 계정에 있으면 1·2절보다 먼저 소유자가 [「조직 설정」](../github/README.md#조직-설정)대로 저장소를 조직으로 옮기고, 클론의 `origin`을 새 주소로 바꾼다. 이전하면 시크릿 스캔과 push 보호가 꺼지므로, 소유자가 push하기 전에 화면에서 다시 켠다. 머지 큐는 조직 소유 공개 저장소에서만 쓸 수 있다([POLICY](../POLICY.md) §5). `init`·`migrate`가 그때의 `origin`을 `.claude/settings.json` 허용 훅의 `--repo`에 쓰므로, 나중에 옮기면 소유자가 그 값을 확인하고 고친다(소유자 병합).
 
 ## 1. 새 저장소
 
