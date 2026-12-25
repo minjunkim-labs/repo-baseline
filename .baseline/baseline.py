@@ -24,7 +24,7 @@ import tempfile
 import time
 from urllib.parse import quote
 
-VERSION = "2.15.2"
+VERSION = "2.16.0"
 START, END = b"<!-- baseline:start -->\n", b"<!-- baseline:end -->\n"
 ENV_IGNORE = (".env", ".env.*", "!.env.example", "*.pem", "*.key", "*.p12")  # the v1 core gitignore had the same
 ENV_SAMPLES = (".env", ".env.local", "a.pem", "a.key", "a.p12")
@@ -105,10 +105,10 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "a0d5f4e8a7335519355d4de22ef3c28566a73d5c125bc0ed239dedb23c6a7a3b"},
+    "AGENTS.md": {"block_sha256": "4b0cd2eb7a2e41a1ea8d773edfcc40a2fc9c65cef53efbd6862c2b480d8dc015"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "87b2ea3f7b186f14c1ec8742ab7ba1121cc567ebb4f6083f2c62842d32abf5e1"},
-    ".github/pull_request_template.md": {"sha256": "1344670b2a6af3e62de968996f77bd2a337ad830a81c7c697f98e13fefba8fcf"},
+    ".github/pull_request_template.md": {"sha256": "dd085ab0bccf989f7c649e0a9187c8a0c1b02c743fb8c5ee819d258765659660"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "68bb4cf05ea598b71e120f4aef9bdad9914b928d23daf174b35461a9392f145b"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -923,8 +923,9 @@ MANAGED = {
 # The github profile's workflows of this version: consumer path -> sha256 of github/<name>. Not managed: check
 # does not need them. upgrade swaps a copy that still has these bytes for the tag's. test_baseline.py keeps them equal to github/.
 WORKFLOWS = {
-    ".github/workflows/ci.yml": "6628509a8e4b0116260c5475816b53aac4458cd60998337b89cc79138e53fddf",
+    ".github/workflows/ci.yml": "001a49b8d15850e1a8e27543e4efec18f111584ab4fa4a5da86b5620d8a4cdea",
     ".github/workflows/enqueue.yml": "42856473d43a699dff53dd65ed37a4c0afe773fc6ed4de9f31bad1f73650c773",
+    ".github/workflows/main-ci-alert.yml": "f6fa570355e64993d95b2097042940207840004f789a778a554f8afddf3dfc51",
     ".github/workflows/merge-queue-dequeued.yml": "ead1744e29c00fb9efe845f006f1836be65f8ce4f45c2ade8cdfb2359c36243e",
     ".github/workflows/rerun-unacquired.yml": "2c0ecd8caada39b0d510f6cc5e54119d8fd86f7a57bf44e0e1fa06dc94352a08",
 }
@@ -3514,10 +3515,15 @@ def cmd_review_status(args):
     return 1 if left or owner else 0
 
 
-def body_problems(body, report):
-    """PR 본문에서 비어 있는 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸(POLICY §2). upgrade·Dependabot 예외 PR은 템플릿이 없어 건너뛴다.
+# gh's own hint: a `hint: ` line, then an indented gh command. The squash commit would keep it on main.
+GH_HINT = re.compile(r"^hint: .*\n[ \t]+gh ", re.M)
 
-    enqueue와 review-status가 같이 쓴다. 칸이 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
+
+def body_problems(body, report):
+    """PR 본문에서 비어 있는 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸(POLICY §2)과 섞여 든 gh 안내 문구.
+    upgrade·Dependabot 예외 PR은 템플릿이 없어 건너뛴다.
+
+    enqueue와 review-status가 같이 쓴다. 칸은 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
     if report["reasons"][:1] in (["upgrade 예외"], ["Dependabot 예외"]):
         return []
     def filled(lines, name):  # the value on the label's line, or a list (`- `, `* `, `1. `) right under it
@@ -3527,6 +3533,9 @@ def body_problems(body, report):
         return False
     problems = [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
                 if not filled(section((body or "").encode("utf-8"), where), name)]
+    if GH_HINT.search(body or ""):
+        problems.append("PR 본문에 `gh`의 안내 문구(`hint: …`)가 섞였다. 그 줄들을 지운다. "
+                        "`gh`는 이 문구를 stderr에 쓴다. 본문은 `gh pr view <PR> --json body --jq .body 2>/dev/null`로 읽는다")
     return problems
 
 
@@ -3992,11 +4001,270 @@ def read_report(path):
         return f.read().decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as text-mode open() reads
 
 
+def used_line(tool, model, effort=None):
+    """`도구 · 모델 · effort`. Only a plain name goes into the public PR body: a cloud provider's model id can hold an account number."""
+    return " · ".join([tool] + [value if isinstance(value, str) and re.fullmatch(r"[A-Za-z][\w.-]*", value) else "확인 못 함"
+                                for value in (model, effort)])
+
+
+def json_rows(path):
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                yield row
+
+
+def claude_runs(session):
+    """[(first prompt, {used_line()})] of the subagents this Claude Code session started and that finished, from
+    projects/<project>/<session>/subagents/agent-<id>.jsonl (https://code.claude.com/docs/en/sub-agents, 2026-12-25).
+    The fields inside are not documented: a record that does not read as expected is left out, so a format change ends in
+    a refusal, not in a pass. A fork has the conversation of the session that wrote the code (POLICY §3). It is told apart only
+    by its `fork-context-ref` row (seen in the records of 2.1.358, 2026-12-25): if a later version drops that row, a fork counts."""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    runs = []
+    for path in sorted(root.glob(f"projects/*/{session}/subagents/**/agent-*.jsonl")):
+        prompt, used, done, handback, forked = None, set(), False, set(), False
+        for row in json_rows(path):
+            try:
+                kind = row["type"]
+                forked = forked or kind == "fork-context-ref"
+                done = done and kind != "assistant"  # before the rest, so a turn that cannot be read is not finished
+                message = row["message"]
+                content = message["content"]
+                blocks = [] if isinstance(content, str) else content
+                if kind == "user":
+                    if prompt is None:
+                        prompt = content if isinstance(content, str) else "\n".join(b["text"] for b in blocks if b["type"] == "text")
+                    # A subagent may end by handing its report over with this tool, with no closing turn after it.
+                    done = done or any(b.get("tool_use_id") in handback and not b.get("is_error") for b in blocks)
+                if kind != "assistant":
+                    continue
+                done, model = message["stop_reason"] == "end_turn", message["model"]
+                handback |= {b["id"] for b in blocks if b.get("name") == "SubagentHandback"}
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if model != "<synthetic>":  # the tool's own message
+                used.add(used_line("Claude Code", model, row.get("effort")))
+        if prompt and used and done and not forked:
+            runs.append((prompt, used))
+    return runs
+
+
+def codex_runs(session):
+    """As claude_runs(), from sessions/**/rollout-*.jsonl. The prompt is stored encrypted, so the subagent's name stands in for
+    it: `review_<SHA>` for the `코드 리뷰: <SHA>` line, `security_<SHA>` for `보안 리뷰: <SHA>`, and any `_suffix`.
+    The name takes a-z, 0-9 and _ (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/agent_path.rs, 2026-12-25). Old records are
+    compressed (.jsonl.zst) and not read."""
+    runs = []
+    for path in sorted(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").glob("sessions/**/rollout-*.jsonl")):
+        rows = json_rows(path)
+        meta = next(rows, {}).get("payload")
+        # A forked subagent has the conversation of the session that wrote the code (POLICY §3).
+        if not isinstance(meta, dict) or meta.get("parent_thread_id") != session or meta.get("forked_from_id"):
+            continue
+        name = re.fullmatch(r"(review|security)_([0-9a-f]{40})(?:_\w+)?", str(meta.get("agent_path") or "").rsplit("/", 1)[-1])
+        if not name:
+            continue
+        used, done = set(), False
+        for row in rows:
+            item = row.get("payload")
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("type")
+            if row.get("type") == "turn_context":
+                used.add(used_line("Codex", item.get("model"), item.get("effort")))
+            elif row.get("type") == "event_msg" and kind in ("task_started", "task_complete", "turn_aborted"):
+                done = kind == "task_complete" and bool(str(item.get("last_agent_message") or "").strip())
+        if used and done:
+            runs.append((("보안 리뷰: " if name[1] == "security" else "코드 리뷰: ") + name[2], used))
+    return runs
+
+
+def antigravity_runs(session):
+    """As claude_runs(), from brain/<session>/.system_generated/subagents/<id>.json and that id's own transcript (seen in the
+    records of agy 1.6.4, 2026-12-25). It is finished once it sent its report to the session, with no tool call or new
+    message from the session after it: a turn with only text may be waiting for a background command."""
+    runs = []
+    brain = Path(os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or Path.home() / ".gemini" / "antigravity-cli") / "brain"
+    sent = re.compile(rf"\[Message\] [^\n]*\bsender={session} [^\n]*?\bcontent=(.*)\n</SYSTEM_MESSAGE>", re.S)
+    for child in sorted((brain / session / ".system_generated" / "subagents").glob("*.json")):
+        path = brain / child.stem / ".system_generated" / "logs" / "transcript_full.jsonl"
+        if not path.is_file():
+            continue
+        prompt, used, done = None, set(), False
+        for row in json_rows(path):
+            content = row.get("content") if isinstance(row.get("content"), str) else ""
+            if row.get("type") == "SYSTEM_MESSAGE" and (message := sent.search(content)):
+                prompt, done = prompt or message[1], False  # a later message is more work
+            elif row.get("type") == "PLANNER_RESPONSE":
+                calls = row.get("tool_calls")
+                if calls:
+                    done = row.get("status") == "DONE" and all(
+                        isinstance(c, dict) and c.get("name") == "send_message" and isinstance(c.get("args"), dict)
+                        and c["args"].get("Recipient") == session for c in calls)
+                used.add(used_line("Antigravity", row.get("model")))  # the effort is part of the model's name
+        if prompt and used and done:
+            runs.append((prompt, used))
+    return runs
+
+
+def cursor_runs(session):
+    """As claude_runs(), from agent-transcripts/<session>/subagents/<id>.jsonl, which does not name the model (seen in the
+    records of Cursor CLI 2026.12.15, 2026-12-25)."""
+    given = os.environ.get("AGENT_TRANSCRIPTS")
+    roots = [Path(given)] if given else sorted((Path.home() / ".cursor" / "projects").glob("*/agent-transcripts"))
+    runs = []
+    for path in (p for root in roots for p in sorted((root / session / "subagents").glob("*.jsonl"))):
+        prompt, answered, last = None, False, {}
+        for last in json_rows(path):
+            content = last["message"].get("content") if isinstance(last.get("message"), dict) else None
+            blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+            if last.get("role") == "assistant":  # a run that ends on a tool call has no report
+                answered = bool(blocks) and all(b.get("type") == "text" and str(b.get("text") or "").strip() for b in blocks)
+            elif last.get("role") == "user":  # a later message is more work
+                prompt, answered = "\n".join(str(b.get("text")) for b in blocks) if prompt is None else prompt, False
+        if prompt and answered and last.get("type") == "turn_ended" and last.get("status") == "success":
+            runs.append((prompt, {used_line("Cursor", None)}))
+    return runs
+
+
+def gemini_runs(_):
+    """As claude_runs(), from tmp/<project>/chats/<session>/<id>.jsonl. The shell gets no session id, so the sessions of the folder
+    this runs in, or of a folder above it, all count: the SHA in the prompt ties a review to the head. A summary is written only
+    for a subagent that completed its task. One cut short by a time or turn limit is told to answer in one final chance, and
+    gets a summary too, so it does not count (https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/agents/local-executor.ts,
+    2026-12-25)."""
+    here = Path.cwd().resolve()
+    runs = []
+    for marker in sorted((Path(os.environ.get("GEMINI_CLI_HOME") or Path.home()) / ".gemini" / "tmp").glob("*/.project_root")):
+        try:
+            project = marker.read_text(encoding="utf-8", errors="replace").strip()
+            if not project or Path(project).resolve() not in (here, *here.parents):
+                continue
+        except (OSError, ValueError):
+            continue
+        for path in sorted(marker.parent.glob("chats/*/*.jsonl")):
+            prompt, used, done, cut = None, set(), False, False
+            try:
+                rows = list(json_rows(path))
+            except OSError:
+                continue
+            for row in rows:
+                if row.get("type") == "user":
+                    parts = row.get("content")
+                    parts = parts if isinstance(parts, list) else [parts]
+                    # In the first message the parts before the last one are the folder's memory files.
+                    last = parts[-1] if parts else None
+                    said = str((last.get("text") if isinstance(last, dict) else last) or "")
+                    if prompt is None:
+                        prompt = said
+                    elif said.startswith("You have exceeded the ") and "one final chance to complete the task" in said:
+                        cut = True
+                elif row.get("type") == "gemini":
+                    used.add(used_line("Gemini CLI", row.get("model")))
+                elif isinstance(row.get("$set"), dict) and row["$set"].get("summary"):
+                    done = True
+            if prompt and used and done and not cut:
+                runs.append((prompt, used))
+    return runs
+
+
+def grok_runs(session):
+    """As claude_runs(), from sessions/<folder>/<session>/subagents/<id>/meta.json. Only a new context counts: a forked or resumed
+    one has an earlier conversation (POLICY §3). "completed" also covers a turn that was cut by the token limit, refused, or
+    stopped for repeating a tool call, so the child's own session must end with end_turn and a text without a tool call. The code:
+    agent/subagent/mod.rs (SubagentMeta) and session/acp_session_impl/turn.rs in https://github.com/xai-org/grok-build/blob/
+    2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src, 2026-12-25."""
+    runs = []
+    home = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
+    for path in sorted(home.glob(f"sessions/*/{session}/subagents/*/meta.json")):
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            if not (isinstance(meta, dict) and meta.get("parent_session_id") == session and meta.get("status") == "completed"
+                    and meta.get("effective_context_source") == "new" and isinstance(meta.get("prompt"), str)
+                    and re.fullmatch(r"[0-9A-Za-z_-]+", str(meta.get("child_session_id")))):
+                continue
+            stop, last = None, {}
+            for child in home.glob(f"sessions/*/{meta['child_session_id']}"):
+                for row in json_rows(child / "updates.jsonl"):
+                    params = row.get("params")
+                    update = params.get("update") if isinstance(params, dict) else None
+                    if isinstance(update, dict) and update.get("sessionUpdate") == "turn_completed":
+                        stop = update.get("stop_reason")
+                for row in json_rows(child / "chat_history.jsonl"):
+                    last = row
+        except (OSError, ValueError):
+            continue
+        if (stop == "end_turn" and last.get("type") == "assistant" and not last.get("tool_calls")
+                and str(last.get("content") or "").strip()):
+            runs.append((meta["prompt"], {used_line("Grok CLI", meta.get("effective_model_id"))}))
+    return runs
+
+
+# The variable each tool gives its shell, and the reader of its records. The record files are not documented, so a change of
+# format, like a tool that is not here, ends in a refusal. One tool started from another sees both variables: all are read.
+RUN_RECORDS = (("CLAUDE_CODE_SESSION_ID", claude_runs), ("CODEX_THREAD_ID", codex_runs),
+               ("ANTIGRAVITY_CONVERSATION_ID", antigravity_runs), ("CURSOR_CONVERSATION_ID", cursor_runs),
+               ("GEMINI_CLI", gemini_runs), ("GROK_SESSION_ID", grok_runs))
+
+
+def review_line(text, value):
+    """The report text with `리뷰: value` as its only 「리뷰」 line."""
+    lines = text.split("\n")
+    at = next((i for i, line in enumerate(lines) if line.startswith("리뷰:")), 0)
+    return "\n".join(lines[:at] + [f"리뷰: {value}"] + [line for line in lines[at:] if not line.startswith("리뷰:")])
+
+
+def match_review_runs(text, kind, no_record):
+    """(the text with 「리뷰」 filled from the run records, why the report may not be written). kind: preflight's, not the report's.
+
+    The report needs a finished subagent of this session whose prompt said `코드 리뷰: <the reviewed head>`, and for an owner-merge
+    PR another whose prompt said `보안 리뷰: <SHA>`. A prompt that only names the SHA may be any other work on that commit.
+    That a review ran, not that it was right: the session could still forge the files (POLICY §5)."""
+    if no_record:
+        old = " / ".join(line[len("리뷰:"):].strip() for line in text.split("\n") if line.startswith("리뷰:"))
+        old = re.sub(r" \(실행 기록 .*\)$", "", old) or "확인 못 함"  # a report read back from the PR
+        return review_line(text, f"{old} (실행 기록 없음: {no_record})"), []
+    fields = review_fields("## Review\n" + text)
+    if kind == "docs" and fields["등급"] != OWNER:
+        return text, []  # docs need no review
+    records = [run for name, read in RUN_RECORDS if re.fullmatch(r"[0-9A-Za-z_-]+", os.environ.get(name) or "")
+               for run in read(os.environ[name])]
+    code, secure = (re.compile(rf"^[ \t*`-]*{name}:[ *`]*([0-9a-f]{{40}})[ \t\r*`.]*$", re.M)  # not a quoted Review line, which goes on
+                    for name in ("코드 리뷰", "보안 리뷰"))
+    runs = [(code.findall(prompt), secure.findall(prompt), used) for prompt, used in records]
+    seen, problems = [], []
+    if SHA_RE.fullmatch(fields["리뷰한 head"] or ""):  # report_problems says so if not
+        found = [used for coded, secured, used in runs if fields["리뷰한 head"] in coded and not secured]
+        seen += found
+        if not found:
+            problems.append(f"지시문에 `코드 리뷰: {fields['리뷰한 head']}` 줄이 있고 `보안 리뷰:` 줄은 없는 끝난 하위 에이전트가 이 세션에 없다")
+    security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")  # review-status refuses an owner-merge PR without it
+    if security and (kind == "owner" or fields["등급"] == OWNER):
+        found = [used for _, secured, used in runs if security[1] in secured]
+        seen += found
+        if not found:
+            problems.append(f"지시문에 `보안 리뷰: {security[1]}` 줄이 있는 끝난 하위 에이전트가 이 세션에 없다")
+    if problems:
+        # Codex gives no prompt to read, so its subagent has to be told apart by name.
+        name = " Codex에서는 이름을 `review_<40자 SHA>`, `security_<40자 SHA>`로 짓고(뒤에는 `_spec`처럼 `_`로 이어 붙인다) `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
+        return text, [f"{p}. 지시문에 그 줄을 넣어 새 컨텍스트로 리뷰를 띄운다(구현 대화를 물려받는 fork에는 맡기지 않는다).{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
+                      for p in problems]
+    return (review_line(text, f"{', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []
+
+
 def cmd_review_report(args):
     """Write the `## Review` section last: thread replies and resolutions first, so the report is the latest record."""
     try:
         if bool(args.file) == bool(args.exception or args.owner_decision):
             raise ValueError("--file과 --exception·--owner-decision 가운데 한쪽만 준다")
+        no_record = (args.no_record or "").strip()
+        if args.no_record is not None and (not args.file or no_record.splitlines() != [no_record]):
+            raise ValueError("--no-record는 --file과 함께 주는 까닭 한 줄이다")
         given = {}
         for item in args.exception:
             sha, _, reason = item.partition("=")
@@ -4054,6 +4322,11 @@ def cmd_review_report(args):
             # POLICY §5: a report on an earlier head stands when the commits after it changed only docs
             at = reviewed if reviewed != head and docs_after_review(snap, reviewed) is None else head
             problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
+            checked = preflight(snap, args.remote)
+            if checked is None or checked["head"] != head:
+                raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+            text, unseen = match_review_runs(text, checked["kind"], no_record)
+            problems += unseen
         if problems:
             for problem in problems:
                 print(f"review-report: 쓰지 않는다: {problem}")
@@ -5854,6 +6127,9 @@ def main(argv=None):
     report_parser.add_argument("--owner-decision", action="store_true",
                                help="소유자 병합 PR만: 이미 쓴 칸은 두고 「남은 지적」의 `[Spec|Standards] P1:` 항목을 모두 "
                                     "`[소유자 판단] P1:`로 바꾼다(POLICY §3, 라운드 상한 뒤). --file과 함께 쓰지 않는다")
+    report_parser.add_argument("--no-record", metavar="까닭",
+                               help="리뷰의 실행 기록을 이 세션에서 읽을 수 없는 까닭(다른 세션의 리뷰, 기록을 읽지 못하는 도구). "
+                                    "「리뷰」 줄에 남는다. --file과 함께 쓴다")
     report_parser.add_argument("--thread", action="append", default=[], metavar="ID=판정",
                                help="판정한 리뷰 스레드 댓글 id와 답글(여러 번)")
     report_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
