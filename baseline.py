@@ -4075,8 +4075,8 @@ def codex_runs(session):
 
 def antigravity_runs(session):
     """As claude_runs(), from brain/<session>/.system_generated/subagents/<id>.json and that id's own transcript (seen in the
-    records of agy 1.6.4, 2026-12-25). It is finished once it sent its report to the session and did nothing after it: a
-    turn with only text may be waiting for a background command."""
+    records of agy 1.6.4, 2026-12-25). It is finished once it sent its report to the session, with no tool call or new
+    message from the session after it: a turn with only text may be waiting for a background command."""
     runs = []
     brain = Path(os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or Path.home() / ".gemini" / "antigravity-cli") / "brain"
     sent = re.compile(rf"\[Message\] [^\n]*\bsender={session} [^\n]*?\bcontent=(.*)\n</SYSTEM_MESSAGE>", re.S)
@@ -4110,10 +4110,12 @@ def cursor_runs(session):
     for path in (p for root in roots for p in sorted((root / session / "subagents").glob("*.jsonl"))):
         prompt, answered, last = None, False, {}
         for last in json_rows(path):
-            answered = answered or last.get("role") == "assistant"
-            if prompt is None and last.get("role") == "user":
-                content = last["message"].get("content") if isinstance(last.get("message"), dict) else None
-                prompt = "\n".join(str(b.get("text")) for b in content if isinstance(b, dict)) if isinstance(content, list) else ""
+            content = last["message"].get("content") if isinstance(last.get("message"), dict) else None
+            blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+            if last.get("role") == "assistant":  # a run that ends on a tool call has no report
+                answered = bool(blocks) and all(b.get("type") == "text" and b.get("text") for b in blocks)
+            elif prompt is None and last.get("role") == "user":
+                prompt = "\n".join(str(b.get("text")) for b in blocks)
         if prompt and answered and last.get("type") == "turn_ended" and last.get("status") == "success":
             runs.append((prompt, {used_line("Cursor", None)}))
     return runs
@@ -4163,7 +4165,7 @@ def match_review_runs(text, kind, no_record):
             problems.append(f"지시문에 `보안 리뷰: {security[1]}` 줄이 있는 끝난 하위 에이전트가 이 세션에 없다")
     if problems:
         # Codex gives no prompt to read, so its subagent has to be told apart by name.
-        name = " Codex에서는 이름을 `review_<SHA>`, `security_<SHA>`로 짓고 `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
+        name = " Codex에서는 이름을 `review_<SHA>_spec`처럼 `review_<SHA>`나 `security_<SHA>`로 시작하게 짓고 `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
         return text, [f"{p}. 리뷰를 띄운다.{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
                       for p in problems]
     return (review_line(text, f"{', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []

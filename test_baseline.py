@@ -4690,9 +4690,12 @@ class ReviewReportTests(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"AGENT_TRANSCRIPTS": home}):
             Path(home, "s-1", "subagents").mkdir(parents=True)
-            rows = [{"role": "user", "message": {"content": [{"type": "text", "text": HEAD}]}}, {"type": "turn_ended", "status": "success"}]
-            Path(home, "s-1", "subagents", "c.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
-            self.assertEqual(b.cursor_runs("s-1"), [])
+            text, call = {"type": "text", "text": HEAD}, {"type": "tool_use", "name": "Shell"}
+            for answers, want in (([], 0), ([[text]], 1), ([[text], [call]], 0), ([[text, call]], 0), ([[call], [text]], 1)):
+                rows = [{"role": "user", "message": {"content": [text]}}, *({"role": "assistant", "message": {"content": a}} for a in answers),
+                        {"type": "turn_ended", "status": "success"}]
+                Path(home, "s-1", "subagents", "c.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                self.assertEqual(len(b.cursor_runs("s-1")), want, answers)
 
     def test_an_antigravity_review_is_finished_once_its_report_is_sent_to_the_session(self):
         import baseline as b
