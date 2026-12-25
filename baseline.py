@@ -4055,8 +4055,8 @@ def claude_runs(session):
 
 def codex_runs(session):
     """As claude_runs(), from sessions/**/rollout-*.jsonl. The prompt is stored encrypted, so the subagent's name stands in for
-    it: `review_<SHA>` for the `코드 리뷰: <SHA>` line, `security_<SHA>` for `보안 리뷰: <SHA>`, and any `_suffix`. The name takes a-z, 0-9 and _
-    (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/agent_path.rs, 2026-12-25). Old records are
+    it: `review_<SHA>` for the `코드 리뷰: <SHA>` line, `security_<SHA>` for `보안 리뷰: <SHA>`, and any `_suffix`.
+    The name takes a-z, 0-9 and _ (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/agent_path.rs, 2026-12-25). Old records are
     compressed (.jsonl.zst) and not read."""
     runs = []
     for path in sorted(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").glob("sessions/**/rollout-*.jsonl")):
@@ -4222,8 +4222,8 @@ def match_review_runs(text, kind, no_record):
     """(the text with 「리뷰」 filled from the run records, why the report may not be written). kind: preflight's, not the report's.
 
     The report needs a finished subagent of this session whose prompt said `코드 리뷰: <the reviewed head>`, and for an owner-merge
-    PR another whose prompt said `보안 리뷰: <SHA>`. A prompt that only names the SHA may be any other work on that commit. That a review ran, not that it was right: the session could still forge
-    the files (POLICY §5)."""
+    PR another whose prompt said `보안 리뷰: <SHA>`. A prompt that only names the SHA may be any other work on that commit.
+    That a review ran, not that it was right: the session could still forge the files (POLICY §5)."""
     if no_record:
         old = " / ".join(line[len("리뷰:"):].strip() for line in text.split("\n") if line.startswith("리뷰:"))
         old = re.sub(r" \(실행 기록 .*\)$", "", old) or "확인 못 함"  # a report read back from the PR
@@ -4251,7 +4251,7 @@ def match_review_runs(text, kind, no_record):
     if problems:
         # Codex gives no prompt to read, so its subagent has to be told apart by name.
         name = " Codex에서는 이름을 `review_<40자 SHA>`, `security_<40자 SHA>`로 짓고(뒤에는 `_spec`처럼 `_`로 이어 붙인다) `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
-        return text, [f"{p}. 지시문에 그 줄을 넣어 새 컨텍스트로 리뷰를 띄운다(구현 대화를 물려받은 fork는 세지 않는다).{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
+        return text, [f"{p}. 지시문에 그 줄을 넣어 새 컨텍스트로 리뷰를 띄운다(구현 대화를 물려받는 fork에는 맡기지 않는다).{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
                       for p in problems]
     return (review_line(text, f"{', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []
 
