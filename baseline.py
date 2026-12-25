@@ -923,7 +923,7 @@ MANAGED = {
 # The github profile's workflows of this version: consumer path -> sha256 of github/<name>. Not managed: check
 # does not need them. upgrade swaps a copy that still has these bytes for the tag's. test_baseline.py keeps them equal to github/.
 WORKFLOWS = {
-    ".github/workflows/ci.yml": "6628509a8e4b0116260c5475816b53aac4458cd60998337b89cc79138e53fddf",
+    ".github/workflows/ci.yml": "001a49b8d15850e1a8e27543e4efec18f111584ab4fa4a5da86b5620d8a4cdea",
     ".github/workflows/enqueue.yml": "42856473d43a699dff53dd65ed37a4c0afe773fc6ed4de9f31bad1f73650c773",
     ".github/workflows/merge-queue-dequeued.yml": "ead1744e29c00fb9efe845f006f1836be65f8ce4f45c2ade8cdfb2359c36243e",
     ".github/workflows/rerun-unacquired.yml": "2c0ecd8caada39b0d510f6cc5e54119d8fd86f7a57bf44e0e1fa06dc94352a08",
