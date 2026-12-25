@@ -19,13 +19,13 @@
 
 ## 0. 어느 경우인가
 
-GitHub 원격이 개인 계정에 있으면 시작하지 않고, 원본 `docs/start.md` 0절대로 저장소를 조직으로 옮겨 달라고 소유자에게 알린다. 소유자가 옮기지 않겠다고 하면 그대로 진행하고 보고에 적는다.
-
 작업 브랜치를 만든 뒤 고른다.
 
 - `.baseline/baseline.json`이 있으면 이미 v2다. 원본 `docs/start.md` 「판 올리기」를 한다(4절).
 - 코어 파일(`AGENTS.md`, `REVIEW.md`, `CLAUDE.md`, `.gitattributes`, `.mise.toml`, `.github/pull_request_template.md`, `.claude/`, `docs/agents/`)이 하나도 없으면 새 저장소다. 원본 `docs/start.md` 1절을 한다(1절).
 - 그 밖에는 이미 있는 저장소다. v1 소비 레포도 여기다. 원본 `docs/start.md` 2절을 한다(2절).
+
+새 저장소나 이미 있는 저장소인데 GitHub 원격이 개인 계정에 있으면 `init`·`migrate` 전에 멈추고, 원본 `github/README.md` 「조직 설정」대로 저장소를 조직으로 옮겨 달라고 소유자에게 알린다.
 
 ## 1. 새 저장소
 
