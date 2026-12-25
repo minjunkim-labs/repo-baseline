@@ -12,7 +12,8 @@ import sys
 import tempfile
 import unittest
 
-for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID"):
+for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID", "GEMINI_CLI",
+             "GROK_SESSION_ID"):
     os.environ.pop(name, None)  # or review-report reads the run records of the session that runs these tests
 
 REAL_RUN = subprocess.run  # tests patch subprocess.run; git still runs for real
@@ -4636,7 +4637,7 @@ class ReviewReportTests(unittest.TestCase):
                         {"type": "event_msg", "payload": {"type": "task_started"}},
                         {"type": "response_item", "payload": {"type": "custom_tool_call", "input": f"git diff {HEAD}"}},
                         {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": f"git log: {HEAD}"}},
-                        {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "없음" if finished else None}})
+                        {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "없음" if finished else " "}})
                 elif tool == "antigravity":
                     put(f"brain/s-1/.system_generated/subagents/c{i}.json", {})
                     put(f"brain/c{i}/.system_generated/logs/transcript_full.jsonl",
@@ -4646,6 +4647,19 @@ class ReviewReportTests(unittest.TestCase):
                         {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x-high", "tool_calls": [
                             {"name": "send_message", "args": {"Recipient": "s-1"}} if finished else {"name": "run_command"}]},
                         {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x-high", "content": "waiting"})
+                elif tool == "gemini":
+                    put("home/.gemini/tmp/p/.project_root")
+                    Path(home, "home/.gemini/tmp/p/.project_root").write_text(str(Path.cwd()), encoding="utf-8")
+                    put(f"home/.gemini/tmp/p/chats/s-1/c{i}.jsonl",
+                        {"sessionId": f"c{i}", "kind": "subagent"},
+                        {"type": "user", "content": [{"text": f"memory: {HEAD}"}, {"text": prompt}]},
+                        {"type": "gemini", "content": "", "model": "gemini-x", "toolCalls": [{"name": "complete_task", "status": "error"}]},
+                        {"type": "user", "content": [{"functionResponse": {"response": {"output": HEAD}}}]},
+                        {"$set": {"summary": "없음"} if finished else {"lastUpdated": "t"}})
+                elif tool == "grok":
+                    put(f"sessions/%2Fp/s-1/subagents/c{i}/meta.json",
+                        {"parent_session_id": "s-1", "prompt": prompt, "status": "completed" if finished else "cancelled",
+                         "effective_context_source": "new", "effective_model_id": "grok-x"})
                 else:
                     put(f"s-1/subagents/c{i}.jsonl",
                         {"role": "user", "message": {"content": [{"type": "text", "text": f"<user_query>\n{prompt}\n</user_query>"}]}},
@@ -4653,6 +4667,8 @@ class ReviewReportTests(unittest.TestCase):
                         {"type": "turn_ended", "status": "success" if finished else "error"})
             env = {"codex": {"CODEX_THREAD_ID": "s-1", "CODEX_HOME": home},
                    "antigravity": {"ANTIGRAVITY_CONVERSATION_ID": "s-1", "ANTIGRAVITY_APP_DATA_DIR": home},
+                   "gemini": {"GEMINI_CLI": "1", "GEMINI_CLI_HOME": str(Path(home, "home"))},
+                   "grok": {"GROK_SESSION_ID": "s-1", "GROK_HOME": home},
                    "cursor": {"CURSOR_CONVERSATION_ID": "s-1", "AGENT_TRANSCRIPTS": home}}[tool]
             gh = self.gh(changes)
             with mock.patch.dict(os.environ, env):
@@ -4666,6 +4682,8 @@ class ReviewReportTests(unittest.TestCase):
         for tool, line, (review, security, other) in (
                 ("codex", "Codex · gpt-x · high", ((f"review_{HEAD}_spec", False), (f"security_{HEAD}", False), ("worker", False))),
                 ("antigravity", "Antigravity · gemini-x-high · 확인 못 함", plain),
+                ("gemini", "Gemini CLI · gemini-x · 확인 못 함", plain),
+                ("grok", "Grok CLI · grok-x · 확인 못 함", plain),
                 ("cursor", "Cursor · 확인 못 함 · 확인 못 함", plain)):
             with self.subTest(tool):
                 code, out, body = self.other_tool(tool, [(review, True), (other, True)], text)
@@ -4684,6 +4702,32 @@ class ReviewReportTests(unittest.TestCase):
             code, out, _ = self.other_tool("codex", [(agent, True)], text)
             self.assertEqual(code, want, out)
         self.assertIn("security_<40자 SHA>", out)
+
+    def test_a_grok_run_counts_only_with_a_new_context_in_this_session(self):
+        import baseline as b
+        from unittest import mock
+        good = {"parent_session_id": "s-1", "prompt": HEAD, "status": "completed", "effective_context_source": "new"}
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"GROK_HOME": home}):
+            meta = Path(home, "sessions", "p", "s-1", "subagents", "c", "meta.json")
+            meta.parent.mkdir(parents=True)
+            for change, want in (({}, 1), ({"effective_context_source": "forked"}, 0), ({"effective_context_source": "resumed"}, 0),
+                                 ({"effective_context_source": None}, 0), ({"parent_session_id": "s-2"}, 0), ({"status": "running"}, 0)):
+                meta.write_text(json.dumps({**good, **change}), encoding="utf-8")
+                self.assertEqual(len(b.grok_runs("s-1")), want, change)
+            meta.write_text("{", encoding="utf-8")
+            self.assertEqual(b.grok_runs("s-1"), [])
+
+    def test_a_gemini_run_of_another_folder_is_not_a_review(self):
+        import baseline as b
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"GEMINI_CLI_HOME": home}):
+            run = Path(home, ".gemini", "tmp", "p", "chats", "s-1", "c.jsonl")
+            run.parent.mkdir(parents=True)
+            run.write_text("\n".join(map(json.dumps, ({"type": "user", "content": [{"text": HEAD}]}, {"type": "gemini", "model": "m"},
+                                                      {"$set": {"summary": "없음"}}))), encoding="utf-8")
+            for folder, want in ((Path.cwd(), 1), (Path.cwd().parent, 1), (Path(home, "other"), 0), ("", 0)):
+                Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(folder), encoding="utf-8")
+                self.assertEqual(len(b.gemini_runs("1")), want, folder)
 
     def test_a_cursor_run_without_a_closing_report_is_not_a_review(self):
         import baseline as b

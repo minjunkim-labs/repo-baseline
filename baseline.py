@@ -4067,7 +4067,7 @@ def codex_runs(session):
             if row.get("type") == "turn_context":
                 used.add(used_line("Codex", item.get("model"), item.get("effort")))
             elif row.get("type") == "event_msg" and kind in ("task_started", "task_complete", "turn_aborted"):
-                done = kind == "task_complete" and bool(item.get("last_agent_message"))
+                done = kind == "task_complete" and bool(str(item.get("last_agent_message") or "").strip())
         if used and done:
             runs.append((("보안 리뷰: " if name[1] == "security" else "") + name[2], used))
     return runs
@@ -4121,10 +4121,57 @@ def cursor_runs(session):
     return runs
 
 
+def gemini_runs(_):
+    """As claude_runs(), from tmp/<project>/chats/<session>/<id>.jsonl. The shell gets no session id, so the sessions of the folder
+    this runs in all count: the SHA in the prompt ties a review to the head. A summary is written only for a subagent that
+    completed its task (https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/agents/local-executor.ts,
+    2026-12-25)."""
+    here = Path.cwd().resolve()
+    runs = []
+    for marker in sorted((Path(os.environ.get("GEMINI_CLI_HOME") or Path.home()) / ".gemini" / "tmp").glob("*/.project_root")):
+        project = marker.read_text(encoding="utf-8", errors="replace").strip()
+        if not project or Path(project).resolve() not in (here, *here.parents):
+            continue
+        for path in sorted(marker.parent.glob("chats/*/*.jsonl")):
+            prompt, used, done = None, set(), False
+            for row in json_rows(path):
+                if row.get("type") == "user" and prompt is None:
+                    parts = row.get("content")
+                    parts = parts if isinstance(parts, list) else [parts]
+                    # The parts before the last one are the folder's memory files.
+                    last = parts[-1] if parts else None
+                    prompt = str((last.get("text") if isinstance(last, dict) else last) or "")
+                elif row.get("type") == "gemini":
+                    used.add(used_line("Gemini CLI", row.get("model")))
+                elif isinstance(row.get("$set"), dict) and row["$set"].get("summary"):
+                    done = True
+            if prompt and used and done:
+                runs.append((prompt, used))
+    return runs
+
+
+def grok_runs(session):
+    """As claude_runs(), from sessions/<folder>/<session>/subagents/<id>/meta.json. Only a new context counts: a forked or resumed
+    one has an earlier conversation (POLICY §3). The fields: SubagentMeta in https://github.com/xai-org/grok-build/blob/
+    2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/agent/subagent/mod.rs, 2026-12-25."""
+    runs = []
+    home = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
+    for path in sorted(home.glob(f"sessions/*/{session}/subagents/*/meta.json")):
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if (isinstance(meta, dict) and meta.get("parent_session_id") == session and meta.get("status") == "completed"
+                and meta.get("effective_context_source") == "new" and isinstance(meta.get("prompt"), str)):
+            runs.append((meta["prompt"], {used_line("Grok CLI", meta.get("effective_model_id"))}))
+    return runs
+
+
 # The variable each tool gives its shell, and the reader of its records. The record files are not documented, so a change of
 # format, like a tool that is not here, ends in a refusal. One tool started from another sees both variables: all are read.
 RUN_RECORDS = (("CLAUDE_CODE_SESSION_ID", claude_runs), ("CODEX_THREAD_ID", codex_runs),
-               ("ANTIGRAVITY_CONVERSATION_ID", antigravity_runs), ("CURSOR_CONVERSATION_ID", cursor_runs))
+               ("ANTIGRAVITY_CONVERSATION_ID", antigravity_runs), ("CURSOR_CONVERSATION_ID", cursor_runs),
+               ("GEMINI_CLI", gemini_runs), ("GROK_SESSION_ID", grok_runs))
 
 
 def review_line(text, value):
