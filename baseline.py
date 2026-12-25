@@ -3992,25 +3992,30 @@ def review_runs(session):
     root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     runs = []
     for path in sorted(root.glob(f"projects/*/{session}/subagents/**/agent-*.jsonl")):
-        prompt, used, last = None, set(), None
+        prompt, used, done, handback = None, set(), False, set()
         with path.open(encoding="utf-8", errors="replace") as f:
             for line in f:
                 try:
                     row = json.loads(line)
                     kind, message = row["type"], row["message"]
-                    if kind == "user" and prompt is None:
-                        content = message["content"]
-                        prompt = content if isinstance(content, str) else "\n".join(b["text"] for b in content if b["type"] == "text")
+                    content = message["content"]
+                    blocks = [] if isinstance(content, str) else content
+                    if kind == "user":
+                        if prompt is None:
+                            prompt = content if isinstance(content, str) else "\n".join(b["text"] for b in blocks if b["type"] == "text")
+                        # A subagent may end by handing its report over with this tool, with no closing turn after it.
+                        done = done or any(b.get("tool_use_id") in handback and not b.get("is_error") for b in blocks)
                     if kind != "assistant":
                         continue
-                    last, model = message["stop_reason"], message["model"]
-                except (ValueError, KeyError, TypeError):
+                    done, model = message["stop_reason"] == "end_turn", message["model"]
+                    handback |= {b["id"] for b in blocks if b.get("name") == "SubagentHandback"}
+                except (ValueError, KeyError, TypeError, AttributeError):
                     continue
                 if model != "<synthetic>":  # the tool's own message
                     # Only a plain name goes into the public PR body: a cloud provider's model id can hold an account number.
                     used.add(" · ".join(value if isinstance(value, str) and re.fullmatch(r"[A-Za-z][\w.-]*", value) else "확인 못 함"
                                         for value in (model, row.get("effort"))))
-        if prompt and used and last == "end_turn":
+        if prompt and used and done:
             runs.append((prompt, used))
     return runs
 
@@ -4036,7 +4041,7 @@ def match_review_runs(text, kind, no_record):
     fields = review_fields("## Review\n" + text)
     if not re.fullmatch(r"[0-9A-Za-z_-]+", session) or kind == "docs" and fields["등급"] != OWNER:
         return text, []  # another tool or a person, whose records are not read; docs need no review
-    mark = re.compile(r"보안 리뷰: *`?([0-9a-f]{40})")
+    mark = re.compile(r"^[ \t]*보안 리뷰: *`?([0-9a-f]{40})`?[ \t]*$", re.M)  # not a quoted Review line, which goes on
     runs = [(mark.findall(prompt), prompt, used) for prompt, used in review_runs(session)]
     seen, problems = [], []
     if SHA_RE.fullmatch(fields["리뷰한 head"] or ""):  # report_problems says so if not

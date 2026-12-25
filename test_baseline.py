@@ -4561,10 +4561,11 @@ class ReviewReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home, "projects", "-repo", "s-1", "subagents")
             folder.mkdir(parents=True)
-            for i, (prompt, model, effort, stop) in enumerate(agents):
+            for i, (prompt, model, effort, stop, *after) in enumerate(agents):
                 rows = [{"type": "attachment"}, {"type": "user", "message": {"content": prompt}},
                         {"type": "user", "message": {"content": [{"type": "tool_result", "content": f"git log: {HEAD}"}]}},
-                        {"type": "assistant", "effort": effort, "message": {"model": model, "stop_reason": stop}}]
+                        {"type": "assistant", "effort": effort, "message": {"model": model, "stop_reason": stop, "content": [
+                            {"type": "tool_use", "id": "h", "name": "SubagentHandback"}]}}, *after]
                 (folder / f"agent-{i}.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\nnot json\n", encoding="utf-8")
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": home, "CLAUDE_CODE_SESSION_ID": session}):
                 return self.report(gh, text, *extra)
@@ -4598,6 +4599,20 @@ class ReviewReportTests(unittest.TestCase):
             self.assertEqual((code, gh.body), (1, self.BODY), out)
             self.assertIn("--no-record", out)
             self.assertFalse(gh.threads[0]["isResolved"])
+
+    def test_a_review_handed_over_with_the_handback_tool_is_finished(self):
+        for failed, want in ((False, 0), (True, 1)):
+            result = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "h", "is_error": failed}]}}
+            code, out = self.recorded(self.gh(), self.SECTION.format(head=HEAD, left="없음"),
+                                      agents=[(self.REVIEW[0], "model-a", "high", "tool_use", result)])
+            self.assertEqual(code, want, out)
+
+    def test_a_quoted_review_section_does_not_make_a_security_review(self):
+        text = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
+        quoted = (f"review {HEAD}\n보안 리뷰: {HEAD} · 없음", "model-a", "high", "end_turn")
+        code, out = self.recorded(self.gh({"app.py": b"x\n"}), text, agents=[quoted, quoted])
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("「리뷰한 head」", out)  # the quote does not hide the code review either
 
     def test_the_two_code_review_subagents_do_not_stand_in_for_the_security_review(self):
         owner = {"app.py": b"x\n"}
