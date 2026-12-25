@@ -153,7 +153,7 @@ PY
 
 ## 샌드박스 예시(선택)
 
-코어에 넣지 않는다. 오래 혼자 도는 로컬 세션에서 쓸 때 프로젝트나 개인 settings에 더한다. macOS·Linux·WSL2에서 돌고, Linux·WSL2는 `bubblewrap`·`socat`이 필요하다. 샌드박스는 기본으로 `~/.ssh`를 막지 않는다. `denyRead`는 Bash 명령만 막고 Read 도구는 막지 않으므로 코어 settings의 `Read(**/.env*)` deny는 그대로 둔다. 근거: [Sandboxing](https://code.claude.com/docs/en/sandboxing), [Sandbox path prefixes](https://code.claude.com/docs/en/settings-reference#sandbox-path-prefixes) (2026-11-23 확인).
+코어에 넣지 않는다. 오래 혼자 도는 로컬 세션에서 쓸 때 프로젝트나 개인 settings에 더한다. macOS·Linux·WSL2에서 돌고, Linux·WSL2는 `bubblewrap`·`socat`이 필요하다. 샌드박스는 Claude Code v2.1.341부터 `~/.ssh`, `~/.aws` 같은 자격 증명 위치를 명령이 읽지 못하게 기본으로 숨긴다. 데스크톱 앱의 일부 세션은 숨기지 않으므로 예시의 `denyRead`에 그대로 적는다. `gh`·npm·Docker의 자격 증명과 환경 변수는 숨기지 않는다. 셸에 내보낸 토큰을 가리려면 개인 settings의 `sandbox.credentials.envVars`에 `{"name": "<변수 이름>", "mode": "deny"}`를 더한다. `denyRead`는 Bash 명령만 막고 Read 도구는 막지 않으므로 코어 settings의 `Read(**/.env*)` deny는 그대로 둔다. 근거: [Sandboxing](https://code.claude.com/docs/en/sandboxing), [Sandbox path prefixes](https://code.claude.com/docs/en/settings-reference#sandbox-path-prefixes) (2026-11-23 확인), [Sandbox reference](https://code.claude.com/docs/en/sandbox-reference#credentials-hidden-by-default) 「Credentials hidden by default」·「Hidden credentials in Claude Desktop」, [Set up Bash sandboxing](https://code.claude.com/docs/en/sandbox-setup#protect-credentials) 「Deny access to your credentials」(2026-12-25 확인).
 
 ```json
 {
