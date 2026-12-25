@@ -3992,11 +3992,92 @@ def read_report(path):
         return f.read().decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as text-mode open() reads
 
 
+def review_runs(session):
+    """[(first prompt, {"model · effort"})] of the subagents this Claude Code session started and that finished, from
+    projects/<project>/<session>/subagents/agent-<id>.jsonl (https://code.claude.com/docs/en/sub-agents, 2026-12-25).
+    The fields inside are not documented: a record that does not read as expected is left out, so a format change ends in
+    a refusal, not in a pass."""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    runs = []
+    for path in sorted(root.glob(f"projects/*/{session}/subagents/**/agent-*.jsonl")):
+        prompt, used, done, handback = None, set(), False, set()
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                    kind = row["type"]
+                    done = done and kind != "assistant"  # before the rest, so a turn that cannot be read is not finished
+                    message = row["message"]
+                    content = message["content"]
+                    blocks = [] if isinstance(content, str) else content
+                    if kind == "user":
+                        if prompt is None:
+                            prompt = content if isinstance(content, str) else "\n".join(b["text"] for b in blocks if b["type"] == "text")
+                        # A subagent may end by handing its report over with this tool, with no closing turn after it.
+                        done = done or any(b.get("tool_use_id") in handback and not b.get("is_error") for b in blocks)
+                    if kind != "assistant":
+                        continue
+                    done, model = message["stop_reason"] == "end_turn", message["model"]
+                    handback |= {b["id"] for b in blocks if b.get("name") == "SubagentHandback"}
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+                if model != "<synthetic>":  # the tool's own message
+                    # Only a plain name goes into the public PR body: a cloud provider's model id can hold an account number.
+                    used.add(" · ".join(value if isinstance(value, str) and re.fullmatch(r"[A-Za-z][\w.-]*", value) else "확인 못 함"
+                                        for value in (model, row.get("effort"))))
+        if prompt and used and done:
+            runs.append((prompt, used))
+    return runs
+
+
+def review_line(text, value):
+    """The report text with `리뷰: value` as its only 「리뷰」 line."""
+    lines = text.split("\n")
+    at = next((i for i, line in enumerate(lines) if line.startswith("리뷰:")), 0)
+    return "\n".join(lines[:at] + [f"리뷰: {value}"] + [line for line in lines[at:] if not line.startswith("리뷰:")])
+
+
+def match_review_runs(text, kind, no_record):
+    """(the text with 「리뷰」 filled from the run records, why the report may not be written). kind: preflight's, not the report's.
+
+    A Claude Code session's report needs a finished subagent whose prompt named the reviewed head, and for an owner-merge PR
+    another whose prompt said `보안 리뷰: <SHA>`. That a review ran, not that it was right: the session could still forge
+    the files (POLICY §5)."""
+    if no_record:
+        old = " / ".join(line[len("리뷰:"):].strip() for line in text.split("\n") if line.startswith("리뷰:"))
+        old = re.sub(r" \(실행 기록 .*\)$", "", old) or "확인 못 함"  # a report read back from the PR
+        return review_line(text, f"{old} (실행 기록 없음: {no_record})"), []
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    fields = review_fields("## Review\n" + text)
+    if not re.fullmatch(r"[0-9A-Za-z_-]+", session) or kind == "docs" and fields["등급"] != OWNER:
+        return text, []  # another tool or a person, whose records are not read; docs need no review
+    mark = re.compile(r"^[ \t*`-]*보안 리뷰:[ *`]*([0-9a-f]{40})[ \t\r*`.]*$", re.M)  # not a quoted Review line, which goes on
+    runs = [(mark.findall(prompt), prompt, used) for prompt, used in review_runs(session)]
+    seen, problems = [], []
+    if SHA_RE.fullmatch(fields["리뷰한 head"] or ""):  # report_problems says so if not
+        found = [used for marked, prompt, used in runs if not marked and fields["리뷰한 head"] in prompt]
+        seen += found
+        if not found:
+            problems.append(f"지시문에 「리뷰한 head」 {fields['리뷰한 head']}가 있는 끝난 리뷰 하위 에이전트가 이 세션에 없다")
+    security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")  # review-status refuses an owner-merge PR without it
+    if security and (kind == "owner" or fields["등급"] == OWNER):
+        found = [used for marked, _, used in runs if security[1] in marked]
+        seen += found
+        if not found:
+            problems.append(f"지시문에 `보안 리뷰: {security[1]}` 줄이 있는 끝난 하위 에이전트가 이 세션에 없다")
+    if problems:
+        return text, [p + ". 리뷰를 띄우거나, 다른 세션·도구가 리뷰했으면 `--no-record <까닭>`을 준다(POLICY §3)" for p in problems]
+    return (review_line(text, f"Claude Code · {', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []
+
+
 def cmd_review_report(args):
     """Write the `## Review` section last: thread replies and resolutions first, so the report is the latest record."""
     try:
         if bool(args.file) == bool(args.exception or args.owner_decision):
             raise ValueError("--file과 --exception·--owner-decision 가운데 한쪽만 준다")
+        no_record = (args.no_record or "").strip()
+        if args.no_record is not None and (not args.file or no_record.splitlines() != [no_record]):
+            raise ValueError("--no-record는 --file과 함께 주는 까닭 한 줄이다")
         given = {}
         for item in args.exception:
             sha, _, reason = item.partition("=")
@@ -4054,6 +4135,12 @@ def cmd_review_report(args):
             # POLICY §5: a report on an earlier head stands when the commits after it changed only docs
             at = reviewed if reviewed != head and docs_after_review(snap, reviewed) is None else head
             problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
+            if no_record or os.environ.get("CLAUDE_CODE_SESSION_ID"):
+                checked = preflight(snap, args.remote)
+                if checked is None or checked["head"] != head:
+                    raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+                text, unseen = match_review_runs(text, checked["kind"], no_record)
+                problems += unseen
         if problems:
             for problem in problems:
                 print(f"review-report: 쓰지 않는다: {problem}")
@@ -5854,6 +5941,8 @@ def main(argv=None):
     report_parser.add_argument("--owner-decision", action="store_true",
                                help="소유자 병합 PR만: 이미 쓴 칸은 두고 「남은 지적」의 `[Spec|Standards] P1:` 항목을 모두 "
                                     "`[소유자 판단] P1:`로 바꾼다(POLICY §3, 라운드 상한 뒤). --file과 함께 쓰지 않는다")
+    report_parser.add_argument("--no-record", metavar="까닭",
+                               help="이 Claude Code 세션의 하위 에이전트가 아닌 리뷰(다른 세션·도구)일 때 그 까닭. 「리뷰」 줄에 남는다. --file과 함께 쓴다")
     report_parser.add_argument("--thread", action="append", default=[], metavar="ID=판정",
                                help="판정한 리뷰 스레드 댓글 id와 답글(여러 번)")
     report_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
