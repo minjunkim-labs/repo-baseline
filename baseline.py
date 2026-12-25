@@ -4089,7 +4089,11 @@ def antigravity_runs(session):
             if row.get("type") == "SYSTEM_MESSAGE" and prompt is None and (message := sent.search(content)):
                 prompt = message[1]
             elif row.get("type") == "PLANNER_RESPONSE":
-                done = row.get("status") == "DONE" and bool(content) and not row.get("tool_calls")
+                calls = row.get("tool_calls") or []
+                # The report goes over with this tool, and the caller goes on before the closing turn is written.
+                handed = calls and all(isinstance(c, dict) and c.get("name") == "send_message" and isinstance(c.get("args"), dict)
+                                       and c["args"].get("Recipient") == session for c in calls)
+                done = row.get("status") == "DONE" and bool(handed or content and not calls)
                 used.add(used_line("Antigravity", row.get("model")))  # the effort is part of the model's name
         if prompt and used and done:
             runs.append((prompt, used))

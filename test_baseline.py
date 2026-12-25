@@ -4685,6 +4685,21 @@ class ReviewReportTests(unittest.TestCase):
             self.assertEqual(code, want, out)
         self.assertIn("security_<SHA>", out)
 
+    def test_an_antigravity_review_is_finished_once_its_report_is_sent_to_the_session(self):
+        import baseline as b
+        from unittest import mock
+        for calls, want in ((["s-1"], 1), (["other"], 0), (["s-1", None], 0)):
+            with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DATA_DIR": home}):
+                logs = Path(home, "brain", "c", ".system_generated", "logs")
+                logs.mkdir(parents=True)
+                Path(home, "brain", "s-1", ".system_generated", "subagents").mkdir(parents=True)
+                Path(home, "brain", "s-1", ".system_generated", "subagents", "c.json").write_text("{}", encoding="utf-8")
+                rows = [{"type": "SYSTEM_MESSAGE", "content": f"[Message] sender=s-1 p=H content=review {HEAD}\n</SYSTEM_MESSAGE>"},
+                        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x", "tool_calls": [
+                            {"name": "send_message", "args": {"Recipient": to}} if to else {"name": "run_command", "args": {}} for to in calls]}]
+                (logs / "transcript_full.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                self.assertEqual(len(b.antigravity_runs("s-1")), want, calls)
+
     def test_a_tool_started_from_another_finds_the_reviews_of_both(self):
         from unittest import mock
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "s-2", "CODEX_HOME": "/nonexistent"}):
