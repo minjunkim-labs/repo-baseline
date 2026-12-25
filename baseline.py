@@ -108,7 +108,7 @@ MANAGED = {
     "AGENTS.md": {"block_sha256": "a0d5f4e8a7335519355d4de22ef3c28566a73d5c125bc0ed239dedb23c6a7a3b"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "87b2ea3f7b186f14c1ec8742ab7ba1121cc567ebb4f6083f2c62842d32abf5e1"},
-    ".github/pull_request_template.md": {"sha256": "1344670b2a6af3e62de968996f77bd2a337ad830a81c7c697f98e13fefba8fcf"},
+    ".github/pull_request_template.md": {"sha256": "dd085ab0bccf989f7c649e0a9187c8a0c1b02c743fb8c5ee819d258765659660"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "68bb4cf05ea598b71e120f4aef9bdad9914b928d23daf174b35461a9392f145b"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
@@ -3514,8 +3514,13 @@ def cmd_review_status(args):
     return 1 if left or owner else 0
 
 
+# gh's own hint: a `hint: ` line, then an indented gh command. The squash commit would keep it on main.
+GH_HINT = re.compile(r"^hint: .*\n[ \t]+gh ", re.M)
+
+
 def body_problems(body, report):
-    """PR 본문에서 비어 있는 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸(POLICY §2). upgrade·Dependabot 예외 PR은 템플릿이 없어 건너뛴다.
+    """PR 본문에서 비어 있는 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸(POLICY §2)과 섞여 든 gh 안내 문구.
+    upgrade·Dependabot 예외 PR은 템플릿이 없어 건너뛴다.
 
     enqueue와 review-status가 같이 쓴다. 칸이 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
     if report["reasons"][:1] in (["upgrade 예외"], ["Dependabot 예외"]):
@@ -3527,6 +3532,9 @@ def body_problems(body, report):
         return False
     problems = [f"PR 본문 {where}의 「{name}:」 칸이 비어 있다" for where, name in (("Summary", "완료 기준"), ("Evidence", "실행 확인"))
                 if not filled(section((body or "").encode("utf-8"), where), name)]
+    if GH_HINT.search(body or ""):
+        problems.append("PR 본문에 `gh`의 안내 문구(`hint: …`)가 섞였다. 그 줄들을 지운다. "
+                        "본문은 `gh pr view <PR> --json body --jq .body`로 읽고 stderr를 합치지 않는다")
     return problems
 
 

@@ -83,7 +83,7 @@ repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이�
 | `.gitattributes`(하위 폴더 포함) | 줄 끝과 diff 표시 방식을 정한다 |
 | 저장소가 정한 경로 | 인증, 결제, 권한, migration, 저장 형식 등. `REVIEW.md`의 「민감한 파일」 절에 적는다 |
 
-PR 본문 Merge Danger에 영향 범위, revert로 돌아오지 않는 것(예: 배포한 페이지, 바뀐 데이터. 없으면 `없음`), 걸린 민감한 파일을 적는다.
+PR 본문 Merge Danger에 영향 범위와 revert로 돌아오지 않는 것(예: 배포한 페이지, 바뀐 데이터. 없으면 `없음`)을 적는다. 걸린 민감한 파일은 `review-preflight`가 출력하므로 적지 않는다.
 
 ## 5. 병합
 
@@ -92,7 +92,7 @@ PR 본문 Merge Danger에 영향 범위, revert로 돌아오지 않는 것(예: 
   - 등급이 자동 병합이고, head가 그 SHA이고, 필수 CI가 통과했다.
   - fork가 아니고, 작성자와 모든 커밋 작성자가 쓰기 권한이 있는 계정이다(Dependabot 예외는 `dependabot[bot]`). 클라우드 세션의 커밋 이메일 `noreply@anthropic.com`은 커밋 작성자 검사만 건너뛴다. 이메일은 push한 사람을 증명하지 않는다.
   - 열린 리뷰 스레드와 사람의 변경 요청이 없다.
-  - 본문 「완료 기준」·「실행 확인」 칸이 비지 않았다(두 예외는 빼고).
+  - 본문 「완료 기준」·「실행 확인」 칸이 비지 않았고, `gh`가 stderr에 쓰는 안내 문구(`hint: …`)가 본문에 섞이지 않았다(두 예외는 빼고).
   - 문서가 아니면 Review 칸의 「리뷰한 head」·「등급」·「남은 지적」이 §3에 맞고, 보고 뒤에 판정하지 않은 외부 리뷰가 없다.
 - 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기·올리기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask와 `enqueue` allow 규칙은 두지 않는다.
 - `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)은 사본의 sha256이 `settings.json`의 고정값과 같고 origin이 고정한 저장소일 때만 명령 확인을 없앤다. 조건의 원본은 그 파일의 머리 주석이다.
