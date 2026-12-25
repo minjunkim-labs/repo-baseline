@@ -12,7 +12,9 @@ import sys
 import tempfile
 import unittest
 
-os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # or review-report asks for the run records of the session that runs these tests
+for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID", "GEMINI_CLI",
+             "GROK_SESSION_ID"):
+    os.environ.pop(name, None)  # or review-report reads the run records of the session that runs these tests
 
 REAL_RUN = subprocess.run  # tests patch subprocess.run; git still runs for real
 ROOT = Path(__file__).resolve().parent
@@ -4555,11 +4557,11 @@ class UnlabelTests(unittest.TestCase):
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰: 도구 · 모델 · 보통\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 자동 병합\n버린 지적: 없음\n남은 지적: {left}\n"
     # SECTION as review-report writes it: 등급, 버린 지적 and 남은 지적 shown, the rest folded (GitHub needs the blank lines)
-    FOLDED = ("등급: 자동 병합\n\n<details><summary>리뷰 기록</summary>\n\n리뷰: 도구 · 모델 · 보통\n"
+    FOLDED = ("등급: 자동 병합\n\n<details><summary>리뷰 기록</summary>\n\n리뷰: 도구 · 모델 · 보통 (실행 기록 없음: 시험)\n"
               "리뷰한 head: {head}\n검토 범위: 1/1\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: {left}\n")
     BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
 
-    def report(self, gh, text, *extra, remote="false"):
+    def report(self, gh, text, *extra, remote="false", no_record="시험"):
         import baseline as b
         import tempfile
         from contextlib import redirect_stdout, redirect_stderr
@@ -4570,7 +4572,7 @@ class ReviewReportTests(unittest.TestCase):
             f.write(text)
         with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
                 redirect_stdout(out), redirect_stderr(out):
-            code = b.main(["review-report", PR_URL, "--file", f.name, *extra])
+            code = b.main(["review-report", PR_URL, "--file", f.name, *(["--no-record", no_record] if no_record else []), *extra])
         os.unlink(f.name)
         return code, out.getvalue()
 
@@ -4595,7 +4597,7 @@ class ReviewReportTests(unittest.TestCase):
                             {"type": "tool_use", "id": "h", "name": "SubagentHandback"}]}}, *after]
                 (folder / f"agent-{i}.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\nnot json\n", encoding="utf-8")
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": home, "CLAUDE_CODE_SESSION_ID": session}):
-                return self.report(gh, text, *extra)
+                return self.report(gh, text, *extra, no_record=None)
 
     REVIEW = (f"review {HEAD}", "model-a", "high", "end_turn")
     SECURITY = (f"prompts/review.md\n보안 리뷰: {HEAD}", "model-b", "high", "end_turn")
@@ -4607,6 +4609,192 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("\n리뷰: Claude Code · model-a · high (실행 기록 1개)\n", gh.body)
         self.assertNotIn("도구 · 모델 · 보통", gh.body)
+
+    def test_without_a_record_to_read_the_report_is_not_written_whatever_the_tool(self):
+        text = self.SECTION.format(head=HEAD, left="없음")
+        gh = self.gh()
+        code, out = self.report(gh, text, no_record=None)  # a tool whose records are not read, or a person
+        self.assertEqual((code, gh.body), (1, self.BODY), out)
+        self.assertIn("--no-record", out)
+        gh = self.gh({"docs/a.md": b"x\n"})  # docs need no review
+        code, out = self.report(gh, text, no_record=None)
+        self.assertEqual(code, 0, out)
+
+    def other_tool(self, tool, agents, text, changes=None):
+        """report() in a session of this tool whose subagents left these (prompt, finished) records."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home:
+            def put(path, *rows):
+                Path(home, path).parent.mkdir(parents=True, exist_ok=True)
+                Path(home, path).write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            for i, (prompt, finished) in enumerate(agents):
+                if tool == "codex":  # the prompt here is (name, forked)
+                    name, forked = prompt
+                    put(f"sessions/2026/12/25/rollout-{i}.jsonl",
+                        {"type": "session_meta", "payload": {"id": f"c{i}", "parent_thread_id": "s-1", "agent_path": f"/root/{name}",
+                                                             **({"forked_from_id": "s-1"} if forked else {})}},
+                        {"type": "turn_context", "payload": {"model": "gpt-x", "effort": "high"}},
+                        {"type": "event_msg", "payload": {"type": "task_started"}},
+                        {"type": "response_item", "payload": {"type": "custom_tool_call", "input": f"git diff {HEAD}"}},
+                        {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": f"git log: {HEAD}"}},
+                        {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "없음" if finished else " "}})
+                elif tool == "antigravity":
+                    put(f"brain/s-1/.system_generated/subagents/c{i}.json", {})
+                    put(f"brain/c{i}/.system_generated/logs/transcript_full.jsonl",
+                        {"type": "SYSTEM_MESSAGE", "content": f"<SYSTEM_MESSAGE>\nrecalled from s-1: {HEAD}\n</SYSTEM_MESSAGE>"},
+                        {"type": "SYSTEM_MESSAGE", "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=t sender=s-1 priority=HIGH "
+                                                              f"content={prompt}\n</SYSTEM_MESSAGE>"},
+                        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x-high", "tool_calls": [
+                            {"name": "send_message", "args": {"Recipient": "s-1"}} if finished else {"name": "run_command"}]},
+                        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x-high", "content": "waiting"})
+                elif tool == "gemini":
+                    put("home/.gemini/tmp/p/.project_root")
+                    Path(home, "home/.gemini/tmp/p/.project_root").write_text(str(Path.cwd()), encoding="utf-8")
+                    put(f"home/.gemini/tmp/p/chats/s-1/c{i}.jsonl",
+                        {"sessionId": f"c{i}", "kind": "subagent"},
+                        {"type": "user", "content": [{"text": f"memory: {HEAD}"}, {"text": prompt}]},
+                        {"type": "gemini", "content": "", "model": "gemini-x", "toolCalls": [{"name": "complete_task", "status": "error"}]},
+                        {"type": "user", "content": [{"functionResponse": {"response": {"output": HEAD}}}]},
+                        {"$set": {"summary": "없음"} if finished else {"lastUpdated": "t"}})
+                elif tool == "grok":
+                    put(f"sessions/%2Fp/s-1/subagents/c{i}/meta.json",
+                        {"parent_session_id": "s-1", "prompt": prompt, "status": "completed" if finished else "cancelled",
+                         "effective_context_source": "new", "effective_model_id": "grok-x", "child_session_id": f"c{i}"})
+                    put(f"sessions/%2Fp/c{i}/updates.jsonl",
+                        {"params": {"update": {"sessionUpdate": "turn_completed", "stop_reason": "end_turn"}}})
+                    put(f"sessions/%2Fp/c{i}/chat_history.jsonl", {"type": "assistant", "content": "없음"})
+                else:
+                    put(f"s-1/subagents/c{i}.jsonl",
+                        {"role": "user", "message": {"content": [{"type": "text", "text": f"<user_query>\n{prompt}\n</user_query>"}]}},
+                        {"role": "assistant", "message": {"content": [{"type": "text", "text": HEAD}]}},
+                        {"type": "turn_ended", "status": "success" if finished else "error"})
+            env = {"codex": {"CODEX_THREAD_ID": "s-1", "CODEX_HOME": home},
+                   "antigravity": {"ANTIGRAVITY_CONVERSATION_ID": "s-1", "ANTIGRAVITY_APP_DATA_DIR": home},
+                   "gemini": {"GEMINI_CLI": "1", "GEMINI_CLI_HOME": str(Path(home, "home"))},
+                   "grok": {"GROK_SESSION_ID": "s-1", "GROK_HOME": home},
+                   "cursor": {"CURSOR_CONVERSATION_ID": "s-1", "AGENT_TRANSCRIPTS": home}}[tool]
+            gh = self.gh(changes)
+            with mock.patch.dict(os.environ, env):
+                code, out = self.report(gh, text, no_record=None)
+        return code, out, gh.body
+
+    def test_the_other_tools_are_held_to_the_same_two_reviews(self):
+        text = self.SECTION.format(head=HEAD, left="없음")
+        owner = text.replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
+        plain = (f"review {HEAD}", f"보안 리뷰: {HEAD}", "implement it")
+        for tool, line, (review, security, other) in (
+                ("codex", "Codex · gpt-x · high", ((f"review_{HEAD}_spec", False), (f"security_{HEAD}", False), ("worker", False))),
+                ("antigravity", "Antigravity · gemini-x-high · 확인 못 함", plain),
+                ("gemini", "Gemini CLI · gemini-x · 확인 못 함", plain),
+                ("grok", "Grok CLI · grok-x · 확인 못 함", plain),
+                ("cursor", "Cursor · 확인 못 함 · 확인 못 함", plain)):
+            with self.subTest(tool):
+                code, out, body = self.other_tool(tool, [(review, True), (other, True)], text)
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"\n리뷰: {line} (실행 기록 1개)\n", body)
+                for agents in ([], [(review, False)], [(other, True)], [(security, True)]):
+                    code, out, body = self.other_tool(tool, agents, text)
+                    self.assertEqual((code, body), (1, self.BODY), (agents, out))
+                for agents, want in (([(review, True), (review, True)], 1), ([(review, True), (security, True)], 0)):
+                    code, out, _ = self.other_tool(tool, agents, owner, {"app.py": b"x\n"})
+                    self.assertEqual(code, want, (agents, out))
+
+    def test_a_codex_fork_has_the_conversation_and_is_not_a_review(self):
+        text = self.SECTION.format(head=HEAD, left="없음")
+        for agent, want in (((f"review_{HEAD}", False), 0), ((f"review_{HEAD}", True), 1)):
+            code, out, _ = self.other_tool("codex", [(agent, True)], text)
+            self.assertEqual(code, want, out)
+        self.assertIn("security_<40자 SHA>", out)
+
+    def test_a_grok_run_counts_only_with_a_new_context_in_this_session(self):
+        import baseline as b
+        from unittest import mock
+        good = {"parent_session_id": "s-1", "prompt": HEAD, "status": "completed", "effective_context_source": "new",
+                "child_session_id": "c-1"}
+        report = {"type": "assistant", "content": "없음"}
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"GROK_HOME": home}):
+            meta, child = Path(home, "sessions", "p", "s-1", "subagents", "c", "meta.json"), Path(home, "sessions", "p", "c-1")
+            meta.parent.mkdir(parents=True)
+            child.mkdir()
+
+            def runs(change=(), stop="end_turn", last=report):
+                meta.write_text(json.dumps({**good, **dict(change)}), encoding="utf-8")
+                (child / "updates.jsonl").write_text(json.dumps(
+                    {"params": {"update": {"sessionUpdate": "turn_completed", "stop_reason": stop}}}), encoding="utf-8")
+                (child / "chat_history.jsonl").write_text(json.dumps(report) + "\n" + json.dumps(last), encoding="utf-8")
+                return len(b.grok_runs("s-1"))
+            self.assertEqual(runs(), 1)
+            for change in ({"effective_context_source": "forked"}, {"effective_context_source": "resumed"}, {"effective_context_source": None},
+                           {"parent_session_id": "s-2"}, {"status": "running"}, {"child_session_id": "*"}, {"child_session_id": None}):
+                self.assertEqual(runs(change), 0, change)
+            for stop in ("max_tokens", "refusal", "cancelled", None):
+                self.assertEqual(runs(stop=stop), 0, stop)
+            # Stopped for repeating a tool call: end_turn, but no report.
+            for last in ({**report, "tool_calls": [{"id": "1"}]}, {"type": "tool_result", "content": "x"}, {**report, "content": " "}):
+                self.assertEqual(runs(last=last), 0, last)
+            self.assertEqual(runs(), 1)
+            meta.write_text("{", encoding="utf-8")
+            self.assertEqual(b.grok_runs("s-1"), [])
+            meta.write_text(json.dumps(good), encoding="utf-8")
+            (child / "updates.jsonl").unlink()
+            self.assertEqual(b.grok_runs("s-1"), [])
+
+    def test_a_gemini_run_of_another_folder_is_not_a_review(self):
+        import baseline as b
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"GEMINI_CLI_HOME": home}):
+            run = Path(home, ".gemini", "tmp", "p", "chats", "s-1", "c.jsonl")
+            run.parent.mkdir(parents=True)
+            run.write_text("\n".join(map(json.dumps, ({"type": "user", "content": [{"text": HEAD}]}, {"type": "gemini", "model": "m"},
+                                                      {"$set": {"summary": "없음"}}))), encoding="utf-8")
+            for folder, want in ((Path.cwd(), 1), (Path.cwd().parent, 1), (Path(home, "other"), 0), ("", 0)):
+                Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(folder), encoding="utf-8")
+                self.assertEqual(len(b.gemini_runs("1")), want, folder)
+            Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(Path.cwd()), encoding="utf-8")
+            run.with_name("d.jsonl").mkdir()  # an unreadable record does not hide the others
+            for why, want in (("You have stopped calling tools without finishing.", 1), ("You have exceeded the time limit.", 0)):
+                with run.open("a", encoding="utf-8") as f:
+                    f.write("\n" + json.dumps({"type": "user", "content": [
+                        {"text": f"{why} You have one final chance to complete the task with a short grace period."}]}))
+                self.assertEqual(len(b.gemini_runs("1")), want, why)
+
+    def test_a_cursor_run_without_a_closing_report_is_not_a_review(self):
+        import baseline as b
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"AGENT_TRANSCRIPTS": home}):
+            Path(home, "s-1", "subagents").mkdir(parents=True)
+            text, call = {"type": "text", "text": HEAD}, {"type": "tool_use", "name": "Shell"}
+            for answers, want in (([], 0), ([[text]], 1), ([[text], [call]], 0), ([[text, call]], 0), ([[call], [text]], 1)):
+                rows = [{"role": "user", "message": {"content": [text]}}, *({"role": "assistant", "message": {"content": a}} for a in answers),
+                        {"type": "turn_ended", "status": "success"}]
+                Path(home, "s-1", "subagents", "c.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                self.assertEqual(len(b.cursor_runs("s-1")), want, answers)
+                with Path(home, "s-1", "subagents", "c.jsonl").open("a", encoding="utf-8") as f:  # more work, not answered
+                    f.write("\n" + "\n".join(map(json.dumps, (rows[0], rows[-1]))))
+                self.assertEqual(b.cursor_runs("s-1"), [], answers)
+
+    def test_an_antigravity_review_is_finished_once_its_report_is_sent_to_the_session(self):
+        import baseline as b
+        from unittest import mock
+        more = {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=s-1 p=H content=more\n</SYSTEM_MESSAGE>"}
+        own = {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=c/task-1 p=H content=done\n</SYSTEM_MESSAGE>"}
+        for calls, after, want in ((["s-1"], [], 1), (["s-1"], [own], 1), (["s-1"], [more], 0), (["other"], [], 0), (["s-1", None], [], 0)):
+            with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DATA_DIR": home}):
+                logs = Path(home, "brain", "c", ".system_generated", "logs")
+                logs.mkdir(parents=True)
+                Path(home, "brain", "s-1", ".system_generated", "subagents").mkdir(parents=True)
+                Path(home, "brain", "s-1", ".system_generated", "subagents", "c.json").write_text("{}", encoding="utf-8")
+                rows = [{"type": "SYSTEM_MESSAGE", "content": f"[Message] sender=s-1 p=H content=review {HEAD}\n</SYSTEM_MESSAGE>"},
+                        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x", "tool_calls": [
+                            {"name": "send_message", "args": {"Recipient": to}} if to else {"name": "run_command", "args": {}} for to in calls]}, *after]
+                (logs / "transcript_full.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+                self.assertEqual(len(b.antigravity_runs("s-1")), want, (calls, after))
+
+    def test_a_tool_started_from_another_finds_the_reviews_of_both(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "s-2", "CODEX_HOME": "/nonexistent"}):
+            code, out = self.recorded(self.gh(), self.SECTION.format(head=HEAD, left="없음"), agents=[self.REVIEW])
+        self.assertEqual(code, 0, out)
 
     def test_a_model_id_with_an_account_number_stays_out_of_the_pr(self):
         gh = self.gh()
@@ -4881,7 +5069,7 @@ class ReviewReportTests(unittest.TestCase):
         stdin = TextIOWrapper(BytesIO(("## Review\n" + self.SECTION.format(head=HEAD, left="없음")).encode("utf-8")))
         with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
                 mock.patch.object(b.sys, "stdin", stdin), redirect_stdout(out), redirect_stderr(out):
-            code = b.main(["review-report", PR_URL, "--file", "-"])
+            code = b.main(["review-report", PR_URL, "--file", "-", "--no-record", "시험"])
         self.assertEqual(code, 0, out.getvalue())
         self.assertIn("\n## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer", gh.body)
 
@@ -4911,7 +5099,7 @@ class ReviewReportTests(unittest.TestCase):
             gh, out = self.gh(), StringIO()
             with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
                     redirect_stdout(out), redirect_stderr(out):
-                self.assertEqual(b.main(["review-report", PR_URL, "--file", str(real)]), 0, out.getvalue())
+                self.assertEqual(b.main(["review-report", PR_URL, "--file", str(real), "--no-record", "시험"]), 0, out.getvalue())
 
     def test_local_run_after_a_cloud_run_that_could_not_resolve_finishes_without_answering_again(self):
         gh = self.gh()
@@ -5168,13 +5356,13 @@ class ReviewReportTests(unittest.TestCase):
                 result = answer(path)
                 if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
                     reads.append(1)
-                    if len(reads) >= 2:  # the second read is before PATCH
+                    if len(reads) >= 3:  # after the snapshot's and preflight's, the third read is before PATCH
                         result = dict(result, **{side: dict(result[side], sha="d" * 40 if side == "head" else "e" * 40)})
                 return result
             gh.answer = moving
             text = self.SECTION.format(head=HEAD, left="없음")
             code, out = self.report(gh, text)
-            self.assertEqual(len(reads), 2, (side, out))
+            self.assertEqual(len(reads), 3, (side, out))
             if posted:
                 self.assertEqual((code, [w[:2] for w in gh.writes]), (0, [("PATCH", "repos/o/r/pulls/7")]), (side, out))
                 self.assertIn(self.FOLDED.format(head=HEAD, left="없음"), gh.body)

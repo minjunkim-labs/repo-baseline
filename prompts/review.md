@@ -1,6 +1,6 @@
 # 보안 리뷰 프롬프트
 
-소유자 병합 PR에서 `code-review`가 끝난 뒤 한 번 돌린다(POLICY §3). 새 컨텍스트의 하위 에이전트나 새 세션에 이 파일 경로와 PR 링크, `보안 리뷰: <리뷰할 head의 40자 SHA>` 한 줄만 준다. 구현 대화를 물려받는 세션(fork)에는 맡기지 않는다. `.baseline/`이 없는 v1 저장소는 [v1 판](https://github.com/minjunkim-labs/repo-baseline/blob/a5e3139979aa97059c1434cb1c2d106aec4fed14/prompts/review.md)을, `.baseline`이 2.14.1 이하인 저장소는 [v2.14.1 판](https://github.com/minjunkim-labs/repo-baseline/blob/v2.14.1/prompts/review.md)을 쓴다.
+소유자 병합 PR에서 `code-review`가 끝난 뒤 한 번 돌린다(POLICY §3). 새 컨텍스트의 하위 에이전트나 새 세션에 이 파일 경로와 PR 링크, `보안 리뷰: <리뷰할 head의 40자 SHA>` 한 줄만 준다. 지시문을 읽을 수 없는 도구에서는 하위 에이전트 이름도 정해진 꼴로 짓는다([README](../README.md)의 `review-report` 행). 구현 대화를 물려받는 세션(fork)에는 맡기지 않는다. `.baseline/`이 없는 v1 저장소는 [v1 판](https://github.com/minjunkim-labs/repo-baseline/blob/a5e3139979aa97059c1434cb1c2d106aec4fed14/prompts/review.md)을, `.baseline`이 2.14.1 이하인 저장소는 [v2.14.1 판](https://github.com/minjunkim-labs/repo-baseline/blob/v2.14.1/prompts/review.md)을 쓴다.
 
 ---
 
@@ -28,6 +28,6 @@
 
 1. 지적을 판정하고 고친다. 고친 커밋은 POLICY §3의 라운드 규칙대로 다시 리뷰한다.
 2. `git rev-parse --git-path baseline-review.md`가 출력한 파일에 Review 칸을 쓴다. 「보안 리뷰」에는 보안 리뷰가 보고한 head SHA와 지적 수를 `<40자 SHA> · 없음`이나 `<40자 SHA> · 지적 <N>개`로 쓴다. 취약점은 「남은 지적」에 "보안 지적(비공개 전달)"만 적는다.
-3. `python3 -I .baseline/baseline.py review-report <PR 번호> --file <그 경로>`를 부른다. 이 세션의 하위 에이전트가 아닌 새 세션이나 도구가 리뷰했으면 `--no-record <까닭>`을 더한다. 판정한 스레드마다 `--thread <댓글 id>=<판정>`을 더한다. 「보안 리뷰」의 형식은 이 명령이 아니라 `review-status`가 검사한다.
+3. `python3 -I .baseline/baseline.py review-report <PR 번호> --file <그 경로>`를 부른다. 다른 세션이 리뷰했거나 실행 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 더한다(POLICY §3). 판정한 스레드마다 `--thread <댓글 id>=<판정>`을 더한다. 「보안 리뷰」의 형식은 이 명령이 아니라 `review-status`가 검사한다.
 4. 보안 리뷰가 본 head 뒤에 지적을 고친 커밋이 있으면 3번 뒤에 `review-report <PR 번호> --exception <SHA>=<까닭>`으로 적는다(POLICY §5). `--file`로 칸을 다시 쓰면 이 줄이 지워지므로 다시 적는다.
 5. `review-status <PR 번호>`로 상태를 확인해 소유자에게 보고한다.
