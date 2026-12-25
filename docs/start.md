@@ -88,6 +88,8 @@ python3 -I .baseline/baseline.py doctor
 
 원격이 GitHub이면 [github 프로필](../github/README.md)을 켠다.
 
+개인 계정 저장소면 이 절을 하기 전에 소유자가 [「조직 설정」](../github/README.md#조직-설정)대로 조직을 맞추고 저장소를 옮긴다. 머지 큐는 조직 소유 공개 저장소에서만 쓸 수 있다([POLICY](../POLICY.md) §5).
+
 - [github/ci.yml](../github/ci.yml)을 `.github/workflows/ci.yml`로 복사한다. ubuntu에서(`main` push는 macOS에서도) `run setup`, `check`, `budget`, `run check`, `run test`를 돈다. macOS에서 돌거나 배포하는 제품이면 `matrix.os`의 조건을 바꿔 PR에서도 macOS를 돌린다. 그 밖에는 고칠 칸이 없다. 기존 CI workflow가 있으면 덮어쓰지 않고, 그 workflow에 `check`를 돌리는 단계를 합친다.
 - 클라우드 세션이 PR을 큐에 넣게 하려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 쓰지 않으면 클라우드의 `enqueue`는 그 파일이 없다고 멈춘다. [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다. 없으면 workflow가 큐에 넣지 않고 `error`로 답한다.
 - `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다.
@@ -101,6 +103,30 @@ python3 -I .baseline/baseline.py doctor
 본문은 `.github/pull_request_template.md` 양식이다. Summary는 몇 줄로 쓰고 완료 기준과 깨지면 안 되는 것을 넣는다([POLICY](../POLICY.md) §2). 한국어 본문은 `fluent-korean`, 영어 본문은 `asd-ste-lite` 스킬이 있으면 그 기준으로 쓴다. Evidence에는 마지막 head에서 돌린 3절 명령의 실제 출력을 한 번만 붙인다. 리뷰어가 열 수 있는 근거만 쓴다(로컬 경로는 쓰지 않는다). 「실행 확인」은 [POLICY](../POLICY.md) §2에 따라 쓴다. 「막힌 곳」에는 작업하다 오래 걸렸거나 없어서 찾아야 한 정보·명령을 쓰고, 없으면 그 줄을 지운다. 「확인하지 않은 것」에는 실행하거나 보지 못한 범위를 쓰고, 없으면 `없음`이다.
 
 코어는 `.baseline/`과 에이전트 설정 폴더(`.claude/`)를 더하므로 이 PR은 소유자 병합이다. `code-review`를 돌린 뒤 새 컨텍스트에서 [prompts/review.md](../prompts/review.md)로 보안 리뷰를 하고, 소유자가 diff를 읽고 병합한다(POLICY §3). 등급은 `review-preflight`가 정한다.
+
+## 6. 매일 쓰는 법
+
+일을 맡길 때 상황에 맞는 스킬 하나를 `/이름`으로 부른다. 전체 표는 [WORKFLOW.md](../WORKFLOW.md) 「단계별 스킬」에 있다.
+
+| 상황 | 부를 것 |
+| --- | --- |
+| PR 하나로 끝나는 일 | `/implement <할 일>`, Issue가 있으면 `/implement #<Issue>` |
+| 무엇을 만들지 모호한 일 | `/grill-with-docs`로 정한 뒤 `/implement` |
+| 정한 내용을 여러 PR로 나눌 일 | `/to-spec` → `/to-tickets` → 티켓마다 `/implement #<티켓>`, 한 번에 하려면 `/implement-spec` |
+| 세션 하나로 계획을 다 세울 수 없는 일 | `/wayfinder` |
+| 버그 | 증상을 말한다. 에이전트가 `diagnosing-bugs`로 원인부터 찾는다. 스킬을 쓰지 않으면 이름을 대어 시킨다 |
+| 세션을 돌아볼 때 | `/retro` |
+
+`/implement`를 부르면 에이전트가 `tdd`로 만들고, `code-review`를 돌리고, PR을 열고, Review 칸을 쓴다. 마지막에 `review-status`가 "병합 준비: 예"를 내면 등급에 따라 끝낸다([POLICY](../POLICY.md) §3).
+
+- 자동 병합: 에이전트가 `enqueue`로 큐에 넣는다.
+- 소유자 병합: 에이전트가 보안 리뷰까지 하고 알린다. 소유자가 diff를 읽고 GitHub 화면에서 큐에 넣는다.
+
+pstack 스킬은 필요할 때만 사람이 부른다. 처음 쓰기 전에 [WORKFLOW.md](../WORKFLOW.md) 「pstack 절」을 `AGENTS.md`의 관리 블록 밖에 붙인다.
+
+- `/how`, `/why`: 코드가 어떻게 도는지, 왜 그렇게 됐는지 알고 싶을 때
+- `/blast-radius`, `/interrogate`: PR의 영향 범위나 보안을 더 보고 싶을 때. POLICY §3의 리뷰를 대신하지 않는다
+- `/create-verification-skill`: 앱을 돌려 확인하는 절차를 프로젝트 스킬로 남길 때
 
 ## 판 올리기
 
