@@ -4660,6 +4660,7 @@ class ReviewReportTests(unittest.TestCase):
                     put(f"sessions/%2Fp/s-1/subagents/c{i}/meta.json",
                         {"parent_session_id": "s-1", "prompt": prompt, "status": "completed" if finished else "cancelled",
                          "effective_context_source": "new", "effective_model_id": "grok-x"})
+                    put(f"sessions/%2Fp/s-1/subagents/c{i}/output.json", {"schema_version": 1, "output": "없음"})
                 else:
                     put(f"s-1/subagents/c{i}.jsonl",
                         {"role": "user", "message": {"content": [{"type": "text", "text": f"<user_query>\n{prompt}\n</user_query>"}]}},
@@ -4710,10 +4711,21 @@ class ReviewReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"GROK_HOME": home}):
             meta = Path(home, "sessions", "p", "s-1", "subagents", "c", "meta.json")
             meta.parent.mkdir(parents=True)
+            output = meta.with_name("output.json")
+            output.write_text(json.dumps({"schema_version": 1, "output": "없음"}), encoding="utf-8")
             for change, want in (({}, 1), ({"effective_context_source": "forked"}, 0), ({"effective_context_source": "resumed"}, 0),
                                  ({"effective_context_source": None}, 0), ({"parent_session_id": "s-2"}, 0), ({"status": "running"}, 0)):
                 meta.write_text(json.dumps({**good, **change}), encoding="utf-8")
                 self.assertEqual(len(b.grok_runs("s-1")), want, change)
+            meta.write_text(json.dumps(good), encoding="utf-8")
+            for report, want in (("없음", 1), ("", 0), ("Subagent 'x' (id) completed successfully. 3 tool calls, 1 turns", 0),
+                                 ("P1: a\n\n[Note: this subagent's final report was truncated by the output token limit and may be "
+                                  "incomplete.]", 0)):
+                output.write_text(json.dumps({"schema_version": 1, "output": report}), encoding="utf-8")
+                self.assertEqual(len(b.grok_runs("s-1")), want, report)
+            output.unlink()
+            self.assertEqual(b.grok_runs("s-1"), [])
+            output.write_text(json.dumps({"output": "없음"}), encoding="utf-8")
             meta.write_text("{", encoding="utf-8")
             self.assertEqual(b.grok_runs("s-1"), [])
 
@@ -4728,6 +4740,10 @@ class ReviewReportTests(unittest.TestCase):
             for folder, want in ((Path.cwd(), 1), (Path.cwd().parent, 1), (Path(home, "other"), 0), ("", 0)):
                 Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(folder), encoding="utf-8")
                 self.assertEqual(len(b.gemini_runs("1")), want, folder)
+            Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(Path.cwd()), encoding="utf-8")
+            with run.open("a", encoding="utf-8") as f:  # cut short by a limit, then answered in the final chance
+                f.write("\n" + json.dumps({"type": "user", "content": [{"text": "You have one final chance to complete the task"}]}))
+            self.assertEqual(b.gemini_runs("1"), [])
 
     def test_a_cursor_run_without_a_closing_report_is_not_a_review(self):
         import baseline as b

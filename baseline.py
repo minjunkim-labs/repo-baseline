@@ -4123,43 +4123,57 @@ def cursor_runs(session):
 
 def gemini_runs(_):
     """As claude_runs(), from tmp/<project>/chats/<session>/<id>.jsonl. The shell gets no session id, so the sessions of the folder
-    this runs in all count: the SHA in the prompt ties a review to the head. A summary is written only for a subagent that
-    completed its task (https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/agents/local-executor.ts,
+    this runs in, or of a folder above it, all count: the SHA in the prompt ties a review to the head. A summary is written only
+    for a subagent that completed its task. One cut short by a limit is told to answer in one final chance, and gets a summary
+    too, so it does not count (https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/agents/local-executor.ts,
     2026-12-25)."""
     here = Path.cwd().resolve()
     runs = []
     for marker in sorted((Path(os.environ.get("GEMINI_CLI_HOME") or Path.home()) / ".gemini" / "tmp").glob("*/.project_root")):
-        project = marker.read_text(encoding="utf-8", errors="replace").strip()
-        if not project or Path(project).resolve() not in (here, *here.parents):
+        try:
+            project = marker.read_text(encoding="utf-8", errors="replace").strip()
+            if not project or Path(project).resolve() not in (here, *here.parents):
+                continue
+        except (OSError, ValueError):
             continue
         for path in sorted(marker.parent.glob("chats/*/*.jsonl")):
-            prompt, used, done = None, set(), False
+            prompt, used, done, cut = None, set(), False, False
             for row in json_rows(path):
-                if row.get("type") == "user" and prompt is None:
+                if row.get("type") == "user":
                     parts = row.get("content")
                     parts = parts if isinstance(parts, list) else [parts]
-                    # The parts before the last one are the folder's memory files.
+                    # In the first message the parts before the last one are the folder's memory files.
                     last = parts[-1] if parts else None
-                    prompt = str((last.get("text") if isinstance(last, dict) else last) or "")
+                    said = str((last.get("text") if isinstance(last, dict) else last) or "")
+                    if prompt is None:
+                        prompt = said
+                    elif "You have one final chance to complete the task" in said:
+                        cut = True
                 elif row.get("type") == "gemini":
                     used.add(used_line("Gemini CLI", row.get("model")))
                 elif isinstance(row.get("$set"), dict) and row["$set"].get("summary"):
                     done = True
-            if prompt and used and done:
+            if prompt and used and done and not cut:
                 runs.append((prompt, used))
     return runs
 
 
 def grok_runs(session):
     """As claude_runs(), from sessions/<folder>/<session>/subagents/<id>/meta.json. Only a new context counts: a forked or resumed
-    one has an earlier conversation (POLICY §3). The fields: SubagentMeta in https://github.com/xai-org/grok-build/blob/
-    2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/agent/subagent/mod.rs, 2026-12-25."""
+    one has an earlier conversation (POLICY §3). "completed" also covers a report cut by the token limit or left empty: Grok notes
+    the first at the end of output.json and fills the second with a sentence of its own. The code: mod.rs (SubagentMeta),
+    prompt_turn_result.rs and attempt_runner.rs in https://github.com/xai-org/grok-build/blob/
+    2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/agent/subagent, 2026-12-25."""
     runs = []
     home = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
     for path in sorted(home.glob(f"sessions/*/{session}/subagents/*/meta.json")):
         try:
-            meta = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError:
+            meta, answer = (json.loads(path.with_name(name).read_text(encoding="utf-8")) for name in ("meta.json", "output.json"))
+        except (OSError, ValueError):
+            continue
+        report = str((answer.get("output") if isinstance(answer, dict) else "") or "").strip()
+        if (not report or "final report was truncated by the output token limit" in report[-300:]
+                or re.match(r"(?s)Subagent '.*' \(.*\) completed successfully\. \d+ tool calls", report)):
             continue
         if (isinstance(meta, dict) and meta.get("parent_session_id") == session and meta.get("status") == "completed"
                 and meta.get("effective_context_source") == "new" and isinstance(meta.get("prompt"), str)):
