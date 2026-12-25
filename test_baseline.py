@@ -4607,6 +4607,20 @@ class ReviewReportTests(unittest.TestCase):
                                       agents=[(self.REVIEW[0], "model-a", "high", "tool_use", result)])
             self.assertEqual(code, want, out)
 
+    def test_the_security_line_may_be_a_list_item_or_quoted_whole(self):
+        text = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
+        for form in ("- 보안 리뷰: {}", "`보안 리뷰: {}`", "**보안 리뷰:** {}.", "보안 리뷰: {}\r\n끝"):
+            security = (form.format(HEAD), "model-b", "high", "end_turn")
+            code, out = self.recorded(self.gh({"app.py": b"x\n"}), text, agents=[self.REVIEW, security])
+            self.assertEqual(code, 0, form + out)
+            code, out = self.recorded(self.gh({"app.py": b"x\n"}), text, agents=[security, security])
+            self.assertEqual(code, 1, form + out)  # not the code review as well
+
+    def test_a_turn_that_cannot_be_read_leaves_the_review_unfinished(self):
+        code, out = self.recorded(self.gh(), self.SECTION.format(head=HEAD, left="없음"),
+                                  agents=[(*self.REVIEW, {"type": "assistant", "message": {"stop_reason": "tool_use"}})])
+        self.assertEqual(code, 1, out)
+
     def test_a_quoted_review_section_does_not_make_a_security_review(self):
         text = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
         quoted = (f"review {HEAD}\n보안 리뷰: {HEAD} · 없음", "model-a", "high", "end_turn")

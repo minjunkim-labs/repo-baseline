@@ -3997,7 +3997,9 @@ def review_runs(session):
             for line in f:
                 try:
                     row = json.loads(line)
-                    kind, message = row["type"], row["message"]
+                    kind = row["type"]
+                    done = done and kind != "assistant"  # before the rest, so a turn that cannot be read is not finished
+                    message = row["message"]
                     content = message["content"]
                     blocks = [] if isinstance(content, str) else content
                     if kind == "user":
@@ -4041,7 +4043,7 @@ def match_review_runs(text, kind, no_record):
     fields = review_fields("## Review\n" + text)
     if not re.fullmatch(r"[0-9A-Za-z_-]+", session) or kind == "docs" and fields["등급"] != OWNER:
         return text, []  # another tool or a person, whose records are not read; docs need no review
-    mark = re.compile(r"^[ \t]*보안 리뷰: *`?([0-9a-f]{40})`?[ \t]*$", re.M)  # not a quoted Review line, which goes on
+    mark = re.compile(r"^[ \t*`-]*보안 리뷰:[ *`]*([0-9a-f]{40})[ \t\r*`.]*$", re.M)  # not a quoted Review line, which goes on
     runs = [(mark.findall(prompt), prompt, used) for prompt, used in review_runs(session)]
     seen, problems = [], []
     if SHA_RE.fullmatch(fields["리뷰한 head"] or ""):  # report_problems says so if not
