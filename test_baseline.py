@@ -4659,8 +4659,10 @@ class ReviewReportTests(unittest.TestCase):
                 elif tool == "grok":
                     put(f"sessions/%2Fp/s-1/subagents/c{i}/meta.json",
                         {"parent_session_id": "s-1", "prompt": prompt, "status": "completed" if finished else "cancelled",
-                         "effective_context_source": "new", "effective_model_id": "grok-x"})
-                    put(f"sessions/%2Fp/s-1/subagents/c{i}/output.json", {"schema_version": 1, "output": "없음"})
+                         "effective_context_source": "new", "effective_model_id": "grok-x", "child_session_id": f"c{i}"})
+                    put(f"sessions/%2Fp/c{i}/updates.jsonl",
+                        {"params": {"update": {"sessionUpdate": "turn_completed", "stop_reason": "end_turn"}}})
+                    put(f"sessions/%2Fp/c{i}/chat_history.jsonl", {"type": "assistant", "content": "없음"})
                 else:
                     put(f"s-1/subagents/c{i}.jsonl",
                         {"role": "user", "message": {"content": [{"type": "text", "text": f"<user_query>\n{prompt}\n</user_query>"}]}},
@@ -4707,26 +4709,34 @@ class ReviewReportTests(unittest.TestCase):
     def test_a_grok_run_counts_only_with_a_new_context_in_this_session(self):
         import baseline as b
         from unittest import mock
-        good = {"parent_session_id": "s-1", "prompt": HEAD, "status": "completed", "effective_context_source": "new"}
+        good = {"parent_session_id": "s-1", "prompt": HEAD, "status": "completed", "effective_context_source": "new",
+                "child_session_id": "c-1"}
+        report = {"type": "assistant", "content": "없음"}
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"GROK_HOME": home}):
-            meta = Path(home, "sessions", "p", "s-1", "subagents", "c", "meta.json")
+            meta, child = Path(home, "sessions", "p", "s-1", "subagents", "c", "meta.json"), Path(home, "sessions", "p", "c-1")
             meta.parent.mkdir(parents=True)
-            output = meta.with_name("output.json")
-            output.write_text(json.dumps({"schema_version": 1, "output": "없음"}), encoding="utf-8")
-            for change, want in (({}, 1), ({"effective_context_source": "forked"}, 0), ({"effective_context_source": "resumed"}, 0),
-                                 ({"effective_context_source": None}, 0), ({"parent_session_id": "s-2"}, 0), ({"status": "running"}, 0)):
-                meta.write_text(json.dumps({**good, **change}), encoding="utf-8")
-                self.assertEqual(len(b.grok_runs("s-1")), want, change)
-            meta.write_text(json.dumps(good), encoding="utf-8")
-            for report, want in (("없음", 1), ("", 0), ("Subagent 'x' (id) completed successfully. 3 tool calls, 1 turns", 0),
-                                 ("P1: a\n\n[Note: this subagent's final report was truncated by the output token limit and may be "
-                                  "incomplete.]", 0)):
-                output.write_text(json.dumps({"schema_version": 1, "output": report}), encoding="utf-8")
-                self.assertEqual(len(b.grok_runs("s-1")), want, report)
-            output.unlink()
-            self.assertEqual(b.grok_runs("s-1"), [])
-            output.write_text(json.dumps({"output": "없음"}), encoding="utf-8")
+            child.mkdir()
+
+            def runs(change=(), stop="end_turn", last=report):
+                meta.write_text(json.dumps({**good, **dict(change)}), encoding="utf-8")
+                (child / "updates.jsonl").write_text(json.dumps(
+                    {"params": {"update": {"sessionUpdate": "turn_completed", "stop_reason": stop}}}), encoding="utf-8")
+                (child / "chat_history.jsonl").write_text(json.dumps(report) + "\n" + json.dumps(last), encoding="utf-8")
+                return len(b.grok_runs("s-1"))
+            self.assertEqual(runs(), 1)
+            for change in ({"effective_context_source": "forked"}, {"effective_context_source": "resumed"}, {"effective_context_source": None},
+                           {"parent_session_id": "s-2"}, {"status": "running"}, {"child_session_id": "*"}, {"child_session_id": None}):
+                self.assertEqual(runs(change), 0, change)
+            for stop in ("max_tokens", "refusal", "cancelled", None):
+                self.assertEqual(runs(stop=stop), 0, stop)
+            # Stopped for repeating a tool call: end_turn, but no report.
+            for last in ({**report, "tool_calls": [{"id": "1"}]}, {"type": "tool_result", "content": "x"}, {**report, "content": " "}):
+                self.assertEqual(runs(last=last), 0, last)
+            self.assertEqual(runs(), 1)
             meta.write_text("{", encoding="utf-8")
+            self.assertEqual(b.grok_runs("s-1"), [])
+            meta.write_text(json.dumps(good), encoding="utf-8")
+            (child / "updates.jsonl").unlink()
             self.assertEqual(b.grok_runs("s-1"), [])
 
     def test_a_gemini_run_of_another_folder_is_not_a_review(self):
@@ -4741,9 +4751,12 @@ class ReviewReportTests(unittest.TestCase):
                 Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(folder), encoding="utf-8")
                 self.assertEqual(len(b.gemini_runs("1")), want, folder)
             Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(Path.cwd()), encoding="utf-8")
-            with run.open("a", encoding="utf-8") as f:  # cut short by a limit, then answered in the final chance
-                f.write("\n" + json.dumps({"type": "user", "content": [{"text": "You have one final chance to complete the task"}]}))
-            self.assertEqual(b.gemini_runs("1"), [])
+            run.with_name("d.jsonl").mkdir()  # an unreadable record does not hide the others
+            for why, want in (("You have stopped calling tools without finishing.", 1), ("You have exceeded the time limit.", 0)):
+                with run.open("a", encoding="utf-8") as f:
+                    f.write("\n" + json.dumps({"type": "user", "content": [
+                        {"text": f"{why} You have one final chance to complete the task with a short grace period."}]}))
+                self.assertEqual(len(b.gemini_runs("1")), want, why)
 
     def test_a_cursor_run_without_a_closing_report_is_not_a_review(self):
         import baseline as b

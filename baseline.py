@@ -4124,8 +4124,8 @@ def cursor_runs(session):
 def gemini_runs(_):
     """As claude_runs(), from tmp/<project>/chats/<session>/<id>.jsonl. The shell gets no session id, so the sessions of the folder
     this runs in, or of a folder above it, all count: the SHA in the prompt ties a review to the head. A summary is written only
-    for a subagent that completed its task. One cut short by a limit is told to answer in one final chance, and gets a summary
-    too, so it does not count (https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/agents/local-executor.ts,
+    for a subagent that completed its task. One cut short by a time or turn limit is told to answer in one final chance, and
+    gets a summary too, so it does not count (https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/agents/local-executor.ts,
     2026-12-25)."""
     here = Path.cwd().resolve()
     runs = []
@@ -4138,7 +4138,11 @@ def gemini_runs(_):
             continue
         for path in sorted(marker.parent.glob("chats/*/*.jsonl")):
             prompt, used, done, cut = None, set(), False, False
-            for row in json_rows(path):
+            try:
+                rows = list(json_rows(path))
+            except OSError:
+                continue
+            for row in rows:
                 if row.get("type") == "user":
                     parts = row.get("content")
                     parts = parts if isinstance(parts, list) else [parts]
@@ -4147,7 +4151,7 @@ def gemini_runs(_):
                     said = str((last.get("text") if isinstance(last, dict) else last) or "")
                     if prompt is None:
                         prompt = said
-                    elif "You have one final chance to complete the task" in said:
+                    elif said.startswith("You have exceeded the ") and "one final chance to complete the task" in said:
                         cut = True
                 elif row.get("type") == "gemini":
                     used.add(used_line("Gemini CLI", row.get("model")))
@@ -4160,23 +4164,32 @@ def gemini_runs(_):
 
 def grok_runs(session):
     """As claude_runs(), from sessions/<folder>/<session>/subagents/<id>/meta.json. Only a new context counts: a forked or resumed
-    one has an earlier conversation (POLICY §3). "completed" also covers a report cut by the token limit or left empty: Grok notes
-    the first at the end of output.json and fills the second with a sentence of its own. The code: mod.rs (SubagentMeta),
-    prompt_turn_result.rs and attempt_runner.rs in https://github.com/xai-org/grok-build/blob/
-    2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/agent/subagent, 2026-12-25."""
+    one has an earlier conversation (POLICY §3). "completed" also covers a turn that was cut by the token limit, refused, or
+    stopped for repeating a tool call, so the child's own session must end with end_turn and a text without a tool call. The code:
+    agent/subagent/mod.rs (SubagentMeta) and session/acp_session_impl/turn.rs in https://github.com/xai-org/grok-build/blob/
+    2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src, 2026-12-25."""
     runs = []
     home = Path(os.environ.get("GROK_HOME") or Path.home() / ".grok")
     for path in sorted(home.glob(f"sessions/*/{session}/subagents/*/meta.json")):
         try:
-            meta, answer = (json.loads(path.with_name(name).read_text(encoding="utf-8")) for name in ("meta.json", "output.json"))
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            if not (isinstance(meta, dict) and meta.get("parent_session_id") == session and meta.get("status") == "completed"
+                    and meta.get("effective_context_source") == "new" and isinstance(meta.get("prompt"), str)
+                    and re.fullmatch(r"[0-9A-Za-z_-]+", str(meta.get("child_session_id")))):
+                continue
+            stop, last = None, {}
+            for child in home.glob(f"sessions/*/{meta['child_session_id']}"):
+                for row in json_rows(child / "updates.jsonl"):
+                    params = row.get("params")
+                    update = params.get("update") if isinstance(params, dict) else None
+                    if isinstance(update, dict) and update.get("sessionUpdate") == "turn_completed":
+                        stop = update.get("stop_reason")
+                for row in json_rows(child / "chat_history.jsonl"):
+                    last = row
         except (OSError, ValueError):
             continue
-        report = str((answer.get("output") if isinstance(answer, dict) else "") or "").strip()
-        if (not report or "final report was truncated by the output token limit" in report[-300:]
-                or re.match(r"(?s)Subagent '.*' \(.*\) completed successfully\. \d+ tool calls", report)):
-            continue
-        if (isinstance(meta, dict) and meta.get("parent_session_id") == session and meta.get("status") == "completed"
-                and meta.get("effective_context_source") == "new" and isinstance(meta.get("prompt"), str)):
+        if (stop == "end_turn" and last.get("type") == "assistant" and not last.get("tool_calls")
+                and str(last.get("content") or "").strip()):
             runs.append((meta["prompt"], {used_line("Grok CLI", meta.get("effective_model_id"))}))
     return runs
 
