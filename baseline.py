@@ -3534,7 +3534,7 @@ def body_problems(body, report):
                 if not filled(section((body or "").encode("utf-8"), where), name)]
     if GH_HINT.search(body or ""):
         problems.append("PR 본문에 `gh`의 안내 문구(`hint: …`)가 섞였다. 그 줄들을 지운다. "
-                        "본문은 `gh pr view <PR> --json body --jq .body`로 읽고 stderr를 합치지 않는다")
+                        "`gh`는 이 문구를 stderr에 쓴다. 본문은 `gh pr view <PR> --json body --jq .body 2>/dev/null`로 읽는다")
     return problems
 
 
