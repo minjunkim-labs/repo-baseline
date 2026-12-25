@@ -4113,9 +4113,9 @@ def cursor_runs(session):
             content = last["message"].get("content") if isinstance(last.get("message"), dict) else None
             blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
             if last.get("role") == "assistant":  # a run that ends on a tool call has no report
-                answered = bool(blocks) and all(b.get("type") == "text" and b.get("text") for b in blocks)
-            elif prompt is None and last.get("role") == "user":
-                prompt = "\n".join(str(b.get("text")) for b in blocks)
+                answered = bool(blocks) and all(b.get("type") == "text" and str(b.get("text") or "").strip() for b in blocks)
+            elif last.get("role") == "user":  # a later message is more work
+                prompt, answered = "\n".join(str(b.get("text")) for b in blocks) if prompt is None else prompt, False
         if prompt and answered and last.get("type") == "turn_ended" and last.get("status") == "success":
             runs.append((prompt, {used_line("Cursor", None)}))
     return runs
@@ -4165,7 +4165,7 @@ def match_review_runs(text, kind, no_record):
             problems.append(f"지시문에 `보안 리뷰: {security[1]}` 줄이 있는 끝난 하위 에이전트가 이 세션에 없다")
     if problems:
         # Codex gives no prompt to read, so its subagent has to be told apart by name.
-        name = " Codex에서는 이름을 `review_<SHA>_spec`처럼 `review_<SHA>`나 `security_<SHA>`로 시작하게 짓고 `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
+        name = " Codex에서는 이름을 `review_<40자 SHA>`, `security_<40자 SHA>`로 짓고(뒤에는 `_spec`처럼 `_`로 이어 붙인다) `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
         return text, [f"{p}. 리뷰를 띄운다.{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
                       for p in problems]
     return (review_line(text, f"{', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []

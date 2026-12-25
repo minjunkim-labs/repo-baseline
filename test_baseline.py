@@ -4683,9 +4683,9 @@ class ReviewReportTests(unittest.TestCase):
         for agent, want in (((f"review_{HEAD}", False), 0), ((f"review_{HEAD}", True), 1)):
             code, out, _ = self.other_tool("codex", [(agent, True)], text)
             self.assertEqual(code, want, out)
-        self.assertIn("security_<SHA>", out)
+        self.assertIn("security_<40자 SHA>", out)
 
-    def test_a_cursor_run_that_never_answered_is_not_a_review(self):
+    def test_a_cursor_run_without_a_closing_report_is_not_a_review(self):
         import baseline as b
         from unittest import mock
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"AGENT_TRANSCRIPTS": home}):
@@ -4696,6 +4696,9 @@ class ReviewReportTests(unittest.TestCase):
                         {"type": "turn_ended", "status": "success"}]
                 Path(home, "s-1", "subagents", "c.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
                 self.assertEqual(len(b.cursor_runs("s-1")), want, answers)
+                with Path(home, "s-1", "subagents", "c.jsonl").open("a", encoding="utf-8") as f:  # more work, not answered
+                    f.write("\n" + "\n".join(map(json.dumps, (rows[0], rows[-1]))))
+                self.assertEqual(b.cursor_runs("s-1"), [], answers)
 
     def test_an_antigravity_review_is_finished_once_its_report_is_sent_to_the_session(self):
         import baseline as b
