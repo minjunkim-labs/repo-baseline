@@ -33,7 +33,7 @@ jobs:
       matrix:
         # Only main runs macOS: hosted macOS runners run short, and a pull request waited for one far longer than its
         # tests took. A failure that only macOS shows appears on main after the merge.
-        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04","macos-15"]') || fromJSON('["ubuntu-24.04"]') }}
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04","macos-26"]') || fromJSON('["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
