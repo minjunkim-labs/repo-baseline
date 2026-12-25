@@ -2422,10 +2422,10 @@
       "prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"
     },
     ".github/pull_request_template.md": {
-      "sha256": "1344670b2a6af3e62de968996f77bd2a337ad830a81c7c697f98e13fefba8fcf"
+      "sha256": "dd085ab0bccf989f7c649e0a9187c8a0c1b02c743fb8c5ee819d258765659660"
     },
     "AGENTS.md": {
-      "block_sha256": "a0d5f4e8a7335519355d4de22ef3c28566a73d5c125bc0ed239dedb23c6a7a3b"
+      "block_sha256": "4b0cd2eb7a2e41a1ea8d773edfcc40a2fc9c65cef53efbd6862c2b480d8dc015"
     },
     "CLAUDE.md": {
       "sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"
@@ -2447,5 +2447,5 @@
     }
   },
   "profiles": [],
-  "version": "2.15.2"
+  "version": "2.16.0"
 }
