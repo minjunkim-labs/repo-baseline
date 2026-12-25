@@ -4018,36 +4018,36 @@ def claude_runs(session):
     runs = []
     for path in sorted(root.glob(f"projects/*/{session}/subagents/**/agent-*.jsonl")):
         prompt, used, done, handback = None, set(), False, set()
-        with path.open(encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    row = json.loads(line)
-                    kind = row["type"]
-                    done = done and kind != "assistant"  # before the rest, so a turn that cannot be read is not finished
-                    message = row["message"]
-                    content = message["content"]
-                    blocks = [] if isinstance(content, str) else content
-                    if kind == "user":
-                        if prompt is None:
-                            prompt = content if isinstance(content, str) else "\n".join(b["text"] for b in blocks if b["type"] == "text")
-                        # A subagent may end by handing its report over with this tool, with no closing turn after it.
-                        done = done or any(b.get("tool_use_id") in handback and not b.get("is_error") for b in blocks)
-                    if kind != "assistant":
-                        continue
-                    done, model = message["stop_reason"] == "end_turn", message["model"]
-                    handback |= {b["id"] for b in blocks if b.get("name") == "SubagentHandback"}
-                except (ValueError, KeyError, TypeError, AttributeError):
+        for row in json_rows(path):
+            try:
+                kind = row["type"]
+                done = done and kind != "assistant"  # before the rest, so a turn that cannot be read is not finished
+                message = row["message"]
+                content = message["content"]
+                blocks = [] if isinstance(content, str) else content
+                if kind == "user":
+                    if prompt is None:
+                        prompt = content if isinstance(content, str) else "\n".join(b["text"] for b in blocks if b["type"] == "text")
+                    # A subagent may end by handing its report over with this tool, with no closing turn after it.
+                    done = done or any(b.get("tool_use_id") in handback and not b.get("is_error") for b in blocks)
+                if kind != "assistant":
                     continue
-                if model != "<synthetic>":  # the tool's own message
-                    used.add(used_line("Claude Code", model, row.get("effort")))
+                done, model = message["stop_reason"] == "end_turn", message["model"]
+                handback |= {b["id"] for b in blocks if b.get("name") == "SubagentHandback"}
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if model != "<synthetic>":  # the tool's own message
+                used.add(used_line("Claude Code", model, row.get("effort")))
         if prompt and used and done:
             runs.append((prompt, used))
     return runs
 
 
 def codex_runs(session):
-    """As claude_runs(), from sessions/**/rollout-*.jsonl. The prompt is stored encrypted, so the subagent's name and the
-    SHAs in the commands it ran stand in for it: the name `security_<SHA>` is the `보안 리뷰: <SHA>` line."""
+    """As claude_runs(), from sessions/**/rollout-*.jsonl. The prompt is stored encrypted, so the subagent's name stands in for
+    it: `review_<SHA>`, or `security_<SHA>` for the `보안 리뷰: <SHA>` line, and any `_suffix`. The name takes a-z, 0-9 and _
+    (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/protocol/src/agent_path.rs, 2026-12-25). Old records are
+    compressed (.jsonl.zst) and not read."""
     runs = []
     for path in sorted(Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").glob("sessions/**/rollout-*.jsonl")):
         rows = json_rows(path)
@@ -4055,9 +4055,10 @@ def codex_runs(session):
         # A forked subagent has the conversation of the session that wrote the code (POLICY §3).
         if not isinstance(meta, dict) or meta.get("parent_thread_id") != session or meta.get("forked_from_id"):
             continue
-        name = str(meta.get("agent_path") or "").rsplit("/", 1)[-1]
-        security = re.fullmatch(r"security_([0-9a-f]{40})", name)
-        prompt, used, done = [f"보안 리뷰: {security[1]}" if security else name], set(), False
+        name = re.fullmatch(r"(review|security)_([0-9a-f]{40})(?:_\w+)?", str(meta.get("agent_path") or "").rsplit("/", 1)[-1])
+        if not name:
+            continue
+        used, done = set(), False
         for row in rows:
             item = row.get("payload")
             if not isinstance(item, dict):
@@ -4067,15 +4068,15 @@ def codex_runs(session):
                 used.add(used_line("Codex", item.get("model"), item.get("effort")))
             elif row.get("type") == "event_msg" and kind in ("task_started", "task_complete", "turn_aborted"):
                 done = kind == "task_complete" and bool(item.get("last_agent_message"))
-            elif row.get("type") == "response_item" and kind in ("function_call", "custom_tool_call"):
-                prompt += re.findall(r"\b[0-9a-f]{40}\b", str(item.get("arguments") or item.get("input")))
         if used and done:
-            runs.append(("\n".join(prompt), used))
+            runs.append((("보안 리뷰: " if name[1] == "security" else "") + name[2], used))
     return runs
 
 
 def antigravity_runs(session):
-    """As claude_runs(), from brain/<session>/.system_generated/subagents/<id>.json and that id's own transcript."""
+    """As claude_runs(), from brain/<session>/.system_generated/subagents/<id>.json and that id's own transcript (seen in the
+    records of agy 1.6.4, 2026-12-25). It is finished once it sent its report to the session and did nothing after it: a
+    turn with only text may be waiting for a background command."""
     runs = []
     brain = Path(os.environ.get("ANTIGRAVITY_APP_DATA_DIR") or Path.home() / ".gemini" / "antigravity-cli") / "brain"
     sent = re.compile(rf"\[Message\] [^\n]*\bsender={session} [^\n]*?\bcontent=(.*)\n</SYSTEM_MESSAGE>", re.S)
@@ -4086,14 +4087,14 @@ def antigravity_runs(session):
         prompt, used, done = None, set(), False
         for row in json_rows(path):
             content = row.get("content") if isinstance(row.get("content"), str) else ""
-            if row.get("type") == "SYSTEM_MESSAGE" and prompt is None and (message := sent.search(content)):
-                prompt = message[1]
+            if row.get("type") == "SYSTEM_MESSAGE" and (message := sent.search(content)):
+                prompt, done = prompt or message[1], False  # a later message is more work
             elif row.get("type") == "PLANNER_RESPONSE":
-                calls = row.get("tool_calls") or []
-                # The report goes over with this tool, and the caller goes on before the closing turn is written.
-                handed = calls and all(isinstance(c, dict) and c.get("name") == "send_message" and isinstance(c.get("args"), dict)
-                                       and c["args"].get("Recipient") == session for c in calls)
-                done = row.get("status") == "DONE" and bool(handed or content and not calls)
+                calls = row.get("tool_calls")
+                if calls:
+                    done = row.get("status") == "DONE" and all(
+                        isinstance(c, dict) and c.get("name") == "send_message" and isinstance(c.get("args"), dict)
+                        and c["args"].get("Recipient") == session for c in calls)
                 used.add(used_line("Antigravity", row.get("model")))  # the effort is part of the model's name
         if prompt and used and done:
             runs.append((prompt, used))
@@ -4101,17 +4102,19 @@ def antigravity_runs(session):
 
 
 def cursor_runs(session):
-    """As claude_runs(), from agent-transcripts/<session>/subagents/<id>.jsonl, which does not name the model."""
+    """As claude_runs(), from agent-transcripts/<session>/subagents/<id>.jsonl, which does not name the model (seen in the
+    records of Cursor CLI 2026.12.15, 2026-12-25)."""
     given = os.environ.get("AGENT_TRANSCRIPTS")
     roots = [Path(given)] if given else sorted((Path.home() / ".cursor" / "projects").glob("*/agent-transcripts"))
     runs = []
     for path in (p for root in roots for p in sorted((root / session / "subagents").glob("*.jsonl"))):
-        prompt, last = None, {}
+        prompt, answered, last = None, False, {}
         for last in json_rows(path):
+            answered = answered or last.get("role") == "assistant"
             if prompt is None and last.get("role") == "user":
                 content = last["message"].get("content") if isinstance(last.get("message"), dict) else None
                 prompt = "\n".join(str(b.get("text")) for b in content if isinstance(b, dict)) if isinstance(content, list) else ""
-        if prompt and last.get("type") == "turn_ended" and last.get("status") == "success":
+        if prompt and answered and last.get("type") == "turn_ended" and last.get("status") == "success":
             runs.append((prompt, {used_line("Cursor", None)}))
     return runs
 
@@ -4160,7 +4163,7 @@ def match_review_runs(text, kind, no_record):
             problems.append(f"지시문에 `보안 리뷰: {security[1]}` 줄이 있는 끝난 하위 에이전트가 이 세션에 없다")
     if problems:
         # Codex gives no prompt to read, so its subagent has to be told apart by name.
-        name = " Codex에서는 하위 에이전트 이름을 `review_<SHA>`, `security_<SHA>`로 짓는다." if os.environ.get("CODEX_THREAD_ID") else ""
+        name = " Codex에서는 이름을 `review_<SHA>`, `security_<SHA>`로 짓고 `fork_turns`를 `none`으로 준다." if os.environ.get("CODEX_THREAD_ID") else ""
         return text, [f"{p}. 리뷰를 띄운다.{name} 다른 세션이 리뷰했거나 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 준다(POLICY §3)"
                       for p in problems]
     return (review_line(text, f"{', '.join(sorted(set().union(*seen)))} (실행 기록 {len(seen)}개)") if seen else text), []

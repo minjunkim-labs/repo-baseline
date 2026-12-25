@@ -4627,14 +4627,14 @@ class ReviewReportTests(unittest.TestCase):
                 Path(home, path).parent.mkdir(parents=True, exist_ok=True)
                 Path(home, path).write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             for i, (prompt, finished) in enumerate(agents):
-                if tool == "codex":  # the prompt here is (name, command, forked)
-                    name, command, forked = prompt
+                if tool == "codex":  # the prompt here is (name, forked)
+                    name, forked = prompt
                     put(f"sessions/2026/12/25/rollout-{i}.jsonl",
                         {"type": "session_meta", "payload": {"id": f"c{i}", "parent_thread_id": "s-1", "agent_path": f"/root/{name}",
                                                              **({"forked_from_id": "s-1"} if forked else {})}},
                         {"type": "turn_context", "payload": {"model": "gpt-x", "effort": "high"}},
                         {"type": "event_msg", "payload": {"type": "task_started"}},
-                        {"type": "response_item", "payload": {"type": "custom_tool_call", "input": command}},
+                        {"type": "response_item", "payload": {"type": "custom_tool_call", "input": f"git diff {HEAD}"}},
                         {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": f"git log: {HEAD}"}},
                         {"type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "없음" if finished else None}})
                 elif tool == "antigravity":
@@ -4643,8 +4643,9 @@ class ReviewReportTests(unittest.TestCase):
                         {"type": "SYSTEM_MESSAGE", "content": f"<SYSTEM_MESSAGE>\nrecalled from s-1: {HEAD}\n</SYSTEM_MESSAGE>"},
                         {"type": "SYSTEM_MESSAGE", "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=t sender=s-1 priority=HIGH "
                                                               f"content={prompt}\n</SYSTEM_MESSAGE>"},
-                        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x-high", "content": "없음",
-                         **({} if finished else {"tool_calls": [{"name": "run_command"}]})})
+                        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x-high", "tool_calls": [
+                            {"name": "send_message", "args": {"Recipient": "s-1"}} if finished else {"name": "run_command"}]},
+                        {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x-high", "content": "waiting"})
                 else:
                     put(f"s-1/subagents/c{i}.jsonl",
                         {"role": "user", "message": {"content": [{"type": "text", "text": f"<user_query>\n{prompt}\n</user_query>"}]}},
@@ -4663,8 +4664,7 @@ class ReviewReportTests(unittest.TestCase):
         owner = text.replace("자동 병합", "소유자 병합") + f"보안 리뷰: {HEAD} · 없음\n"
         plain = (f"review {HEAD}", f"보안 리뷰: {HEAD}", "implement it")
         for tool, line, (review, security, other) in (
-                ("codex", "Codex · gpt-x · high", (("spec", f"git diff {HEAD}", False), (f"security_{HEAD}", f"git diff {HEAD}", False),
-                                                   ("worker", "git log", False))),
+                ("codex", "Codex · gpt-x · high", ((f"review_{HEAD}_spec", False), (f"security_{HEAD}", False), ("worker", False))),
                 ("antigravity", "Antigravity · gemini-x-high · 확인 못 함", plain),
                 ("cursor", "Cursor · 확인 못 함 · 확인 못 함", plain)):
             with self.subTest(tool):
@@ -4678,17 +4678,28 @@ class ReviewReportTests(unittest.TestCase):
                     code, out, _ = self.other_tool(tool, agents, owner, {"app.py": b"x\n"})
                     self.assertEqual(code, want, (agents, out))
 
-    def test_a_codex_review_is_named_or_runs_on_the_head_and_is_not_a_fork(self):
+    def test_a_codex_fork_has_the_conversation_and_is_not_a_review(self):
         text = self.SECTION.format(head=HEAD, left="없음")
-        for agent, want in (((f"review_{HEAD}", "ls", False), 0), ((f"review_{HEAD}", "ls", True), 1)):
+        for agent, want in (((f"review_{HEAD}", False), 0), ((f"review_{HEAD}", True), 1)):
             code, out, _ = self.other_tool("codex", [(agent, True)], text)
             self.assertEqual(code, want, out)
         self.assertIn("security_<SHA>", out)
 
+    def test_a_cursor_run_that_never_answered_is_not_a_review(self):
+        import baseline as b
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"AGENT_TRANSCRIPTS": home}):
+            Path(home, "s-1", "subagents").mkdir(parents=True)
+            rows = [{"role": "user", "message": {"content": [{"type": "text", "text": HEAD}]}}, {"type": "turn_ended", "status": "success"}]
+            Path(home, "s-1", "subagents", "c.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            self.assertEqual(b.cursor_runs("s-1"), [])
+
     def test_an_antigravity_review_is_finished_once_its_report_is_sent_to_the_session(self):
         import baseline as b
         from unittest import mock
-        for calls, want in ((["s-1"], 1), (["other"], 0), (["s-1", None], 0)):
+        more = {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=s-1 p=H content=more\n</SYSTEM_MESSAGE>"}
+        own = {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=c/task-1 p=H content=done\n</SYSTEM_MESSAGE>"}
+        for calls, after, want in ((["s-1"], [], 1), (["s-1"], [own], 1), (["s-1"], [more], 0), (["other"], [], 0), (["s-1", None], [], 0)):
             with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"ANTIGRAVITY_APP_DATA_DIR": home}):
                 logs = Path(home, "brain", "c", ".system_generated", "logs")
                 logs.mkdir(parents=True)
@@ -4696,9 +4707,9 @@ class ReviewReportTests(unittest.TestCase):
                 Path(home, "brain", "s-1", ".system_generated", "subagents", "c.json").write_text("{}", encoding="utf-8")
                 rows = [{"type": "SYSTEM_MESSAGE", "content": f"[Message] sender=s-1 p=H content=review {HEAD}\n</SYSTEM_MESSAGE>"},
                         {"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-x", "tool_calls": [
-                            {"name": "send_message", "args": {"Recipient": to}} if to else {"name": "run_command", "args": {}} for to in calls]}]
+                            {"name": "send_message", "args": {"Recipient": to}} if to else {"name": "run_command", "args": {}} for to in calls]}, *after]
                 (logs / "transcript_full.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
-                self.assertEqual(len(b.antigravity_runs("s-1")), want, calls)
+                self.assertEqual(len(b.antigravity_runs("s-1")), want, (calls, after))
 
     def test_a_tool_started_from_another_finds_the_reviews_of_both(self):
         from unittest import mock
