@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -1338,6 +1339,9 @@ while args:
 (path,), fields = rest, dict(fields)
 assert method, "a call with fields and no --method is a POST"
 state = json.loads((tmp / "state.json").read_text(encoding="utf-8"))
+slept = len((tmp / "sleeps").read_text(encoding="utf-8").splitlines()) if (tmp / "sleeps").exists() else 0
+if slept >= 2:
+    state.update(state["later"])  # what changed during the wait
 if path in state["broken"]:
     sys.exit("gh: Server Error (HTTP 502)")
 prefix = "repos/o/r/"
@@ -1362,8 +1366,12 @@ elif path == "actions/runs/5/attempts/%d/jobs" % state["attempt"]:
         print(json.dumps({"total_count": 0, "jobs": page}))
 elif path.startswith("check-runs/"):
     print(json.dumps([{"message": m} for m in state["annotations"].get(path.split("/")[1], [])]))
-elif path == "contents/.github/workflows/rerun-unacquired.yml":
-    sys.exit(0 if state["rerun"] else "gh: Not Found (HTTP 404)")
+elif path == "actions/workflows/rerun-unacquired.yml" and state["rerun"]:
+    assert jq == ".state"
+    print(state["rerun"])
+elif path == "actions/runs/5":
+    assert jq == ".run_attempt"
+    print(state["run_attempt"])
 elif path == "commits/%s/pulls" % state["sha"]:
     assert "User" in jq
     print(state["author"])
@@ -1385,22 +1393,26 @@ else:
         sha = "a" * 40
         jobs = jobs or [self.job(1, "test (linux)"), self.job(2, "test (mac)", "failure"), self.job(3, "ci", "failure")]
         state = {"sha": sha, "head": sha, "attempt": attempt, "issues": [[]], "jobs": [jobs], "annotations": {"2": [self.LOST]},
-                 "rerun": True, "author": "me", "broken": [], **changes}
+                 "rerun": "active", "run_attempt": attempt, "author": "me", "broken": [], "later": {}, **changes}
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "state.json").write_text(json.dumps(state), encoding="utf-8")
             (tmp / "fake.py").write_text(self.GH, encoding="utf-8")
             (tmp / "gh").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -S "{tmp}/fake.py" "$@"\n', encoding="utf-8")
             (tmp / "gh").chmod(0o755)
+            (tmp / "sleep").write_text(f'#!/bin/sh\necho "$1" >> "{tmp}/sleeps"\n', encoding="utf-8")
+            (tmp / "sleep").chmod(0o755)
             (tmp / "step.sh").write_text(self.script, encoding="utf-8")
             result = subprocess.run(
                 ["bash", "-e", str(tmp / "step.sh")], cwd=tmp, capture_output=True, text=True, encoding="utf-8",
                 env={**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
+                     "WAIT_TRIES": "4", "WAIT_SECONDS": "30",
                      "GH_TOKEN": "t", "REPO": "o/r", "DEFAULT_BRANCH": "main", "WORKFLOW": "ci", "RUN_ID": "5", "RUN_URL": "RUN",
                      "ATTEMPT": str(attempt), "HEAD_SHA": sha, "CONCLUSION": conclusion, "ALERT_ATTEMPT": "3",
                      "AGGREGATE_JOBS": '["ci"]'})
             writes = tmp / "writes"
             self.assertEqual(result.returncode, returncode, result.stdout + result.stderr)
+            self.sleeps = (tmp / "sleeps").read_text(encoding="utf-8").split() if (tmp / "sleeps").exists() else []
             return [json.loads(line) for line in writes.read_text(encoding="utf-8").splitlines()] if writes.exists() else []
 
     def open_issues(self):
@@ -1444,25 +1456,53 @@ else:
 
     def test_missing_runner_waits_for_the_rerun_then_alerts(self):
         for attempt in (1, 2):
-            self.assertEqual(self.run_step(attempt=attempt, jobs=self.lost_jobs()), [])
+            self.assertEqual(self.run_step(attempt=attempt, jobs=self.lost_jobs(), later={"run_attempt": attempt + 1}), [])
+            self.assertEqual(self.sleeps, ["30", "30"])
         create = self.run_step(attempt=3, jobs=self.lost_jobs())[0]
+        self.assertEqual(self.sleeps, [])
         self.assertIn("- `test (mac)`: cancelled (서버를 받지 못했다)\n", create[2]["body"])
+
+    def test_missing_runner_alerts_when_no_next_attempt_starts(self):
+        for name, broken in {"no rerun": [], "unreadable run": ["repos/o/r/actions/runs/5"]}.items():
+            with self.subTest(name):
+                self.assertEqual(self.run_step(jobs=self.lost_jobs(), broken=broken)[0][:2], ["POST", "issues"])
+                self.assertEqual(self.sleeps, ["30"] * 4)
+
+    def test_branch_and_issue_are_read_again_after_the_wait(self):
+        self.assertEqual(self.run_step(jobs=self.lost_jobs(), later={"head": "b" * 40}), [])
+        self.assertEqual(self.sleeps, ["30", "30"])
+        opened = self.run_step(jobs=self.lost_jobs(), later={"issues": self.open_issues()})
+        self.assertEqual([w[:2] for w in opened], [["POST", "issues/7/comments"]])
+        closed = self.run_step(jobs=self.lost_jobs(), issues=self.open_issues(), later={"issues": [[]]})
+        self.assertEqual(closed[0][:2], ["POST", "issues"])
+        self.assertEqual(self.run_step(jobs=self.lost_jobs(), later={"broken": ["repos/o/r/commits/main"]}, returncode=1), [])
+
+    def test_wait_is_longer_than_the_rerun_wait_and_shorter_than_the_job(self):
+        def number(text, name):
+            return int(re.search(rf"^ +{name}: (\d+)", text, re.M).group(1))
+        rerun = (ROOT / "github/rerun-unacquired.yml").read_text(encoding="utf-8")
+        wait = number(self.text, "WAIT_TRIES") * number(self.text, "WAIT_SECONDS")
+        self.assertGreaterEqual(wait, number(rerun, "timeout-minutes") * 60)
+        self.assertGreater(number(rerun, "timeout-minutes") * 60, number(rerun, "WAIT_SECONDS"))
+        self.assertGreaterEqual(number(self.text, "timeout-minutes") * 60, wait + 300)
 
     def test_missing_runner_alerts_at_once_when_nothing_reruns_it(self):
         real = self.lost_jobs() + [self.job(4, "lint", "failure")]
-        for name, changes in {"no rerun workflow": {"jobs": self.lost_jobs(), "rerun": False},
+        for name, changes in {"no rerun workflow": {"jobs": self.lost_jobs(), "rerun": None},
+                              "disabled rerun workflow": {"jobs": self.lost_jobs(), "rerun": "disabled_manually"},
                               "cancelled by a person": {"jobs": self.lost_jobs(), "annotations": {}},
                               "unreadable annotations": {"jobs": self.lost_jobs(), "broken": ["repos/o/r/check-runs/2/annotations"]},
                               "the aggregate job was cancelled": {"jobs": self.lost_jobs()[:2] + [self.job(3, "ci", "cancelled")]},
                               "a real failure too": {"jobs": real}}.items():
             with self.subTest(name):
                 self.assertEqual(self.run_step(**changes)[0][:2], ["POST", "issues"])
+                self.assertEqual(self.sleeps, [])
 
     def test_aggregate_job_without_a_runner_waits_like_the_rerun(self):
         for conclusion in ("cancelled", "failure"):
             with self.subTest(conclusion=conclusion):
                 jobs = [self.job(1, "test (linux)"), self.job(2, "ci", conclusion, ran=False)]
-                self.assertEqual(self.run_step(jobs=jobs), [])
+                self.assertEqual(self.run_step(jobs=jobs, later={"run_attempt": 2}), [])
 
     def test_aggregate_job_that_fails_alone_is_listed(self):
         jobs = [self.job(1, "test (linux)"), self.job(3, "ci", "failure")]

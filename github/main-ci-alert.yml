@@ -29,11 +29,11 @@ jobs:
       && github.event.workflow_run.head_branch == github.event.repository.default_branch
       && github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30   # must stay above WAIT_TRIES * WAIT_SECONDS
     permissions:
-      actions: read          # read the jobs of the run
+      actions: read          # read the run, its jobs and whether rerun-unacquired.yml is active
       checks: read           # read the annotation that says no runner took a job
-      contents: read         # read the default branch's head and whether rerun-unacquired.yml is there
+      contents: read         # read the default branch's head
       issues: write          # open, comment on, assign and close the Issue
       pull-requests: read    # find the author of the merged PR
     steps:
@@ -42,8 +42,11 @@ jobs:
           # Jobs that fail only because a job they need did not succeed: a JSON array of job names.
           AGGREGATE_JOBS: '["ci"]'
           # rerun-unacquired.yml re-runs a run whose only problem is a missing runner. Such a run opens an Issue from this
-          # attempt on. A choice, not a value derived from data.
+          # attempt on, or earlier when no next attempt starts. A choice, not a value derived from data.
           ALERT_ATTEMPT: 3
+          # How long to look for the next attempt. The total must stay above the wait in rerun-unacquired.yml.
+          WAIT_TRIES: 40
+          WAIT_SECONDS: 30
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -64,16 +67,18 @@ jobs:
 
           # An older commit's result says nothing about the branch now. The new head's own run reports.
           # Every read is assigned first: a failed read inside a test would pass as an answer.
-          head=$(gh api --method GET "repos/$REPO/commits/$DEFAULT_BRANCH" --jq .sha)
-          if [ "$head" != "$HEAD_SHA" ]; then
-            report "알리지 않는다: ${short}는 기본 브랜치의 head가 아니다"
-            exit 0
-          fi
-
-          issues=$(gh api --method GET "repos/$REPO/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 --paginate)
-          # Usually none or one. An Issue made a second ago may be missing here, so two can exist; a pass closes all.
-          open=$(jq -rs --arg title "$title" \
-            '.[][] | select(.title == $title and (has("pull_request") | not)) | .number' <<< "$issues")
+          read_state() {
+            head=$(gh api --method GET "repos/$REPO/commits/$DEFAULT_BRANCH" --jq .sha)
+            if [ "$head" != "$HEAD_SHA" ]; then
+              report "알리지 않는다: ${short}는 기본 브랜치의 head가 아니다"
+              exit 0
+            fi
+            issues=$(gh api --method GET "repos/$REPO/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 --paginate)
+            # Usually none or one. An Issue made a second ago may be missing here, so two can exist; a pass closes all.
+            open=$(jq -rs --arg title "$title" \
+              '.[][] | select(.title == $title and (has("pull_request") | not)) | .number' <<< "$issues")
+          }
+          read_state
 
           if [ "$CONCLUSION" = success ]; then
             for issue in $open; do
@@ -118,11 +123,26 @@ jobs:
             list+="- \`$name\`: $conclusion$note"$'\n'
           done <<< "$rows"
 
-          # Any failed read of the file counts as "not there", so the Issue opens.
-          if [ "$lost" -gt 0 ] && [ "$other" -eq 0 ] && [ "$ATTEMPT" -lt "$ALERT_ATTEMPT" ] &&
-             gh api --method GET "repos/$REPO/contents/.github/workflows/rerun-unacquired.yml" --silent 2> /dev/null; then
-            report "아직 알리지 않는다: 서버를 못 받은 job만 있고 ${ATTEMPT}번째 시도다. rerun-unacquired가 다시 돌린다"
-            exit 0
+          if [ "$lost" -gt 0 ] && [ "$other" -eq 0 ] && [ "$ATTEMPT" -lt "$ALERT_ATTEMPT" ]; then
+            # A failed read, a missing file and a disabled workflow all mean that nothing re-runs the jobs: no wait.
+            rerun=$(gh api --method GET "repos/$REPO/actions/workflows/rerun-unacquired.yml" --jq .state) || rerun=""
+            if [ "$rerun" = active ]; then
+              echo "서버를 못 받은 job만 있다. rerun-unacquired가 다음 시도를 시작하는지 본다."
+              for ((try = 0; try < WAIT_TRIES; try++)); do
+                sleep "$WAIT_SECONDS"
+                # A failed read counts as "not started", so the Issue opens in the end.
+                now=$(gh api --method GET "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt) || now=""
+                if [[ "$now" =~ ^[0-9]+$ ]] && [ "$now" -gt "$ATTEMPT" ]; then
+                  report "아직 알리지 않는다: 서버를 못 받은 job만 있었고 ${now}번째 시도가 시작됐다"
+                  exit 0
+                fi
+                head=$(gh api --method GET "repos/$REPO/commits/$DEFAULT_BRANCH" --jq .sha) || head=$HEAD_SHA
+                [ "$head" = "$HEAD_SHA" ] || break
+              done
+              # The branch and the Issue may have changed during the wait.
+              read_state
+              report "다음 시도가 시작되지 않았다"
+            fi
           fi
 
           body="\`$short\`의 CI가 \`$CONCLUSION\`로 끝났다(${ATTEMPT}번째 시도): $RUN_URL
