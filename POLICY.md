@@ -2,8 +2,6 @@
 
 repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이름·스택을 고르지 않는다. §3의 리뷰 봇만 예외다. 각 저장소의 `AGENTS.md`·`REVIEW.md`가 이 규칙을 맞게 채운다.
 
-옮기는 동안: `.baseline/`이 없는 저장소(v1)는 [v1 판 규칙](https://github.com/minjunkim-labs/repo-baseline/blob/4b556dd2a893efddae2805d3533ee80d5d2862e7/POLICY.md)을 따른다. v1 문서가 가리키는 `POLICY.md`의 절도 그 판의 절이다. `.baseline/baseline.json`의 판이 2.14.1 이하인 저장소는 [v2.14.1 판 규칙](https://github.com/minjunkim-labs/repo-baseline/blob/v2.14.1/POLICY.md)과 그 태그의 `prompts/review.md`를 따른다.
-
 ## 1. 트렁크
 
 - 기준 브랜치는 `main` 하나다. 장기 브랜치는 두지 않는다.

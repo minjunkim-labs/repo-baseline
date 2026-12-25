@@ -81,11 +81,13 @@ python3 -I .baseline/baseline.py github apply
 
 ## 선택: Claude GitHub 앱과 PR auto-fix
 
-Projects 스레드나 클라우드 세션이 CI 실패와 리뷰 지적을 PR에서 바로 고치게 하려면 켠다. 켜지 않아도 코어는 돈다.
+기본은 끈다. PR을 연 세션이 CI 실패와 리뷰 지적을 끝까지 맡으므로(POLICY §3) 켜지 않아도 된다. 소유자가 원할 때 PR 하나에만 켠다.
 
 - PR auto-fix(`/autofix-pr`)는 Claude GitHub 앱이 그 저장소에 설치되어 있어야 돈다. 앱을 설치할 저장소와 권한은 소유자가 정한다. 앱 권한은 저장소 설정이라 `github apply`가 다루지 않는다.
-- 고친 커밋도 head를 바꾸므로 다시 리뷰한 뒤 `enqueue`한다(POLICY §5).
-- 근거: [Use Claude Code in the cloud](https://code.claude.com/docs/en/claude-code-on-the-web) 「GitHub authentication options」「Auto-fix pull requests」(2026-11-24 확인). 이 저장소에서 켜 보지는 않았다.
+- 리뷰 댓글과 CI 실패를 받아 고친 커밋을 push하고, 답글은 켠 사람의 GitHub 계정으로 단다. 쓰기 권한이 없는 사람의 댓글에도 반응하는지는 확인하지 못했다. 공개 저장소에서는 확인하기 전에 켜지 않는다.
+- 고친 커밋도 head를 바꾸므로 다시 리뷰한다(POLICY §5). 소유자 병합 PR이면 보안 리뷰도 다시 한다.
+- 소유자가 「Merge when ready」를 누르기 전에 끈다. 누른 뒤의 push는 예약을 풀지 않는다(POLICY §5).
+- 근거: [Use Claude Code in the cloud](https://code.claude.com/docs/en/claude-code-on-the-web) 「Auto-fix pull requests」(2026-12-25 확인), 「GitHub authentication options」(2026-11-24 확인). 이 저장소에서 켜 보지는 않았다.
 
 ## 큐에서 빠진 이유
 
