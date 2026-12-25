@@ -3522,7 +3522,7 @@ def body_problems(body, report):
     """PR 본문에서 비어 있는 「완료 기준」(Summary)·「실행 확인」(Evidence) 칸(POLICY §2)과 섞여 든 gh 안내 문구.
     upgrade·Dependabot 예외 PR은 템플릿이 없어 건너뛴다.
 
-    enqueue와 review-status가 같이 쓴다. 칸이 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
+    enqueue와 review-status가 같이 쓴다. 칸은 비었는지만 본다: 내용이 맞는지는 기계로 가릴 수 없다."""
     if report["reasons"][:1] in (["upgrade 예외"], ["Dependabot 예외"]):
         return []
     def filled(lines, name):  # the value on the label's line, or a list (`- `, `* `, `1. `) right under it
