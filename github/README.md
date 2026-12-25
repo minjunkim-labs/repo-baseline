@@ -11,11 +11,12 @@
 | `SECURITY.md` | [SECURITY.md](SECURITY.md)를 저장소 루트로 복사하고 `OWNER/REPO`를 채운다. GitHub은 `.github/`, 루트, `docs/` 순서로 이 파일을 찾으니, 이미 있으면 그 파일에 합친다. `github apply`가 비공개 취약점 보고를 켠 뒤 병합한다 |
 | 큐에서 빠진 이유 댓글 | [merge-queue-dequeued.yml](merge-queue-dequeued.yml)을 `.github/workflows/merge-queue-dequeued.yml`로 복사한다. 아래 「큐에서 빠진 이유」 |
 | 서버를 못 받은 job 다시 돌리기 | macOS job처럼 서버(runner)를 못 받는 일이 있는 저장소만 [rerun-unacquired.yml](rerun-unacquired.yml)을 `.github/workflows/rerun-unacquired.yml`로 복사한다. 아래 「서버를 못 받은 job 다시 돌리기」 |
+| `main` CI 실패 알림 | [main-ci-alert.yml](main-ci-alert.yml)을 `.github/workflows/main-ci-alert.yml`로 복사한다. `main` push에서 CI를 돌리는 저장소만이다. 아래 「main CI 실패 알림」 |
 | `.coderabbit.yaml` | CodeRabbit 앱을 설치한 저장소만. 아래 「CodeRabbit 설정」 |
 | `.gemini/config.yaml` | Gemini Code Assist 앱을 설치한 저장소만. 아래 「Gemini Code Assist 설정」 |
 | 버그 Issue 양식 | [ISSUE_TEMPLATE/bug.yml](ISSUE_TEMPLATE/bug.yml)을 `.github/ISSUE_TEMPLATE/bug.yml`로 복사한다. 재현 판정 절차는 [WORKFLOW.md](../WORKFLOW.md)의 「버그 Issue 재현 판정」 |
 
-`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고, 새 판에서 원본이 바뀌었으면 이름을 출력한다. 그 사본은 손으로 맞춘다. 지금 판에 없던 이름이면 저장소가 만든 파일일 수 있으니 그대로 써도 된다. workflow가 바뀐 upgrade PR은 소유자 병합이다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 자동 병합이다.
+`upgrade`는 위 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`main-ci-alert.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)이 지금 판의 원본과 바이트가 같으면 새 판으로 바꾼다. 고친 사본은 그대로 두고, 새 판에서 원본이 바뀌었으면 이름을 출력한다. 그 사본은 손으로 맞춘다. 지금 판에 없던 이름이면 저장소가 만든 파일일 수 있으니 그대로 써도 된다. workflow가 바뀐 upgrade PR은 소유자 병합이다. workflow가 그대로인 판의 upgrade PR은 upgrade 예외로 자동 병합이다.
 
 ## 클라우드에서 큐에 넣기
 
@@ -142,6 +143,19 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 - 문서에 없는 것: annotation 문구 둘. 실제 check run에서 읽은 값이다. GitHub이 문구를 바꾸면 이 workflow는 다시 돌리지 않는다.
 - 문서에 없는 것: `GITHUB_TOKEN`으로 다시 돌린 실행이 끝날 때 `workflow_run`이 다시 오는지. [GITHUB_TOKEN 문서](https://docs.github.com/en/actions/concepts/security/github_token)는 이 토큰이 일으킨 이벤트가 새 실행을 만들지 않는다고 하고, 예외 목록에 `workflow_run`이 없다. 다른 공개 저장소의 기록에서는 왔다. `github-actions[bot]`이 다시 돌린 [실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51406319826)이 끝나고 3초 뒤 [`workflow_run` 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51410953975)이 생겼다(두 실행은 시각으로 짝지었다). 같은 저장소의 [다른 실행](https://github.com/laurentftech/ntfy-macos/actions/runs/51409101016)은 봇이 2번째와 3번째 시도를 이어서 돌렸다. 그 저장소는 실행 전체를 다시 돌리는 API(`/rerun`)를 쓴다. 이 workflow가 쓰는 `rerun-failed-jobs`에서도 이벤트가 왔다. 이 저장소의 [실행](https://github.com/minjunkim-labs/repo-baseline/actions/runs/51593537945)은 봇이 2번째와 3번째 시도를 돌렸다. 봇이 4번째부터 돌린 기록은 보지 못했다. 이벤트가 오지 않으면 거기서 멈추고, 남은 실행은 손으로 다시 돌린다.
 - 기다리는 시간 10분은 데이터에서 얻은 값이 아니다.
+
+## main CI 실패 알림
+
+PR과 머지 큐는 macOS를 건너뛰므로 macOS에서만 나는 오류는 병합 뒤 `main`에서 드러난다. 큐가 한 push는 봇의 것이라 실패가 사람에게 가지 않을 수 있다. [main-ci-alert.yml](main-ci-alert.yml)은 기본 브랜치의 `push` CI가 끝날 때 돌아 Issue 하나로 알린다.
+
+- 실패하면 Issue를 열고 그 커밋의 PR 작성자를 담당자로 지정한다. 이미 열려 있으면 댓글을 단다. 봇이 연 PR이면 담당자가 없다.
+- 다음에 통과하면 열린 알림 Issue를 닫는다. 기본 브랜치의 head가 아닌 커밋의 결과로는 열지도 닫지도 않는다.
+- 서버를 못 받은 job만 있고 `rerun-unacquired.yml`이 있으면 `ALERT_ATTEMPT`(3)번째 시도부터 알린다. 그 workflow가 다시 돌리기를 멈추면 알림도 오지 않는다.
+- 기본 브랜치의 head, 열린 Issue, job 목록을 읽지 못하면 이 workflow의 실행이 실패로 끝나고 Issue는 그대로다. 서버를 못 받았는지 읽지 못하면 알린다.
+
+그대로 복사한다. CI workflow의 `name:`이 `ci`나 `CI`가 아니면 `on.workflow_run.workflows`에 그 이름을 적는다. 이름마다 Issue가 따로 열린다. 다른 job의 실패 때문에만 실패하는 job의 이름이 `ci`가 아니면 `AGGREGATE_JOBS`에 적는다. 이 workflow를 더하는 PR은 소유자 병합이고, 병합한 뒤부터 동작한다.
+
+권한은 `actions: read`(job 조회), `checks: read`(annotation 조회), `contents: read`(기본 브랜치의 head와 `rerun-unacquired.yml` 조회), `issues: write`(Issue), `pull-requests: read`(PR 작성자 조회)다. 체크아웃도 PR 코드 실행도 없다.
 
 ## CodeRabbit 설정
 

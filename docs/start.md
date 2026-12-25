@@ -92,7 +92,7 @@ python3 -I .baseline/baseline.py doctor
 - 클라우드 세션이 PR을 큐에 넣게 하려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 쓰지 않으면 클라우드의 `enqueue`는 그 파일이 없다고 멈춘다. [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다. 없으면 workflow가 큐에 넣지 않고 `error`로 답한다.
 - `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다.
 - 소유자가 최신 기본 브랜치에서 `python3 -I .baseline/baseline.py github plan`을 읽고 `github apply`로 적용한다. 에이전트는 `apply`를 돌리지 않는다.
-- Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `rerun-unacquired.yml`(서버를 못 받는 일이 있는 저장소만), `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`·`.gemini/config.yaml`(그 앱을 설치한 저장소만)은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
+- Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `rerun-unacquired.yml`(서버를 못 받는 일이 있는 저장소만), `main-ci-alert.yml`(`main` push에서 CI를 돌리는 저장소만), `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`·`.gemini/config.yaml`(그 앱을 설치한 저장소만)은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
 
 배포하는 앱이면 [ops 프로필](../ops/README.md), 쓰기 권한자가 둘 이상이면 [team 프로필](../team/README.md)을 켠다.
 
@@ -118,5 +118,5 @@ python3 -I .baseline/baseline.py upgrade v<X.Y.Z>
 - `.gitattributes`는 맨 앞 줄만 바뀐다. 그 줄이 없으면 쓰기 전에 멈춘다. 시작 파일은 건드리지 않는다.
 - ops를 켰으면 `docs/agents/ops.md`를 새 판의 문구로 다시 쓰고 `뺀 도구:` 줄과 이유는 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. 이 동작이 없는 옛 사본이 upgrade를 돌리면 이 파일은 그대로라서, 새 판 문구로 손으로 고친다. 그 PR은 upgrade 예외가 아니다.
 - `.claude/settings.json`은 훅 고정값을 바꾸고, 허용 훅에 `--repo`가 없으면 `origin`에서 채우고(있으면 그대로 둔다), v1 ask 21줄을 지우고, 빠진 코어 deny 줄을 더한다. 옛 사본은 `--repo`를 쓰지 않는다. 옛 사본이 upgrade를 돌려 `check`가 settings.json을 지적하면 같은 브랜치에서 `python3 -I .baseline/baseline.py fix-settings`를 돌린다. 그러면 옛 사본이 쓴 것과 달라져 그 PR은 upgrade 예외가 아니다.
-- github 프로필의 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)은 지금 판의 원본과 바이트가 같을 때만 새 판으로 바꾼다. 다르면(손으로 고쳤으면) 그대로 두고, 새 판에서 원본이 바뀌었으면 이름을 출력한다. 그 사본은 손으로 맞춘다. 지금 판에 없던 이름이면 저장소가 만든 파일일 수 있으니 그대로 써도 된다. 사본이 없으면 만들지 않는다. 이 동작이 없는 옛 사본이 upgrade를 돌리면 workflow는 그대로라서, 지금처럼 손으로 복사한다.
+- github 프로필의 workflow 사본(`.github/workflows/`의 `ci.yml`·`enqueue.yml`·`main-ci-alert.yml`·`merge-queue-dequeued.yml`·`rerun-unacquired.yml`)은 지금 판의 원본과 바이트가 같을 때만 새 판으로 바꾼다. 다르면(손으로 고쳤으면) 그대로 두고, 새 판에서 원본이 바뀌었으면 이름을 출력한다. 그 사본은 손으로 맞춘다. 지금 판에 없던 이름이면 저장소가 만든 파일일 수 있으니 그대로 써도 된다. 사본이 없으면 만들지 않는다. 이 동작이 없는 옛 사본이 upgrade를 돌리면 workflow는 그대로라서, 지금처럼 손으로 복사한다.
 - 관리 바이트 변경, `upgrade`가 다시 쓴 `docs/agents/ops.md`, POLICY §3의 조건에 맞는 에이전트 사본 삭제만 담은 PR은 `review-preflight`가 upgrade 예외로 자동 병합으로 본다. 손으로 다른 파일도 고쳤거나 `upgrade`가 workflow 사본을 바꿨으면 예외가 아니고 소유자 병합이다(POLICY §9).

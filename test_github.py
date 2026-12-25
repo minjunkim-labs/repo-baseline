@@ -1315,6 +1315,184 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         self.assertNotIn("<b>", body)
 
 
+class MainCiAlertWorkflowTests(unittest.TestCase):
+    """The step's script against a fake gh that keeps Issues and pages lists the way gh does."""
+    LOST = "The job was not acquired by Runner of type hosted even after multiple attempts"
+    TITLE = "기본 브랜치의 CI가 통과하지 못했다: ci"
+    GH = r'''
+import json, sys
+from pathlib import Path
+tmp = Path(__file__).resolve().parent
+args, method, fields, jq, rest = sys.argv[2:], None, [], None, []
+assert sys.argv[1] == "api", sys.argv
+while args:
+    arg = args.pop(0)
+    if arg == "--method":
+        method = args.pop(0)
+    elif arg == "-f":
+        fields.append(tuple(args.pop(0).split("=", 1)))
+    elif arg == "--jq":
+        jq = args.pop(0)
+    elif arg not in ("--paginate", "--silent"):
+        rest.append(arg)
+(path,), fields = rest, dict(fields)
+assert method, "a call with fields and no --method is a POST"
+state = json.loads((tmp / "state.json").read_text(encoding="utf-8"))
+if path in state["broken"]:
+    sys.exit("gh: Server Error (HTTP 502)")
+prefix = "repos/o/r/"
+assert path.startswith(prefix), path
+path = path[len(prefix):]
+if method != "GET":
+    with open(tmp / "writes", "a", encoding="utf-8") as log:
+        log.write(json.dumps([method, path, fields]) + "\n")
+    if (method, path) == ("POST", "issues"):
+        assert jq == ".number"
+        print(9)
+    sys.exit(0)
+if path == "commits/main":
+    assert jq == ".sha"
+    print(state["head"])
+elif path == "issues":
+    assert fields["state"] == "open" and fields["creator"] == "github-actions[bot]", fields
+    for page in state["issues"]:
+        print(json.dumps(page))
+elif path == "actions/runs/5/attempts/%d/jobs" % state["attempt"]:
+    for page in state["jobs"]:
+        print(json.dumps({"total_count": 0, "jobs": page}))
+elif path.startswith("check-runs/"):
+    print(json.dumps([{"message": m} for m in state["annotations"].get(path.split("/")[1], [])]))
+elif path == "contents/.github/workflows/rerun-unacquired.yml":
+    sys.exit(0 if state["rerun"] else "gh: Not Found (HTTP 404)")
+elif path == "commits/%s/pulls" % state["sha"]:
+    assert "User" in jq
+    print(state["author"])
+else:
+    sys.exit("gh: Not Found (HTTP 404)")
+'''
+
+    def setUp(self):
+        self.text = (ROOT / "github/main-ci-alert.yml").read_text(encoding="utf-8")
+        self.code = "\n".join(line for line in self.text.splitlines() if not line.strip().startswith("#"))
+        self.script = workflow_step(self.text, "Open, update or close the Issue")["run"]
+
+    @staticmethod
+    def job(id, name, conclusion="success", ran=True):
+        return {"name": name, "conclusion": conclusion, "steps": [{"name": "Set up job"}] if ran else [],
+                "runner_name": "GitHub Actions 1" if ran else "", "check_run_url": f"https://x/check-runs/{id}"}
+
+    def run_step(self, conclusion="failure", attempt=1, jobs=None, returncode=0, **changes):
+        sha = "a" * 40
+        jobs = jobs or [self.job(1, "test (linux)"), self.job(2, "test (mac)", "failure"), self.job(3, "ci", "failure")]
+        state = {"sha": sha, "head": sha, "attempt": attempt, "issues": [[]], "jobs": [jobs], "annotations": {"2": [self.LOST]},
+                 "rerun": True, "author": "me", "broken": [], **changes}
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "state.json").write_text(json.dumps(state), encoding="utf-8")
+            (tmp / "fake.py").write_text(self.GH, encoding="utf-8")
+            (tmp / "gh").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -S "{tmp}/fake.py" "$@"\n', encoding="utf-8")
+            (tmp / "gh").chmod(0o755)
+            (tmp / "step.sh").write_text(self.script, encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-e", str(tmp / "step.sh")], cwd=tmp, capture_output=True, text=True, encoding="utf-8",
+                env={**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}", "GITHUB_STEP_SUMMARY": str(tmp / "summary"),
+                     "GH_TOKEN": "t", "REPO": "o/r", "DEFAULT_BRANCH": "main", "WORKFLOW": "ci", "RUN_ID": "5", "RUN_URL": "RUN",
+                     "ATTEMPT": str(attempt), "HEAD_SHA": sha, "CONCLUSION": conclusion, "ALERT_ATTEMPT": "3",
+                     "AGGREGATE_JOBS": '["ci"]'})
+            writes = tmp / "writes"
+            self.assertEqual(result.returncode, returncode, result.stdout + result.stderr)
+            return [json.loads(line) for line in writes.read_text(encoding="utf-8").splitlines()] if writes.exists() else []
+
+    def open_issues(self):
+        # A pull request with the same title and an Issue of another workflow are not ours; ours is on the second page.
+        return [[{"number": 1, "title": self.TITLE, "pull_request": {}}, {"number": 2, "title": self.TITLE + "2"}],
+                [{"number": 7, "title": self.TITLE}]]
+
+    def lost_jobs(self):
+        return [self.job(1, "test (linux)"), self.job(2, "test (mac)", "cancelled", ran=False), self.job(3, "ci", "failure")]
+
+    def test_failure_opens_one_issue_and_assigns_the_author(self):
+        (create, assign) = self.run_step()
+        self.assertEqual(create[:2], ["POST", "issues"])
+        self.assertEqual(create[2]["title"], self.TITLE)
+        self.assertIn("- `test (mac)`: failure\n", create[2]["body"])
+        self.assertNotIn("test (linux)", create[2]["body"])
+        self.assertNotIn("`ci`:", create[2]["body"])
+        self.assertEqual(assign, ["POST", "issues/9/assignees", {"assignees[]": "me"}])
+
+    def test_bot_author_is_not_assigned(self):
+        self.assertEqual([w[1] for w in self.run_step(author="")], ["issues"])
+
+    def test_failure_with_an_open_issue_comments_on_it(self):
+        writes = self.run_step(issues=self.open_issues())
+        self.assertEqual([w[:2] for w in writes], [["POST", "issues/7/comments"]])
+
+    def test_success_closes_the_open_issue(self):
+        writes = self.run_step("success", issues=self.open_issues())
+        self.assertEqual([w[:2] for w in writes], [["POST", "issues/7/comments"], ["PATCH", "issues/7"]])
+        self.assertEqual(writes[1][2]["state"], "closed")
+        twice = self.run_step("success", issues=[[{"number": 7, "title": self.TITLE}, {"number": 8, "title": self.TITLE}]])
+        self.assertEqual([w[1] for w in twice if w[0] == "PATCH"], ["issues/7", "issues/8"])
+
+    def test_success_without_an_issue_writes_nothing(self):
+        self.assertEqual(self.run_step("success"), [])
+
+    def test_old_commit_writes_nothing(self):
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(self.run_step(conclusion, head="b" * 40, issues=self.open_issues()), [])
+
+    def test_missing_runner_waits_for_the_rerun_then_alerts(self):
+        for attempt in (1, 2):
+            self.assertEqual(self.run_step(attempt=attempt, jobs=self.lost_jobs()), [])
+        create = self.run_step(attempt=3, jobs=self.lost_jobs())[0]
+        self.assertIn("- `test (mac)`: cancelled (서버를 받지 못했다)\n", create[2]["body"])
+
+    def test_missing_runner_alerts_at_once_when_nothing_reruns_it(self):
+        real = self.lost_jobs() + [self.job(4, "lint", "failure")]
+        for name, changes in {"no rerun workflow": {"jobs": self.lost_jobs(), "rerun": False},
+                              "cancelled by a person": {"jobs": self.lost_jobs(), "annotations": {}},
+                              "unreadable annotations": {"jobs": self.lost_jobs(), "broken": ["repos/o/r/check-runs/2/annotations"]},
+                              "the aggregate job was cancelled": {"jobs": self.lost_jobs()[:2] + [self.job(3, "ci", "cancelled")]},
+                              "a real failure too": {"jobs": real}}.items():
+            with self.subTest(name):
+                self.assertEqual(self.run_step(**changes)[0][:2], ["POST", "issues"])
+
+    def test_aggregate_job_without_a_runner_waits_like_the_rerun(self):
+        for conclusion in ("cancelled", "failure"):
+            with self.subTest(conclusion=conclusion):
+                jobs = [self.job(1, "test (linux)"), self.job(2, "ci", conclusion, ran=False)]
+                self.assertEqual(self.run_step(jobs=jobs), [])
+
+    def test_aggregate_job_that_fails_alone_is_listed(self):
+        jobs = [self.job(1, "test (linux)"), self.job(3, "ci", "failure")]
+        self.assertIn("- `ci`: failure\n", self.run_step(jobs=jobs)[0][2]["body"])
+
+    def test_run_that_neither_passed_nor_failed_writes_nothing(self):
+        for conclusion in ("skipped", "neutral"):
+            with self.subTest(conclusion=conclusion):
+                self.assertEqual(self.run_step(conclusion, issues=self.open_issues()), [])
+
+    def test_run_without_jobs_still_alerts(self):
+        self.assertIn("실패한 job을 찾지 못했다", self.run_step("startup_failure", jobs=[self.job(1, "x")])[0][2]["body"])
+
+    def test_failed_read_fails_the_step_and_writes_nothing(self):
+        for path in ("commits/main", "issues", "actions/runs/5/attempts/1/jobs"):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_step(broken=[f"repos/o/r/{path}"], returncode=1), [])
+
+    def test_trigger_condition_and_permissions(self):
+        on_block = self.code.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(on_block, "  workflow_run:\n    workflows: [ci, CI]\n    types: [completed]")
+        condition = " ".join(self.code.split("\n    if: >-\n", 1)[1].split("\n    runs-on:", 1)[0].split())
+        self.assertEqual(condition, "${{ github.event.workflow_run.event == 'push' "
+                         "&& github.event.workflow_run.head_branch == github.event.repository.default_branch "
+                         "&& github.event.workflow_run.head_repository.full_name == github.repository }}")
+        self.assertIn("\npermissions: {}\n", self.code)
+        self.assertNotIn("uses:", self.code)
+        self.assertNotIn("${{", self.script)
+
+
 class RerunUnacquiredWorkflowTests(unittest.TestCase):
     """The step's script against a fake gh that pages, filters and picks the HTTP method the way gh and GitHub do."""
     NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"

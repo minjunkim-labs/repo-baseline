@@ -1,0 +1,148 @@
+# repo-baseline v2 main-ci-alert workflow (github/README.md). Copy to .github/workflows/main-ci-alert.yml.
+# Pull request and queue runs skip macOS, so the push run on the default branch is the first macOS test of the merged tree.
+# A merge queue push belongs to a bot, so that failure may reach no person. This workflow keeps one open Issue while the
+# default branch's CI is not green and closes it when a later run passes.
+# It checks out nothing and runs no PR code. Event values reach the shell only through env.
+# This file changes workflow permissions, so the PR that adds it is merged by the owner (POLICY §3).
+# Docs checked 2026-12-25:
+# - https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
+#   (runs only when this file is on the default branch)
+# - https://docs.github.com/en/rest/issues/issues (list by creator, create, update) and .../rest/issues/assignees
+name: main-ci-alert
+
+on:
+  workflow_run:
+    # The `name:` of each CI workflow to watch. github/ci.yml is called ci. Each workflow gets its own Issue.
+    workflows: [ci, CI]
+    types: [completed]
+
+permissions: {}
+
+# Attempts of one run report in order. Another commit has its own group, so its result is never dropped.
+concurrency:
+  group: main-ci-alert-${{ github.event.workflow_run.workflow_id }}-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  alert:
+    if: >-
+      ${{ github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == github.event.repository.default_branch
+      && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read          # read the jobs of the run
+      checks: read           # read the annotation that says no runner took a job
+      contents: read         # read the default branch's head and whether rerun-unacquired.yml is there
+      issues: write          # open, comment on, assign and close the Issue
+      pull-requests: read    # find the author of the merged PR
+    steps:
+      - name: Open, update or close the Issue
+        env:
+          # Jobs that fail only because a job they need did not succeed: a JSON array of job names.
+          AGGREGATE_JOBS: '["ci"]'
+          # rerun-unacquired.yml re-runs a run whose only problem is a missing runner. Such a run opens an Issue from this
+          # attempt on. A choice, not a value derived from data.
+          ALERT_ATTEMPT: 3
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          report() {
+            printf '%s\n' "$1"
+            printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+          }
+          short=${HEAD_SHA:0:7}
+          title="기본 브랜치의 CI가 통과하지 못했다: $WORKFLOW"
+
+          # An older commit's result says nothing about the branch now. The new head's own run reports.
+          # Every read is assigned first: a failed read inside a test would pass as an answer.
+          head=$(gh api --method GET "repos/$REPO/commits/$DEFAULT_BRANCH" --jq .sha)
+          if [ "$head" != "$HEAD_SHA" ]; then
+            report "알리지 않는다: ${short}는 기본 브랜치의 head가 아니다"
+            exit 0
+          fi
+
+          issues=$(gh api --method GET "repos/$REPO/issues" -f state=open -f creator='github-actions[bot]' -f per_page=100 --paginate)
+          # Usually none or one. An Issue made a second ago may be missing here, so two can exist; a pass closes all.
+          open=$(jq -rs --arg title "$title" \
+            '.[][] | select(.title == $title and (has("pull_request") | not)) | .number' <<< "$issues")
+
+          if [ "$CONCLUSION" = success ]; then
+            for issue in $open; do
+              gh api --method POST "repos/$REPO/issues/$issue/comments" -f body="\`$short\`에서 CI가 통과했다: $RUN_URL" --silent
+              gh api --method PATCH "repos/$REPO/issues/$issue" -f state=closed -f state_reason=completed --silent
+              report "CI가 통과해 Issue #${issue}를 닫았다"
+            done
+            [ -n "$open" ] || report "CI가 통과했다. 열린 Issue가 없다"
+            exit 0
+          fi
+
+          case "$CONCLUSION" in
+            skipped | neutral) report "알리지 않는다: 실행이 ${CONCLUSION}로 끝났다"; exit 0 ;;
+          esac
+
+          jobs=$(gh api --method GET "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" -f per_page=100 --paginate)
+          # One row for each job that is neither success nor skipped: <had a runner> <check run id> <conclusion> <name>.
+          # A failed aggregate job that ran is listed only when nothing else failed. Any other result of it counts, as in
+          # rerun-unacquired.yml.
+          rows=$(jq -rs --argjson aggregates "$AGGREGATE_JOBS" '
+            def ran: (.steps == [] and (.runner_name // "") == "") | not;
+            [.[].jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | map(select((.name as $n | any($aggregates[]; . == $n)) and .conclusion == "failure" and ran | not)) as $own
+            | (if $own == [] then . else $own end)[]
+            | [(if ran then "yes" else "no" end), (.check_run_url | split("/") | last),
+               (.conclusion // "unknown"), (.name | gsub("[`<>[:cntrl:]]+"; " "))] | join("\t")' <<< "$jobs")
+
+          lost=0 other=0 list=""
+          while IFS=$'\t' read -r ran check conclusion name; do
+            [ -n "$ran" ] || continue
+            note=""
+            if [ "$ran" = no ]; then
+              # A failed read counts as "not a missing runner", so the Issue opens.
+              notes=$(gh api --method GET "repos/$REPO/check-runs/$check/annotations" -f per_page=100 --paginate < /dev/null) || notes=""
+              # The same two messages as rerun-unacquired.yml.
+              if jq -es 'any(.[][]; (.message // "") | contains("The job was not acquired by Runner of type hosted")
+                  or contains("The job was not started because it repeatedly failed to be acquired"))' <<< "$notes" > /dev/null; then
+                note=" (서버를 받지 못했다)"
+              fi
+            fi
+            if [ -n "$note" ]; then lost=$((lost + 1)); else other=$((other + 1)); fi
+            list+="- \`$name\`: $conclusion$note"$'\n'
+          done <<< "$rows"
+
+          # Any failed read of the file counts as "not there", so the Issue opens.
+          if [ "$lost" -gt 0 ] && [ "$other" -eq 0 ] && [ "$ATTEMPT" -lt "$ALERT_ATTEMPT" ] &&
+             gh api --method GET "repos/$REPO/contents/.github/workflows/rerun-unacquired.yml" --silent 2> /dev/null; then
+            report "아직 알리지 않는다: 서버를 못 받은 job만 있고 ${ATTEMPT}번째 시도다. rerun-unacquired가 다시 돌린다"
+            exit 0
+          fi
+
+          body="\`$short\`의 CI가 \`$CONCLUSION\`로 끝났다(${ATTEMPT}번째 시도): $RUN_URL
+
+          ${list:-- 실패한 job을 찾지 못했다. 실행 화면을 본다.
+          }
+          코드 문제이면 고치는 PR이나 revert PR을 연다. 서버를 받지 못한 job만 있으면 실패한 job만 다시 돌린다. 다음 통과가 이 Issue를 닫는다."
+
+          if [ -n "$open" ]; then
+            issue=${open%%$'\n'*}
+            gh api --method POST "repos/$REPO/issues/$issue/comments" -f body="$body" --silent
+            report "열려 있는 Issue #${issue}에 댓글을 달았다"
+            exit 0
+          fi
+          issue=$(gh api --method POST "repos/$REPO/issues" -f title="$title" -f body="$body" --jq .number)
+          report "Issue #${issue}를 열었다"
+          # Assigning notifies the author. The Issue is enough when the author is a bot or cannot be assigned.
+          author=$(gh api --method GET "repos/$REPO/commits/$HEAD_SHA/pulls" \
+            --jq '.[0].user | select(.type == "User") | .login') || author=""
+          if [ -n "$author" ]; then
+            gh api --method POST "repos/$REPO/issues/$issue/assignees" -f "assignees[]=$author" --silent ||
+              report "담당자를 지정하지 못했다: $author"
+          fi
