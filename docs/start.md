@@ -13,6 +13,8 @@ git clone --depth 1 --branch v2.16.0 https://github.com/minjunkim-labs/repo-base
 
 아래 `B`는 이 클론이다. 고정 경로(`/tmp/repo-baseline` 등)에 이미 있는 폴더는 다른 판이거나 남이 만든 것일 수 있으니 쓰지 않는다.
 
+GitHub 원격이 개인 계정에 있으면 1·2절보다 먼저 소유자가 [「조직 설정」](../github/README.md#조직-설정)대로 저장소를 조직으로 옮기고, 클론의 `origin`을 새 주소로 바꾼다. 이전하면 시크릿 스캔과 push 보호가 꺼지므로, 소유자가 push하기 전에 화면에서 다시 켠다. 머지 큐는 조직 소유 공개 저장소에서만 쓸 수 있다([POLICY](../POLICY.md) §5). `init`·`migrate`가 그때의 `origin`을 `.claude/settings.json` 허용 훅의 `--repo`에 쓰므로, 나중에 옮기면 소유자가 그 값을 확인하고 고친다(소유자 병합).
+
 ## 1. 새 저장소
 
 프로젝트 루트에서 실행한다.
@@ -101,6 +103,30 @@ python3 -I .baseline/baseline.py doctor
 본문은 `.github/pull_request_template.md` 양식이다. Summary는 몇 줄로 쓰고 완료 기준과 깨지면 안 되는 것을 넣는다([POLICY](../POLICY.md) §2). 한국어 본문은 `fluent-korean`, 영어 본문은 `asd-ste-lite` 스킬이 있으면 그 기준으로 쓴다. Evidence에는 마지막 head에서 돌린 3절 명령의 실제 출력을 한 번만 붙인다. 리뷰어가 열 수 있는 근거만 쓴다(로컬 경로는 쓰지 않는다). 「실행 확인」은 [POLICY](../POLICY.md) §2에 따라 쓴다. 「막힌 곳」에는 작업하다 오래 걸렸거나 없어서 찾아야 한 정보·명령을 쓰고, 없으면 그 줄을 지운다. 「확인하지 않은 것」에는 실행하거나 보지 못한 범위를 쓰고, 없으면 `없음`이다.
 
 코어는 `.baseline/`과 에이전트 설정 폴더(`.claude/`)를 더하므로 이 PR은 소유자 병합이다. `code-review`를 돌린 뒤 새 컨텍스트에서 [prompts/review.md](../prompts/review.md)로 보안 리뷰를 하고, 소유자가 diff를 읽고 병합한다(POLICY §3). 등급은 `review-preflight`가 정한다.
+
+## 6. 매일 쓰는 법
+
+일을 맡길 때 상황에 맞는 스킬 하나를 `/이름`으로 부른다. 전체 표는 [WORKFLOW.md](../WORKFLOW.md) 「단계별 스킬」에 있다.
+
+| 상황 | 부를 것 |
+| --- | --- |
+| 지금 세션이 PR 하나로 끝내는 일 | `/implement <할 일>`, Issue가 있으면 `/implement #<Issue>` |
+| 무엇을 만들지 모호한 일 | `/grill-with-docs`로 정한 뒤 `/implement` |
+| 정한 내용을 여러 티켓으로 나눌 일 | `/to-spec` → `/to-tickets` → 티켓마다 PR을 열려면 `/implement #<티켓>`, PR 하나로 모두 하려면 `/implement-spec` |
+| 세션 하나로 계획을 다 세울 수 없는 일 | `/wayfinder` |
+| 버그 | 증상을 말한다. 에이전트가 `diagnosing-bugs`로 원인부터 찾는다. 스킬을 쓰지 않으면 이름을 대어 시킨다 |
+| 세션을 돌아볼 때 | `/retro` |
+
+`/implement`를 부르면 에이전트가 `tdd`로 만들고, `code-review`를 돌리고, PR을 열고, Review 칸을 쓴다. 소유자 병합 PR이면 보안 리뷰도 한다. `review-status`가 "병합 준비: 예"를 내면 등급에 따라 병합한다([POLICY](../POLICY.md) §3).
+
+- 자동 병합: 에이전트가 `enqueue`로 큐에 넣는다.
+- 소유자 병합: 에이전트가 알린다. 소유자가 diff를 읽고 GitHub 화면에서 큐에 넣는다.
+
+pstack 스킬은 필요할 때만 사람이 부른다. 처음 쓰기 전에 [WORKFLOW.md](../WORKFLOW.md) 「pstack 절」을 `AGENTS.md`의 관리 블록 밖에 붙인다.
+
+- `/how`, `/why`: 코드가 어떻게 도는지, 왜 그렇게 됐는지 알고 싶을 때
+- `/blast-radius`, `/interrogate`: PR의 영향 범위나 보안을 더 보고 싶을 때. POLICY §3의 리뷰를 대신하지 않는다
+- `/create-verification-skill`: 앱을 돌려 확인하는 절차를 프로젝트 스킬로 남길 때
 
 ## 판 올리기
 
