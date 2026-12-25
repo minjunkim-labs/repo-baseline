@@ -128,7 +128,7 @@ GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job
 - 그대로 복사한다. `cmp <repo-baseline>/github/rerun-unacquired.yml .github/workflows/rerun-unacquired.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다. `workflow_run`은 파일이 기본 브랜치에 있을 때만 돌므로 병합한 뒤부터 동작한다.
 - CI workflow의 `name:`이 `ci`나 `CI`가 아니면 `on.workflow_run.workflows`에 그 이름을 적는다. macOS job이 있는 다른 workflow도 다시 돌리려면 그 이름을 함께 적는다. 다른 job의 실패 때문에만 실패하는 job의 이름이 `ci`가 아니면 `AGGREGATE_JOBS`에 그 이름을 적는다. 스스로 빌드나 테스트를 돌리는 job은 적지 않는다. 적으면 그 job의 진짜 실패를 가리지 못한다.
 - 고친 사본은 `upgrade`가 그대로 두고, 원본이 바뀌었으면 이름만 출력한다. 새 판은 손으로 맞춘다.
-- `WAIT_SECONDS`를 늘리면 `timeout-minutes`도 그보다 길게 둔다.
+- `WAIT_SECONDS`를 늘리면 `timeout-minutes`도 그보다 길게 둔다. `main-ci-alert.yml`을 함께 쓰면 그 파일의 `WAIT_TRIES`×`WAIT_SECONDS`를 이 `timeout-minutes` 이상으로, 그 파일의 `timeout-minutes`를 그보다 5분 이상 길게 둔다. 앞의 값이 짧으면 다시 돌기 전에 알림 Issue가 열리고, 뒤의 값이 짧으면 job이 중간에 끊겨 Issue가 열리지 않는다.
 
 권한은 `actions: write`(실행·job 조회, 다시 돌리기), `checks: read`(annotation 조회), `contents: read`(기본 브랜치의 head 조회), `pull-requests: read`(열린 PR의 head 조회)다. 체크아웃도 PR 코드 실행도 없다. 이벤트 값은 `env:`로만 셸에 넘기고, PR 작성자가 정하는 브랜치 이름은 `gh api`의 필드로만 보낸다.
 
