@@ -1,0 +1,2 @@
+- 쓰이지 않은 `WORKFLOW.md`의 open-code-review 절과 `POLICY.md`·`prompts/review.md`의 v1·2.14.1 이하 안내를 지우고, `github/README.md`에 PR auto-fix는 기본으로 끈다고 적는다.
+  - 2.14.1 이하 저장소는 `upgrade`로, v1 저장소는 `migrate`로 먼저 판을 올린다.
