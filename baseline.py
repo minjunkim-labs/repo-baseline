@@ -1057,8 +1057,7 @@ def after_prefix(data, want):
 
 def kind_of(rel, managed=None):
     """The MANAGED kind of a path, or None when it is not managed."""
-    spec = (MANAGED if managed is None else managed).get(rel)
-    return next(iter(spec)) if isinstance(spec, dict) and len(spec) == 1 else None
+    return next(iter((MANAGED if managed is None else managed).get(rel, ())), None)
 
 
 def source(rel):
@@ -1686,14 +1685,6 @@ def mise_keys(text):
     return keys
 
 
-def mise_failed(root, code):
-    """Name `mise trust` after a failed mise step: paranoid mode and older mise still refuse the file."""
-    if code:
-        print("run: mise가 .mise.toml을 신뢰하지 않는다는 오류면 고치는 명령: mise trust "
-              + shlex.quote(root.joinpath(".mise.toml").as_posix()), file=sys.stderr)
-    return code
-
-
 def cmd_run(args):
     root = repo_root()
     commands, problems = load_commands(root)
@@ -1714,8 +1705,10 @@ def cmd_run(args):
             code = subprocess.run(["mise", "install"], cwd=root).returncode
         except OSError as error:
             sys.exit(f"run: mise install을 시작하지 못했다: {error}")
-        if code:
-            return mise_failed(root, code)
+        if code:  # paranoid mode and older mise still refuse the file
+            print("run: mise가 .mise.toml을 신뢰하지 않는다는 오류면 고치는 명령: mise trust "
+                  + shlex.quote(root.joinpath(".mise.toml").as_posix()), file=sys.stderr)
+            return code
     if isinstance(value, str):
         print(f"run: {args.name}은 {value}")
         return 0
@@ -2095,7 +2088,7 @@ def git_files(repo, sha, paths=None, limit=False):
     one by one would fetch it alone, once per file. When git fails, contents() keeps reading over REST.
     limit: check missing blob sizes against MAX_READ before fetching. If the recursive tree does not give a size,
     contents() reads the containing tree on demand."""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):  # a branch name stays on REST; also never read as an option
+    if not SHA_RE.fullmatch(sha or ""):  # a branch name stays on REST; also never read as an option
         return
     try:
         if (repo, sha) not in GIT_READS.commits:
@@ -2260,7 +2253,8 @@ def settings_problems(root):
         return [f"{rel}: 없다. 코어 deny가 하나도 없다. repo-baseline의 core/{rel}을 복사하고 훅 --sha256을 "
                 ".baseline/baseline.py의 해시로 바꾼다"]
     try:
-        obj = load_settings(read_file(root, rel))
+        data = read_file(root, rel)
+        obj = load_settings(data)
     except (OSError, ValueError) as error:
         return [f"{rel}: 읽지 못했다: {error}"]
     rules = obj.get("permissions", {}) if isinstance(obj, dict) else None
@@ -2276,7 +2270,6 @@ def settings_problems(root):
     missing = [rule for rule in CORE_DENY if rule not in deny]
     if missing:
         problems.append(f"{rel}: 코어 deny 줄이 없다: {', '.join(missing)}. {fix}")
-    data = read_file(root, rel)
     if PIN.search(data) and not any(m.group(3) for m in PIN.finditer(data)) and remote_repo(cwd=root)[0]:
         problems.append(f"{rel}: 허용 훅에 --repo가 없어 훅이 아무 명령도 허용하지 않는다. {fix}")
     return problems
@@ -2340,7 +2333,7 @@ def upgrade(root, tag_name, worktree=False):
             return contents(BASELINE_REPO, rel, sha)
     source = fetch("baseline.py")
     managed = embedded_managed(source) if source is not None else None
-    if source is None or managed is None:
+    if managed is None:
         raise OSError(f"{BASELINE_REPO}의 태그 {tag}에서 baseline.py의 관리 해시를 읽지 못했다")
     if embedded_assign(source, "VERSION") != version:
         raise OSError(f"태그 {tag}의 VERSION이 {version!r}이 아니다")
@@ -2496,9 +2489,7 @@ def upgrade(root, tag_name, worktree=False):
             print(f"upgrade: {rel} 삭제")
         else:
             print(f"upgrade: {rel}: 관리 목록에서 빠졌지만 고쳐져 있어 그대로 둔다. 손으로 지운다", file=sys.stderr)
-    path = root / ".baseline/baseline.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(record)
+    (root / ".baseline/baseline.json").write_bytes(record)
     print("upgrade: .baseline/baseline.json")
     return 0
 
@@ -3115,8 +3106,7 @@ def findings_block(body, relax=False, required=False, owner=False):
     items = finding_items(lines) if left == " (목록이 이어진다)" else []
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
-    bot = BOT_MARK
-    after = list(itertools.dropwhile(lambda line: not line.strip() or bot.fullmatch(line), after))
+    after = list(itertools.dropwhile(BOT_MARK.fullmatch, after))
     stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖"))
     if left == "없음":
         return stray, []
@@ -3169,6 +3159,10 @@ def ci_problems(repo, sha, need, checks=None):
 CLOUD_COMMIT_EMAIL = "noreply@anthropic.com"
 
 
+def can_write(repo, login):
+    return gh_api(f"repos/{repo}/collaborators/{quote(login, safe='')}/permission").get("permission") in ("admin", "write")
+
+
 def account_problems(repo, report, commits):
     """The author and every commit author must be able to push (Dependabot PRs: dependabot[bot] only).
 
@@ -3180,8 +3174,7 @@ def account_problems(repo, report, commits):
     def can_push(login):
         if login not in allowed:
             allowed[login] = (login == BOT if report["author"] == BOT else
-                              gh_api(f"repos/{repo}/collaborators/{quote(login, safe='')}/permission")
-                              .get("permission") in ("admin", "write"))
+                              can_write(repo, login))
         return allowed[login]
     problems = [] if can_push(report["author"]) else [f"작성자 {report['author']}에게 쓰기 권한이 없다"]
     for commit in commits:
@@ -3236,18 +3229,11 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
     items = [(r.get("submitted_at"), r) for r in reviews
              if not (is_bot(r.get("user")) and not (r.get("body") or "").strip()
                      and by_review.get(r.get("id")) and all(by_review[r.get("id")]))]
-    for path, found in (("pulls", line_comments), ("issues", issue_comments)):
-        for c in found:
-            if is_bot(c.get("user")) and path == "pulls" and c.get("id") in settled:
-                continue
-            if path == "issues" and enqueue_traffic(c):
-                continue
-            if path == "issues" and (c.get("user") or {}).get("login") == ACTIONS_BOT \
-                    and (c.get("body") or "").startswith("<!-- merge-queue-dequeued:v1 -->\n"):
-                continue
-            if path == "issues" and bot_notice(c):
-                continue
-            items.append((c["created_at"] if is_bot(c.get("user")) else max(c["created_at"], c.get("updated_at") or ""), c))
+    found = [c for c in line_comments if not (is_bot(c.get("user")) and c.get("id") in settled)]
+    found += [c for c in issue_comments if not (enqueue_traffic(c) or bot_notice(c) or (
+        (c.get("user") or {}).get("login") == ACTIONS_BOT
+        and (c.get("body") or "").startswith("<!-- merge-queue-dequeued:v1 -->\n")))]
+    items += [(c["created_at"] if is_bot(c.get("user")) else max(c["created_at"], c.get("updated_at") or ""), c) for c in found]
     return sorted({(item.get("user") or {}).get("login") or "ghost" for at, item in items if at and at > reported})
 
 
@@ -3276,19 +3262,17 @@ def bot_notice(comment):
                 or (BOT_REPLY in body and BOT_STATUS.fullmatch(" ".join(BOT_FRAME.sub(" ", body.replace(BOT_REPLY, " ")).split()))))
 
 
-def open_review_threads(repo, number, comments=None, node=None):
+def open_review_threads(repo, number, comments, node):
     """[(first comment id, path, line, login, comment URL)] of the review threads not resolved yet.
 
     The comment text is left out: it is written by anyone and this output is read by an agent."""
     if os.environ.get("CLAUDE_CODE_REMOTE") == "true":  # the proxy blocks GraphQL: its REST route for threads
         resolved = {cid: t["resolved"] for t in gh_api(f"repos/{repo}/pulls/{number}/ccr/review_threads") for cid in t["comment_ids"]}
     else:
-        owner, name = repo.split("/")
-        threads = (node or gh_graphql(PR_QUERY, owner=owner, name=name, number=int(number))["repository"]["pullRequest"])["reviewThreads"]
+        threads = node["reviewThreads"]
         if threads["totalCount"] > len(threads["nodes"]):
             raise OSError(f"리뷰 스레드가 {threads['totalCount']}개라 처음 {len(threads['nodes'])}개만 읽었다. GitHub 화면에서 본다")
         resolved = {c["databaseId"]: t["isResolved"] for t in threads["nodes"] for c in t["comments"]["nodes"]}
-    comments = pages(f"repos/{repo}/pulls/{number}/comments") if comments is None else comments
     firsts = [c for c in comments if not c.get("in_reply_to_id")]
     unknown = [c["id"] for c in firsts if c["id"] not in resolved]
     if unknown:
@@ -3563,7 +3547,7 @@ def enqueue_now(repo, number, sha, remote):
     # GitHub starts no workflow for an event made with the workflow's own GITHUB_TOKEN, so a queue entry made with it
     # never gets its `merge_group` run and drops out at the check timeout. The enqueue workflow passes a GitHub App
     # token here for this one call; every other call (and the answer comment) stays the Actions bot's.
-    gh_graphql(ENQUEUE, token=os.environ.get("BASELINE_QUEUE_TOKEN") or None, id=node, sha=sha)
+    gh_graphql(ENQUEUE, token=os.environ.get("BASELINE_QUEUE_TOKEN"), id=node, sha=sha)
     return 0, [f"enqueue: {repo}#{number}을 {sha}로 머지 큐에 넣었다"]
 
 
@@ -3634,7 +3618,7 @@ def cmd_enqueue_comment(args):
         if not found:
             code, lines = 1, ["enqueue: 넣지 않는다: 댓글 첫 줄이 `/enqueue <40자 소문자 hex SHA>`가 아니거나 그 뒤에 서명이 아닌 글이 있다. "
                               "서명은 `---` 줄과 `_Generated by [이름](https://…)_` 한 줄만 받는다"]
-        elif gh_api(f"repos/{repo}/collaborators/{quote(actor, safe='')}/permission").get("permission") not in ("admin", "write"):
+        elif not can_write(repo, actor):
             code, lines = 1, [f"enqueue: 넣지 않는다: 요청한 {actor}에게 쓰기 권한이 없다"]
         elif os.environ.get("QUEUE_TOKEN_OUTCOME") == "failure" or not os.environ.get("BASELINE_QUEUE_TOKEN"):
             code, lines = 2, ["enqueue: 실행 실패: 큐 토큰(GitHub App)을 쓸 수 없다. App 설치·권한과 Actions 변수 "
@@ -4264,7 +4248,6 @@ def cmd_review_report(args):
                 print(f"review-report: 쓰지 않는다: {problem}")
             return 1
         cloud = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
-        threads = {}
         if judged:
             comments = {c["id"]: c for c in pages(f"repos/{repo}/pulls/{number}/comments")}
             missing = [str(cid) for cid, _ in judged if cid not in comments]
@@ -4289,11 +4272,10 @@ def cmd_review_report(args):
                     may_write = c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR")
                 else:
                     if login not in permissions:
-                        permissions[login] = gh_api(f"repos/{repo}/collaborators/{quote(login, safe='')}/permission").get("permission")
-                    may_write = permissions[login] in ("admin", "write")
+                        permissions[login] = can_write(repo, login)
+                    may_write = permissions[login]
                 if may_write:
                     posted.add(key)
-        if judged:
             if cloud:  # the proxy's REST routes for review threads (GraphQL is blocked)
                 nodes = gh_api(f"repos/{repo}/pulls/{number}/ccr/review_threads")
                 threads = {cid: {"resolved": t["resolved"]} for t in nodes for cid in t["comment_ids"]}
@@ -4477,7 +4459,7 @@ def git_pin(src, cutoff, names, skills, agents=None):
     if src["update"] != "commit":
         raise OSError(f"{src['repo']}: git으로 읽기는 commit 출처만 된다")
     pinned = src.get("commit")
-    if not (isinstance(pinned, str) and re.fullmatch(r"[0-9a-f]{40}", pinned)):  # also keeps it from reading as a git option
+    if not (isinstance(pinned, str) and SHA_RE.fullmatch(pinned)):  # also keeps it from reading as a git option
         raise OSError(f"{src['repo']}: git으로 읽으려면 lock의 commit이 40자 SHA여야 한다")
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LITERAL_PATHSPECS="1")
@@ -4638,12 +4620,12 @@ def skills_bump(root, check, now):
                     raise
                 print(f"skills-bump: {name}: REST가 막혀 git으로 읽는다", file=sys.stderr)
                 pin, tree = git_pin(src, cutoff, names, lock["skills"], agents)
-                files = snapshot(src, names, lock["skills"], pin[1], tree, agents) if pin else None
+                files = snapshot(src, names, lock["skills"], pin[1], tree, agents)
             if tree and (found := unlisted(lock, name, tree)):
-                new.append((name, src, pin, found))
+                new.append((name, pin, found))
             if files and {rel: e["sha"] for rel, (_, e) in files.items()} != local_shas(root, names, agents):
                 updates.append((name, src, pin, names, files))
-        for name, src, (tag, commit), skills in new:
+        for name, (tag, commit), skills in new:
             print(f"skills-bump: {name}: lock에 없는 스킬이 {tag or commit[:7]}에 있다: {', '.join(skills)}. "
                   f"skills.lock.json의 skills에 더하거나 출처의 skip에 적는다")
         embedded = embedded_managed((root / "baseline.py").read_bytes()) if (root / "baseline.py").is_file() else {}
@@ -4677,7 +4659,7 @@ def skills_bump(root, check, now):
         if flags.returncode or hidden:
             raise OSError("git이 변경을 숨기는 파일이 있어 쓰지 않는다: " + "; ".join(hidden or [flags.stderr.decode(errors="replace").strip()]))
         writes = {}
-        for name, src, (tag, commit), names, files in updates:
+        for _, src, (tag, commit), _, files in updates:
             git_files(src["repo"], commit, {path for path, _ in files.values()} | {src["plugin"]})
             for rel, (path, entry) in files.items():
                 data = contents(src["repo"], path, commit)
@@ -4810,8 +4792,7 @@ def doctor_install(name, expected, os_name, present=False):
         return f"AGENTS.md 길잡이의 설치법으로 {name} {expected}을 설치한다"
     if name == "python":
         return "mise install python"
-    package = "gh" if name == "gh" else "git" if name == "git" else name
-    return f"brew install {package}" if os_name == "darwin" else f"sudo apt install {package}"
+    return f"brew install {name}" if os_name == "darwin" else f"sudo apt install {name}"
 
 
 def version_matches(got, expected):
@@ -4844,13 +4825,7 @@ def org_mentioned(text, org):
 
 
 def org_allowed(org, environment):
-    needle = f"github.com/{org}"
-    for item in environment:
-        if not isinstance(item, str):
-            continue
-        if item in (org, needle) or item.startswith(needle + "/") or org_mentioned(item, org):
-            return True
-    return False
+    return any(isinstance(item, str) and (item == org or org_mentioned(item, org)) for item in environment)
 
 
 def doctor_problems(facts):
@@ -4908,21 +4883,15 @@ def doctor_problems(facts):
         if not isinstance(item, dict):
             continue
         names = {skill_entry_name(name) for name in item.get("names") or []}
-        names.discard(None)
-        repo_names = {skill_entry_name(name) for name in repo_skills}
-        repo_names.discard(None)
-        entry = skill_entry_name(item.get("entry"))
-        hit = sorted(names & repo_names)
+        hit = sorted((names & repo_skills) - {None})
         if not hit:
             continue
-        guide = "doctor: 다른 저장소에서도 쓰려면 플러그인으로 설치한다. 플러그인 스킬은 플러그인:스킬로 이름이 나뉜다"
-        if not entry:
-            problems.append(f"doctor: 개인 스킬 {hit[0]}이 저장소 사본과 같은 이름이다. 개인 스킬이 프로젝트 스킬보다 먼저 돈다\n"
-                            "doctor: 고치는 명령을 만들지 못했다\n" + guide)
-            continue
+        entry = skill_entry_name(item.get("entry"))
+        fix = f"고치는 명령: rm -rf ~/.claude/skills/{shlex.quote(entry)}" if entry else "고치는 명령을 만들지 못했다"
         problems.append(
             f"doctor: 개인 스킬 {hit[0]}이 저장소 사본과 같은 이름이다. 개인 스킬이 프로젝트 스킬보다 먼저 돈다\n"
-            f"doctor: 고치는 명령: rm -rf ~/.claude/skills/{shlex.quote(entry)}\n" + guide)
+            f"doctor: {fix}\n"
+            "doctor: 다른 저장소에서도 쓰려면 플러그인으로 설치한다. 플러그인 스킬은 플러그인:스킬로 이름이 나뉜다")
     org = facts.get("org") if isinstance(facts.get("org"), str) else None
     environment = facts.get("environment") if isinstance(facts.get("environment"), list) else []
     if org and not facts.get("settings_unreadable") and not org_allowed(org, environment):
@@ -4949,13 +4918,6 @@ def doctor_problems(facts):
         if not facts.get("have_socat"):
             problems.append("doctor: 샌드박스에 socat이 없다\ndoctor: 고치는 명령: sudo apt install socat")
     return problems
-
-
-def version_binary(name):
-    """A single tool name to ask `--version`, or None. Paths are not names."""
-    if not skill_entry_name(name):
-        return None
-    return "python3" if name == "python" else name
 
 
 def tool_version(argv):
@@ -5001,8 +4963,6 @@ def parse_mise_pins(text):
     min_version, tools, section = None, {}, ""
     for raw in (text or "").splitlines():
         line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].strip()
             continue
@@ -5027,7 +4987,7 @@ def version_at_least(installed, minimum):
         return tuple(int(part) for part in text.split("."))
     try:
         got, need = parts(installed), parts(minimum)
-    except (TypeError, ValueError):
+    except ValueError:
         return False
     width = max(len(got), len(need))
     return got + (0,) * (width - len(got)) >= need + (0,) * (width - len(need))
@@ -5147,14 +5107,10 @@ def gather_doctor(root=None):
             mise_body = mise_data.decode("utf-8")
         except ValueError:
             mise_unreadable = True
-            mise_data = None
-    want = pins_from(pinned, "" if mise_unreadable else mise_body, versions.get("mise"))
+    want = pins_from(pinned, mise_body, versions["mise"])
     for name in want:
-        if name in versions:
-            continue
-        binary = version_binary(name)
-        if binary:
-            versions[name] = tool_version([binary, "--version"])
+        if name not in versions:
+            versions[name] = tool_version([name, "--version"])
     release = kernel_text()
     wsl = "microsoft" in release or "wsl" in release
     if not wsl:

@@ -1,6 +1,13 @@
 """baseline.py v2 tests. The seam is the command line: init a temporary repo, then run the copy in .baseline/."""
 import ast
+from collections import Counter
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta
+import difflib
 import hashlib
+import io
+from io import BytesIO, StringIO, TextIOWrapper
+import itertools
 import json
 import os
 import random
@@ -11,6 +18,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+from urllib.error import HTTPError, URLError
+from urllib.parse import unquote, urlsplit
 
 for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID", "GEMINI_CLI",
              "GROK_SESSION_ID"):
@@ -220,7 +230,6 @@ class InitCheckTests(unittest.TestCase):
         template = self.repo / "template"
         (template / "info").mkdir(parents=True)
         (template / "info/exclude").write_text(".env\n.env.*\n*.pem\n*.key\n*.p12\n", encoding="utf-8")
-        from unittest import mock
         with mock.patch.dict(os.environ, {"GIT_TEMPLATE_DIR": str(template)}):
             self.assertCheck(1, ".gitignore: 비밀값 파일을 ignore하지 않는다")
 
@@ -231,7 +240,6 @@ class InitCheckTests(unittest.TestCase):
         clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         subprocess.run(["git", "init", "-q", str(other)], check=True, env=clean)
         (other / ".git/info/exclude").write_text(".env\n.env.*\n!.env.example\n*.pem\n*.key\n*.p12\n", encoding="utf-8")
-        from unittest import mock
         with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
             self.assertCheck(1, ".gitignore: 비밀값 파일을 ignore하지 않는다")
 
@@ -258,7 +266,6 @@ class InitCheckTests(unittest.TestCase):
         home = self.repo / "home"
         (home / ".config/git").mkdir(parents=True)
         (home / ".config/git/ignore").write_text(".env\n.env.*\n*.pem\n*.key\n*.p12\n", encoding="utf-8")
-        from unittest import mock
         with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}):
             self.assertCheck(1, ".gitignore: 비밀값 파일을 ignore하지 않는다(.env, .env.local, a.pem, a.key, a.p12)")
         (self.repo / ".gitignore").write_text(".env\n.env.*\n*.pem\n*.key\n*.p12\n", encoding="utf-8")
@@ -1181,14 +1188,12 @@ class FakeGitHub:
             status = "added" if old is None else "removed" if new is None else "modified"
             patch = self.patches.get(path)
             if patch is None and old is not None and new is not None:
-                import difflib
                 patch = "".join(difflib.unified_diff(old.decode().splitlines(True), new.decode().splitlines(True), n=1))
                 patch = patch.split("\n", 2)[2] if patch else ""
             out.append({"filename": path, "status": status, "patch": patch})
         return out
 
     def answer(self, path):
-        from urllib.parse import urlsplit
         url = urlsplit(path)
         query = dict(part.split("=", 1) for part in url.query.split("&") if part)
         route = url.path
@@ -1235,7 +1240,6 @@ class FakeGitHub:
         return sum(1 for argv in self.calls if argv[-1].split("?")[0] == route)
 
     def run(self, argv, **kwargs):
-        from urllib.parse import unquote, urlsplit
         self.calls.append(list(argv))
         if argv[:4] == ["git", "remote", "get-url", "origin"]:
             return subprocess.CompletedProcess(argv, 0, "https://github.com/o/r.git\n", "")
@@ -1277,9 +1281,6 @@ def core_tree():
 class PreflightTests(unittest.TestCase):
     def preflight(self, gh, *extra):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         out, err = StringIO(), StringIO()
         with mock.patch.object(b.subprocess, "run", gh.run), redirect_stdout(out), redirect_stderr(err):
             code = b.main(["review-preflight", PR_URL, "--json", *extra])
@@ -1335,9 +1336,6 @@ class PreflightTests(unittest.TestCase):
 
     def test_the_needed_review_follows_the_kind(self):
         import baseline as b
-        from contextlib import redirect_stdout
-        from io import StringIO
-        from unittest import mock
         cases = {"docs": ({"README.md": b"# r2\n"}, "자동 병합", "없음(필수 CI만)"),
                  "light": ({"art/a.png": b"x\n"}, "자동 병합", "code-review"),
                  "owner": ({".mcp.json": b"{}\n"}, "소유자 병합", "code-review와 보안 리뷰")}
@@ -1806,9 +1804,6 @@ class UpgradeTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_upgrade(self, tag="v2.0.1"):
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         out, err = StringIO(), StringIO()
         with mock.patch.object(self.b.subprocess, "run", self.gh.run), \
                 mock.patch.object(self.b, "repo_root", lambda: self.repo), \
@@ -1857,9 +1852,6 @@ class UpgradeTests(unittest.TestCase):
 
     def run_worktree(self, tag, origin):
         """upgrade --worktree in a repo-baseline clone whose working tree holds the v2.0.1 files."""
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         for rel, data in self.after_remote.items():
             (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / rel).write_bytes(data)
@@ -2105,7 +2097,6 @@ class UpgradeTests(unittest.TestCase):
         return run
 
     def test_upgrade_falls_back_to_git_when_rest_is_refused(self):
-        from unittest import mock
         host = self.git_origin()
         with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host):
             sha = self.b.tag_commit("v2.0.1")
@@ -2113,8 +2104,6 @@ class UpgradeTests(unittest.TestCase):
             self.assertIsNone(self.b.contents(self.b.BASELINE_REPO, "nope.txt", sha))
         self.gh.extra.clear()
         self.gh.raw.clear()
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
         out = StringIO()
         with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host), \
                 mock.patch.object(self.b, "repo_root", lambda: self.repo), redirect_stdout(out), redirect_stderr(out):
@@ -2123,9 +2112,6 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
 
     def test_upgrade_reads_the_tag_files_over_git_when_rest_answers_the_tag(self):
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         host = self.git_origin()
         sha = REAL_RUN(["git", "--git-dir", f"{host}/{self.b.BASELINE_REPO}.git", "rev-parse", "v2.0.1^{commit}"],
                        capture_output=True, text=True, check=True).stdout.strip()
@@ -2146,7 +2132,6 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(len([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]]), 2)
 
     def test_git_fallback_refuses_a_tag_main_does_not_hold(self):
-        from unittest import mock
         host = self.git_origin(on_main=False)
         with mock.patch.object(self.b.subprocess, "run", self.refused_gh()), mock.patch.object(self.b, "GIT_HOST", host):
             with self.assertRaisesRegex(OSError, "main에 없는 커밋"):
@@ -2163,7 +2148,6 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         new = {rel: (self.repo / rel).read_bytes() for rel in (".gitattributes", ".baseline/baseline.json",
                                                               ".baseline/baseline.py")}
-        from unittest import mock
 
         def problem(head):
             with mock.patch.object(self.b.subprocess, "run", self.gh.run):
@@ -2245,7 +2229,6 @@ class UpgradeTests(unittest.TestCase):
 
     def test_a_retry_by_the_tag_copy_accepts_the_ops_md_after_a_failed_write(self):
         """A write that fails after .baseline/baseline.py leaves a tree that the tag's copy upgrades again."""
-        from unittest import mock
         b = self.b
         want = self.ops_repo()
         real = Path.write_bytes
@@ -2271,7 +2254,6 @@ class UpgradeTests(unittest.TestCase):
         code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)
         new = {rel: (self.repo / rel).read_bytes() for rel in rels}
-        from unittest import mock
 
         def problem(head, base=old):
             with mock.patch.object(b.subprocess, "run", self.gh.run):
@@ -2324,7 +2306,6 @@ class UpgradeTests(unittest.TestCase):
     def test_read_failure_on_existing_block_file_does_not_replace_it(self):
         path = self.repo / "REVIEW.md"
         before = path.read_bytes()
-        from unittest import mock
         real = self.b.read_file
         seen = {"n": 0}
 
@@ -2377,9 +2358,6 @@ class UpgradeTests(unittest.TestCase):
         gh.extra[f"repos/{self.b.BASELINE_REPO}/git/ref/tags/v2.0.1"] = {
             "object": {"type": "commit", "sha": self.sha}}
         gh.extra[f"repos/{self.b.BASELINE_REPO}/compare/{self.sha}...main"] = {"status": "ahead"}
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         stdout, stderr = StringIO(), StringIO()
         with mock.patch.object(self.b.subprocess, "run", gh.run), redirect_stdout(stdout), redirect_stderr(stderr):
             preflight = self.b.main(["review-preflight", PR_URL, "--json"])
@@ -2410,9 +2388,6 @@ class UpgradeTests(unittest.TestCase):
             gh.extra[f"repos/{self.b.BASELINE_REPO}/git/ref/tags/v2.0.1"] = {
                 "object": {"type": "commit", "sha": self.sha}}
             gh.extra[f"repos/{self.b.BASELINE_REPO}/compare/{self.sha}...main"] = {"status": "ahead"}
-            from contextlib import redirect_stderr, redirect_stdout
-            from io import StringIO
-            from unittest import mock
             stdout, stderr = StringIO(), StringIO()
             with mock.patch.object(self.b.subprocess, "run", gh.run), \
                     redirect_stdout(stdout), redirect_stderr(stderr):
@@ -2433,7 +2408,6 @@ class UpgradeTests(unittest.TestCase):
         path = self.repo / "AGENTS.md"
         edited = path.read_bytes().replace("고치지 않는다".encode(), "고치지 않는다!".encode())
         path.write_bytes(edited)
-        from unittest import mock
         with mock.patch.object(self.b, "source_root", lambda: None):
             code, out = self.run_upgrade()
         self.assertEqual(code, 1, out)
@@ -2477,7 +2451,6 @@ class UpgradeTests(unittest.TestCase):
                 raise OSError("cleanup")
             return real(self, *args, **kwargs)
 
-        from unittest import mock
         with mock.patch.object(Path, "unlink", boom):
             code, out = self.run_upgrade()
         self.assertEqual(code, 2, out)
@@ -2583,9 +2556,6 @@ class EnqueueTests(unittest.TestCase):
 
     def enqueue(self, gh, sha=HEAD, remote="false"):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         out = StringIO()
         with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
                 redirect_stdout(out), redirect_stderr(out):
@@ -2893,10 +2863,6 @@ class EnqueueTests(unittest.TestCase):
     def cloud(self, gh, sha=HEAD, workflow=True, answer=True):
         """Run `enqueue` as a cloud session does. answer: the workflow runs enqueue-comment on the request."""
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
-        import tempfile
         if workflow:
             gh.raw[("o/r", ".github/workflows/enqueue.yml", "main")] = self.WORKFLOW_FILE
         out = StringIO()
@@ -2981,10 +2947,6 @@ class EnqueueTests(unittest.TestCase):
 
     def event(self, gh, body, login="owner", number=7, pull=True, env=None):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
-        import tempfile
         event = {"comment": {"id": 55, "body": body, "user": {"login": login}},
                  "issue": {"number": number, **({"pull_request": {}} if pull else {})}, "repository": {"full_name": "o/r"}}
         out = StringIO()
@@ -3009,7 +2971,6 @@ class EnqueueTests(unittest.TestCase):
 
     def test_a_failed_answer_prints_why(self):
         import baseline as b
-        from unittest import mock
         failed = subprocess.CalledProcessError(1, ["gh"], stderr="gh: Resource not accessible by integration (HTTP 403)\n")
         with mock.patch.object(b, "github_post", side_effect=failed):
             code, out = self.event(self.gh(), f"/enqueue {HEAD}")
@@ -3380,9 +3341,6 @@ class ReviewStatusTests(unittest.TestCase):
 
     def status(self, gh, remote="false"):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         out = StringIO()
         with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
                 redirect_stdout(out), redirect_stderr(out):
@@ -3548,7 +3506,6 @@ class ReviewStatusTests(unittest.TestCase):
     def test_which_remaining_findings_block_and_what_lifts_each(self):
         """POLICY §3·§5: a plain P2 does not block here (auto_code_problems asks for its 처리), a 재리뷰 예외 (relax) lifts P1,
         an owner-merge PR (owner) lifts [소유자 판단] P1. Nothing lifts the rest, and what the parser does not recognize blocks."""
-        import itertools
         import baseline as b
         never, always, relax, owner = (lambda r, o: False), (lambda r, o: True), (lambda r, o: not r), (lambda r, o: not o)
         table = [
@@ -3996,7 +3953,6 @@ class ApiCountTests(unittest.TestCase):
 
     def setUp(self):
         import baseline as b
-        from unittest import mock
         self.b = b
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -4041,9 +3997,6 @@ class ApiCountTests(unittest.TestCase):
     def run_main(self, gh, argv, shas=None, host=None):
         """(code, output) of main(argv). shas: (base, head) of the origin; REST paths and answers swap them for
         the fake BASE and HEAD, so EnqueueGitHub answers as usual. Only the bare-repo git calls run for real."""
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         swap = list(zip(shas, (BASE, HEAD))) if shas else []
         self.fetches = []
 
@@ -4148,7 +4101,6 @@ class ApiCountTests(unittest.TestCase):
         files = {f"src/f{i}.txt": f"{i}\n".encode() for i in range(300)}
         base, head, host = self.origin(core_tree(), [files])
         gh = EnqueueGitHub(core_tree(), core_tree())
-        from unittest import mock
 
         def run(argv, **kwargs):
             if argv[:1] == ["git"]:
@@ -4186,7 +4138,6 @@ class ApiCountTests(unittest.TestCase):
 
     def test_dependabot_exception_needs_the_whole_rest_file_list(self):
         """git sees every path, but the exception reads patches from REST, which lists at most 3000 files."""
-        from unittest import mock
         core = core_tree()
         patch = '@@ -1,1 +1,1 @@\n-  "version": "1.2.3"\n+  "version": "1.2.4"\n'
 
@@ -4232,7 +4183,6 @@ class ApiCountTests(unittest.TestCase):
 
     def test_contents_refuses_a_big_blob_outside_the_fetched_paths_without_fetching_it(self):
         """contents() of a path git_files did not fetch would fetch the blob on its own (a partial clone does)."""
-        from unittest import mock
         big = b"x" * (self.b.MAX_READ + 1)
         files = {"docs/a.md": b"a\n", "src/big.bin": big}
         _, head, host = self.origin(core_tree(), [files])
@@ -4253,7 +4203,6 @@ class ApiCountTests(unittest.TestCase):
         self.assertFalse([c for c in gh.calls if "/contents/" in c[-1]], gh.calls)
 
     def test_contents_falls_back_if_git_cannot_read_a_cached_blob(self):
-        from unittest import mock
         self.b.GIT_READS.commits["o/r", HEAD] = self.b.GitCommit("bare", {"docs/a.md": ("100644", "a" * 40)})
         with mock.patch.object(self.b, "bare_git", side_effect=OSError("git timed out")), \
                 mock.patch.object(self.b, "gh_api", return_value=b"from REST") as rest:
@@ -4261,7 +4210,6 @@ class ApiCountTests(unittest.TestCase):
         rest.assert_called_once_with(f"repos/o/r/contents/docs/a.md?ref={HEAD}", raw=True)
 
     def test_contents_checks_the_containing_tree_when_the_recursive_size_is_unavailable(self):
-        from unittest import mock
         data = b"notes\n"
         base = core_tree()
         for truncated in (True, False):
@@ -4285,7 +4233,6 @@ class ApiCountTests(unittest.TestCase):
                 self.assertEqual(self.rest(gh), [recursive, subtree])
 
     def test_contents_rejects_an_oversize_git_blob_before_reading_it(self):
-        from unittest import mock
         self.b.GIT_READS.commits["o/r", HEAD] = self.b.GitCommit("bare", {"docs/a.md": ("100644", "a" * 40)})
         size = subprocess.CompletedProcess([], 0, str(self.b.MAX_READ + 1).encode(), b"")
         with mock.patch.object(self.b, "bare_git", return_value=size) as git, mock.patch.object(self.b, "gh_api") as rest:
@@ -4306,7 +4253,6 @@ class ApiCountTests(unittest.TestCase):
     def test_review_status_and_enqueue_rest_calls_do_not_grow(self):
         """GitHub lists a PR's commits 100 a page, so 150 and 249 commits must cost what one does. after_first: the
         commits after the reviewed head are checked for docs only, one by one (2 commits: one after it)."""
-        from unittest import mock
         per_commit = re.compile(r"repos/o/r/commits/[0-9a-f]{40}$")
         for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
             gh, shas, host = self.pr(3, 4, after_first=True)
@@ -4349,9 +4295,6 @@ class ApiCountTests(unittest.TestCase):
     def test_no_command_repeats_a_call(self):
         """pulls/7 alone is read again on purpose: a push during the run must not go unseen. --exception only
         runs on a 소유자 병합 PR, to the end: it writes."""
-        import io
-        from collections import Counter
-        from unittest import mock
         for host in (True, False):
             for argv in (["review-preflight", PR_URL, "--json"], ["review-status", PR_URL], ["enqueue", PR_URL],
                          ["review-report", PR_URL, "--file", "-"], ["review-report", PR_URL, "--exception"]):
@@ -4390,7 +4333,6 @@ class MemoryReads:
     git is git_changes' answer, trees and files hold what git read. calls counts each read."""
 
     def __init__(self, rest=None, lists=None, git=None, trees=None, files=None, log=None):
-        from collections import Counter
         self.rest, self.lists, self.git = dict(rest or {}), dict(lists or {}), git
         self.trees, self.files, self.logs = trees or {}, files or {}, log or {}
         self.calls = Counter()
@@ -4534,9 +4476,6 @@ class PRSnapshotTests(unittest.TestCase):
 class UnlabelTests(unittest.TestCase):
     def run_unlabel(self, *argv, stderr="", code=0):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         calls, out = [], StringIO()
 
         def fake(command, **kwargs):
@@ -4575,9 +4514,6 @@ class UnlabelTests(unittest.TestCase):
 
     def test_a_timeout_or_oserror_is_code_2_with_unknown_result(self):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         for error in (subprocess.TimeoutExpired("gh", 60), OSError("no gh")):
             out = StringIO()
             with mock.patch.object(b.subprocess, "run", side_effect=error), redirect_stdout(out), redirect_stderr(out):
@@ -4594,10 +4530,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def report(self, gh, text, *extra, remote="false", no_record="시험"):
         import baseline as b
-        import tempfile
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         out = StringIO()
         with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
             f.write(text)
@@ -4618,7 +4550,6 @@ class ReviewReportTests(unittest.TestCase):
     def recorded(self, gh, text, *extra, agents=(), forked=(), session="s-1"):
         """report() inside a Claude Code session whose subagents left these (prompt, model, effort, stop reason) records.
         forked: the indexes of the forks. The first row of their record is as Claude Code 2.1.358 writes it."""
-        from unittest import mock
         with tempfile.TemporaryDirectory() as home:
             folder = Path(home, "projects", "-repo", "s-1", "subagents")
             folder.mkdir(parents=True)
@@ -4656,7 +4587,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def other_tool(self, tool, agents, text, changes=None):
         """report() in a session of this tool whose subagents left these (prompt, finished) records."""
-        from unittest import mock
         with tempfile.TemporaryDirectory() as home:
             def put(path, *rows):
                 Path(home, path).parent.mkdir(parents=True, exist_ok=True)
@@ -4742,7 +4672,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_a_grok_run_counts_only_with_a_new_context_in_this_session(self):
         import baseline as b
-        from unittest import mock
         good = {"parent_session_id": "s-1", "prompt": HEAD, "status": "completed", "effective_context_source": "new",
                 "child_session_id": "c-1"}
         report = {"type": "assistant", "content": "없음"}
@@ -4774,7 +4703,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_a_gemini_run_of_another_folder_is_not_a_review(self):
         import baseline as b
-        from unittest import mock
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"GEMINI_CLI_HOME": home}):
             run = Path(home, ".gemini", "tmp", "p", "chats", "s-1", "c.jsonl")
             run.parent.mkdir(parents=True)
@@ -4793,7 +4721,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_a_cursor_run_without_a_closing_report_is_not_a_review(self):
         import baseline as b
-        from unittest import mock
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"AGENT_TRANSCRIPTS": home}):
             Path(home, "s-1", "subagents").mkdir(parents=True)
             text, call = {"type": "text", "text": HEAD}, {"type": "tool_use", "name": "Shell"}
@@ -4808,7 +4735,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_an_antigravity_review_is_finished_once_its_report_is_sent_to_the_session(self):
         import baseline as b
-        from unittest import mock
         more = {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=s-1 p=H content=more\n</SYSTEM_MESSAGE>"}
         own = {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=c/task-1 p=H content=done\n</SYSTEM_MESSAGE>"}
         for calls, after, want in ((["s-1"], [], 1), (["s-1"], [own], 1), (["s-1"], [more], 0), (["other"], [], 0), (["s-1", None], [], 0)):
@@ -4824,7 +4750,6 @@ class ReviewReportTests(unittest.TestCase):
                 self.assertEqual(len(b.antigravity_runs("s-1")), want, (calls, after))
 
     def test_a_tool_started_from_another_finds_the_reviews_of_both(self):
-        from unittest import mock
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "s-2", "CODEX_HOME": "/nonexistent"}):
             code, out = self.recorded(self.gh(), self.SECTION.format(head=HEAD, left="없음"), agents=[self.REVIEW])
         self.assertEqual(code, 0, out)
@@ -4922,9 +4847,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def exception(self, gh, *extra, remote="false"):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         out = StringIO()
         with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
                 redirect_stdout(out), redirect_stderr(out):
@@ -5130,9 +5052,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_file_dash_reads_the_report_from_stdin(self):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import BytesIO, StringIO, TextIOWrapper
-        from unittest import mock
         gh, out = self.gh(), StringIO()
         stdin = TextIOWrapper(BytesIO(("## Review\n" + self.SECTION.format(head=HEAD, left="없음")).encode("utf-8")))
         with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
@@ -5149,9 +5068,6 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_file_that_is_a_symlink_or_a_hard_link_is_not_read(self):
         import baseline as b
-        from contextlib import redirect_stdout, redirect_stderr
-        from io import StringIO
-        from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             real = Path(tmp, "real.md")
             real.write_text("## Review\n" + self.SECTION.format(head=HEAD, left="없음"), encoding="utf-8")
@@ -5824,7 +5740,6 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_a_remote_that_is_not_github_is_named_without_its_url(self):
         import baseline as b
-        from unittest import mock
         with mock.patch.object(b, "remote_repo", return_value=(None, "https://x:secret@example.com/acme/app")):
             with self.assertRaises(ValueError) as caught:
                 b.pr_target("7", "origin")
@@ -5851,7 +5766,6 @@ class AllowEnqueueHookTests(unittest.TestCase):
         system = Path(self.tmp.name) / "system.gitconfig"
         system.write_text("[url \"https://github.com/someone/\"]\n\tinsteadOf = https://github.com/acme/\n", encoding="utf-8")
         import baseline as b
-        from unittest import mock
         with mock.patch.dict(os.environ, dict(self.CLEAN, GIT_CONFIG_SYSTEM=str(system)), clear=True):
             self.assertEqual(self.git("remote", "get-url", "origin", env={"GIT_CONFIG_SYSTEM": str(system)}),
                              "https://github.com/someone/app.git")
@@ -6093,7 +6007,6 @@ def blob_sha(data):
 
 
 def days_ago(n):
-    from datetime import datetime, timedelta
     return (datetime.fromisoformat(NOW) - timedelta(days=n)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -6137,7 +6050,6 @@ class FakeSources:
         raise KeyError(route)
 
     def run(self, argv, **kwargs):
-        from urllib.parse import unquote, urlsplit
         self.calls.append(list(argv))
         if argv[:1] == ["git"]:
             return REAL_RUN(argv, **kwargs)
@@ -6164,9 +6076,6 @@ def plugin(version):
 
 class AnonymousRetryTests(unittest.TestCase):
     def test_an_ip_allow_list_refusal_is_read_again_without_a_token(self):
-        import io
-        from unittest import mock
-        from urllib.error import HTTPError, URLError
         import baseline as b
         refused = subprocess.CompletedProcess([], 1, b"", b"gh: ... has an IP allow list enabled ... (HTTP 403)\n")
         seen = []
@@ -6237,11 +6146,6 @@ class GitReadTests(unittest.TestCase):
 
     def bump(self, pin, refusal=b"gh: ... has an IP allow list enabled ... (HTTP 403)\n", edit=None, commit=None):
         """(code, output) of `skills-bump --check` with the lock at `pin`, REST refused, and the copies of `pin`."""
-        import io
-        from contextlib import redirect_stderr, redirect_stdout
-        from datetime import datetime
-        from unittest import mock
-        from urllib.error import HTTPError
         files = {rel: REAL_RUN(["git", "show", f"{self.shas[pin]}:{rel}"], cwd=self.work, check=True, capture_output=True).stdout
                  for rel in ("pstack/LICENSE", "pstack/skills/blast/SKILL.md", "pstack/agents/sicko.md")}
         agent = self.root / "core/.claude/agents/sicko.md"
@@ -6296,7 +6200,6 @@ class GitReadTests(unittest.TestCase):
         self.commit("old", "2026-11-10T00:00:00Z", {"pstack/skills/blast/SKILL.md": b"blast 2\n",
                                                     "pstack/skills/fresh/SKILL.md": b"fresh\n"})
         self.publish()
-        from unittest import mock
         pins, real = [], self.b.git_pin
         with mock.patch.object(self.b, "git_pin", lambda *a: pins.append(real(*a)) or pins[-1]):
             code, out = self.bump("pin")
@@ -6434,10 +6337,6 @@ class SkillsBumpTests(unittest.TestCase):
         (self.root / "skills/skills.lock.json").write_bytes(self.b.dump_json(self.lock))
 
     def bump(self, *flags):
-        from contextlib import redirect_stdout, redirect_stderr
-        from datetime import datetime
-        from io import StringIO
-        from unittest import mock
         out, err = StringIO(), StringIO()
         with mock.patch.object(self.b.subprocess, "run", self.gh.run), redirect_stdout(out), redirect_stderr(err), \
                 mock.patch.object(self.b, "GIT_HOST", str(self.root / "no-git-host")):
@@ -6956,16 +6855,11 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(b.pins_from({"mise": "2026.12.0"}, 'min_version = "2026.11.0"\n', "2026.12.1")["mise"], "2026.12.0")
         self.assertEqual(b.pins_from({"mise": "2026.12.0"}, text, "2026.10.0")["mise"], "2026.12.0")
         self.assertNotIn("./probe", b.pins_from({"./probe": "1.0.0", "godot": "4.3"}, "", None))
-        self.assertEqual(b.version_binary("godot"), "godot")
-        self.assertEqual(b.version_binary("python"), "python3")
-        self.assertIsNone(b.version_binary("./probe"))
-        self.assertIsNone(b.version_binary("a/b"))
         (folder / ".claude/skills/tdd").mkdir(parents=True)
         (folder / ".claude/skills/mine").mkdir()
         self.assertEqual(b.repo_skill_names(folder), ["tdd"])
 
     def test_stdin_facts_print_the_fix_command(self):
-        import json
         facts = {"versions": {"python": "3.9.6", "git": "2.39.0", "gh": "2.40.0", "claude": "1.0.0", "mise": "2026.1.0"},
                  "want": {"mise": "2026.11.0"}, "os": "linux", "wsl": False, "repo": "/home/u/repo",
                  "git_path": "/usr/bin/git", "skills_repo": [], "skills_user": [], "org": "acme",
