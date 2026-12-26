@@ -45,7 +45,7 @@
 - 새 변경을 배포하는 릴리스 PR은 지난 릴리스 태그에서 7일이 지난 뒤에 연다. 쌓인 `github/*.yml` 변경도 그 판에 함께 낸다.
   - 예외: 장애(CI·병합·도구가 막힘), 되돌림, 보안 수정은 바로 낸다. Summary에 그 PR이나 Issue 번호를 쓴다. 공개하지 않은 취약점이면 번호와 내용 없이 "보안 수정"만 쓴다(POLICY §8).
   - 소비 레포에는 새 판이 나오기 전에 변경을 손으로 옮기지 않는다. 급한 수정도 바로 낸 새 판을 `upgrade`로 받는다.
-- 2027-01-25까지 `POLICY.md`·`core/`·`baseline.py`·`prompts/`에는 장애·되돌림·보안 수정, 규칙이나 장치를 지우거나 줄이는 변경, 릴리스 PR만 받는다. `baseline.py`의 해시를 함께 바꾸는 `github/*.yml` 변경과 스킬 사본 갱신도 같다. 다른 결함은 Issue로 남기고 개선거리는 끝 보고에 목록으로만 적는다(POLICY §8). 그날이 지나면 이 줄을 지운다.
+- 2027-01-25까지 `POLICY.md`·`core/`·`baseline.py`·`prompts/`에는 장애·되돌림·보안 수정, 규칙이나 장치를 지우거나 줄이는 변경, 릴리스 PR만 받는다. `baseline.py`의 해시를 함께 바꾸는 `github/*.yml` 변경과 스킬 사본 갱신(`skills-bump`)에도 같은 제한을 둔다. 다른 결함은 Issue로 남기고 개선거리는 끝 보고에 목록으로만 적는다(POLICY §8). 그날이 지나면 이 줄을 지운다.
 - 같은 사실을 README, `docs/start.md`, `prompts/setup.md`에 적었으면 함께 고친다.
 - 리뷰의 `REVIEW.md`·`.baseline/baseline.py`는 `origin/main` 판을 쓰고, `POLICY.md`·`prompts/review.md`는 `.baseline/baseline.json`에 적힌 판의 태그에서 읽는다.
 - 에이전트 도구의 문서를 근거로 쓰면 공식 문서 링크와 확인일을 적는다. 코어에 특정 도구·모델 이름을 넣지 않는다. 단 `skills/skills.lock.json`이 고정한 upstream 사본은 예외다.
