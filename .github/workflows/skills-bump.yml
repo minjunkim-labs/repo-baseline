@@ -1,7 +1,5 @@
 name: skills-bump
 
-# Weekly: is there a skill version older than its lock `days`? A PR opened with GITHUB_TOKEN gets no
-# required CI (WORKFLOW.md), so this only opens or updates an Issue. A local session runs skills-bump.
 on:
   schedule:
     - cron: '23 4 * * 1'

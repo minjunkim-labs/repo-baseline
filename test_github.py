@@ -19,7 +19,6 @@ from unittest.mock import patch
 import baseline as b
 
 ROOT = Path(__file__).resolve().parent
-# Synthetic default-setup profile: unit tests must not depend on a consumer checkout.
 BASELINE = {
     "schema_version": 1, "repository": "owner/repo", "repository_id": 12, "default_branch": "main",
     "expected": {
@@ -117,10 +116,10 @@ class FakeGitHub:
         self.rulesets = dict(enumerate(self.state.pop("rulesets"), start=1))
         self.alerts = expected["dependabot_alerts"]["enabled"]
         self.labels = labels()
-        self.codeql_pending = 0  # reads that still report the old state after a PATCH
-        self.codeql_missing = 0  # reads after writes that answer 404
+        self.codeql_pending = 0
+        self.codeql_404s_after_write = 0
         self.writes, self.fail_on = [], None
-        if fresh:  # what a new repository answers before any setup
+        if fresh:
             self.metadata.update(allow_merge_commit=True, allow_rebase_merge=True, allow_auto_merge=False,
                                  delete_branch_on_merge=False, allow_update_branch=False,
                                  squash_merge_commit_title="COMMIT_OR_PR_TITLE",
@@ -128,7 +127,6 @@ class FakeGitHub:
             self.metadata["security_and_analysis"] = {
                 key: {"status": "disabled"} for key in self.metadata["security_and_analysis"]}
             self.alerts = False
-            # GitHub's default labels, wontfix among them with its own colour and text
             self.labels = [{"name": "bug", "color": "d73a4a", "description": "Something isn't working"},
                            {"name": "wontfix", "color": "FFFFFF", "description": "This will not be worked on"}]
             self.state.update({
@@ -161,8 +159,8 @@ class FakeGitHub:
             raise http_error(path, 404)
         if rel == "actions/permissions/selected-actions" and self.state["actions/permissions"]["allowed_actions"] != "selected":
             raise http_error(path, 409)
-        if rel == "code-scanning/default-setup" and self.codeql_missing and self.writes:
-            self.codeql_missing -= 1
+        if rel == "code-scanning/default-setup" and self.codeql_404s_after_write and self.writes:
+            self.codeql_404s_after_write -= 1
             raise http_error(path, 404)
         if rel == "code-scanning/default-setup" and self.codeql_pending:
             self.codeql_pending -= 1
@@ -282,7 +280,7 @@ class SettingsAuditTests(unittest.TestCase):
                 value["allow_merge_commit"] = True
             return value
         self.assertEqual(b.audit(self.profile(), read), ["repository.allow_merge_commit"])
-        self.assertEqual(len(calls), len(self.profile()["expected"]) + 1)  # metadata, each other control, labels
+        self.assertEqual(len(calls), len(self.profile()["expected"]) + 1)
         self.assertTrue(all(path.startswith("repos/owner/repo") for path in calls))
 
     def test_rulesets_compare_the_rule_not_ids_or_timestamps(self):
@@ -296,17 +294,17 @@ class SettingsAuditTests(unittest.TestCase):
                 return copy.deepcopy(live)
             return self.reader(path)
         self.assertEqual(b.audit(profile, read), [])
-        live["rules"][0]["parameters"]["new_github_field"] = 3  # GitHub added a parameter: not drift
+        live["rules"][0]["parameters"]["new_github_field"] = 3
         self.assertEqual(b.audit(profile, read), [])
         live["rules"][0]["parameters"]["merge_method"] = "MERGE"
         self.assertEqual(b.audit(profile, read), ["rulesets"])
-        del live["rules"][0]["parameters"]["merge_method"]  # a listed parameter that is gone is drift
+        del live["rules"][0]["parameters"]["merge_method"]
         self.assertEqual(b.audit(profile, read), ["rulesets"])
         live["rules"][0]["parameters"]["merge_method"] = "SQUASH"
-        live["rules"].append({"type": "deletion"})  # an extra rule is drift
+        live["rules"].append({"type": "deletion"})
         self.assertEqual(b.audit(profile, read), ["rulesets"])
         self.assertEqual(b.known_parameters([{"name": "q", "rules": []}], [{"name": "q", "rules": None}]),
-                         [{"name": "q", "rules": None}])  # null rules are not read as an empty list
+                         [{"name": "q", "rules": None}])
 
     def test_rulesets_need_every_field_and_unique_names(self):
         profile = self.profile()
@@ -349,7 +347,6 @@ class SettingsAuditTests(unittest.TestCase):
             code, out, err = run(self, profile, lambda _: self.fail("Incomplete baseline reached network"))
             self.assertEqual((code, out), (2, ""))
             self.assertIn("실패", err)
-        # The common values fill what a project file leaves out; a control missing from both stops the run.
         for control in self.profile()["expected"]:
             profile = self.profile()
             del profile["expected"][control]
@@ -446,7 +443,7 @@ class SettingsAuditTests(unittest.TestCase):
             if code == 403:
                 self.assertEqual((status, out.count("차이")), (2, 0))
                 self.assertIn("실패", err)
-            else:  # 404 is an unprotected branch: every protection field differs, nothing passes
+            else:
                 self.assertEqual(status, 1)
                 self.assertIn('차이: protection.enforce_admins.enabled: "<not set>" -> true', out)
             self.assertNotIn("차이 없음", out)
@@ -550,7 +547,7 @@ class ApplyTests(unittest.TestCase):
         commands = []
         def gh(command, **kwargs):
             commands.append(command)
-            data = server.read(command[4])  # CalledProcessError, as check=True raises it
+            data = server.read(command[4])
             return subprocess.CompletedProcess(command, 0, "" if data is None else json.dumps(data), "")
         stdout = io.StringIO()
         with patch.object(b.subprocess, "run", gh), redirect_stdout(stdout):
@@ -579,10 +576,9 @@ class ApplyTests(unittest.TestCase):
         })
 
     def test_fresh_repository_reaches_baseline_and_audit_passes(self):
-        # #183's done criterion: after apply on a new repository, plan shows no difference and the 5 labels exist.
         server = FakeGitHub(fresh=True)
         server.codeql_pending = 3  # default setup turns on in the background
-        server.codeql_missing = 1  # and may briefly answer 404 first
+        server.codeql_404s_after_write = 1
         code, out, err = self.run_tool(server, apply=True)
         self.assertEqual(code, 0, out + err)
         self.assertIn("통과: owner/repo 설정과 라벨이 기준과 같다", out)
@@ -590,11 +586,10 @@ class ApplyTests(unittest.TestCase):
         order = [rel for _, rel in server.writes]
         self.assertLess(order.index("vulnerability-alerts"), order.index("automated-security-fixes"))
         self.assertLess(order.index("actions/permissions"), order.index("actions/permissions/selected-actions"))
-        self.assertEqual(b.settings_plan(BASELINE, server.read), ([], []))  # a second run changes nothing
+        self.assertEqual(b.settings_plan(BASELINE, server.read), ([], []))
         code, out, _ = self.run_tool(server)
         self.assertEqual(code, 0, out)
         self.assertIn("차이 없음: owner/repo", out)
-        # Written out, not b.LABELS: a label dropped from the constant must fail here.
         self.assertEqual({label["name"] for label in server.labels} - {"bug"},
                          {"needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix", "career-evidence", "wayfinder:map",
                           "wayfinder:research", "wayfinder:prototype", "wayfinder:grilling", "wayfinder:task"})
@@ -613,7 +608,6 @@ class ApplyTests(unittest.TestCase):
             ("PATCH", "labels/needs-triage"), ("POST", "labels"), ("PATCH", "labels/Wontfix")]))
         self.assertEqual(sorted(label["name"] for label in server.labels),
                          sorted([label["name"] for label in b.LABELS] + ["project-own"]))
-        # GitHub answers colours in either case; that alone is not a difference.
         server.labels[0]["color"] = server.labels[0]["color"].upper()
         self.assertEqual(b.label_changes(server.read, PREFIX), [])
 
@@ -624,7 +618,7 @@ class ApplyTests(unittest.TestCase):
         server.rulesets = {i: dict(copy.deepcopy(QUEUE), name=f"other-{i}") for i in range(1, 121)}
         server.rulesets[121] = copy.deepcopy(QUEUE)
         changes, manual = b.settings_plan(b.merged(profile), server.read)
-        self.assertEqual(changes, [])  # merge-queue is on the second page: found, not created again
+        self.assertEqual(changes, [])
         self.assertEqual(len(manual), 120)
 
     def test_feature_turned_off_is_a_difference_after_apply_not_a_failure(self):
@@ -633,8 +627,8 @@ class ApplyTests(unittest.TestCase):
         profile["expected"]["repository"]["security_and_analysis"]["dependabot_security_updates"]["status"] = "disabled"
         server = FakeGitHub()
         self.assertEqual(self.run_tool(server, profile, apply=True)[0], 0)
-        self.assertEqual(self.run_tool(server, profile, apply=True)[0], 0)  # alerts already off: 404, still 0
-        drift = b.audit(advanced(BASELINE), server.read)  # alerts off and no CodeQL workflow: both 404
+        self.assertEqual(self.run_tool(server, profile, apply=True)[0], 0)
+        drift = b.audit(advanced(BASELINE), server.read)
         self.assertLessEqual({"dependabot_alerts.enabled", "codeql_workflow"}, set(drift))
 
     def test_labels_are_read_across_pages(self):
@@ -669,10 +663,10 @@ class ApplyTests(unittest.TestCase):
         code, out, _ = self.run_tool(server, profile, apply=True)
         self.assertEqual((code, server.writes), (0, [("POST", "rulesets")]))
         self.assertIn("통과", out)
-        server.rulesets[1]["rules"][0]["parameters"]["new_github_field"] = 3  # GitHub added a parameter
+        server.rulesets[1]["rules"][0]["parameters"]["new_github_field"] = 3
         server.writes.clear()
         self.assertEqual(self.run_tool(server, profile, apply=True)[0], 0)
-        self.assertEqual(server.writes, [])  # not drift, so nothing is rewritten
+        self.assertEqual(server.writes, [])
         server.rulesets[1]["rules"][0]["parameters"]["merge_method"] = "MERGE"
         code, out, _ = self.run_tool(server, profile, apply=True)
         self.assertEqual((code, server.writes), (0, [("PUT", "rulesets/1")]))
@@ -721,11 +715,11 @@ class ApplyTests(unittest.TestCase):
         server = FakeGitHub()
         server.state["code-scanning/default-setup"] = {"state": "configured"}
         code, out, _ = self.run_tool(server, profile, apply=True)
-        self.assertNotEqual(code, 0)  # the audit cannot verify a workflow that does not exist yet
+        self.assertNotEqual(code, 0)
         self.assertNotIn(("PATCH", "code-scanning/default-setup"), server.writes)
         self.assertIn("사람이 할 일: codeql.state: 고급 설정 workflow가 돌 때까지", out)
         server.state["actions/workflows/codeql.yml"] = {"path": ".github/workflows/codeql.yml", "state": "active"}
-        disabled = copy.deepcopy(profile)  # a baseline that records a disabled workflow must not turn scanning off
+        disabled = copy.deepcopy(profile)
         disabled["expected"]["codeql_workflow"]["state"] = "disabled_manually"
         server.state["actions/workflows/codeql.yml"]["state"] = "disabled_manually"
         self.run_tool(server, disabled, apply=True)
@@ -770,7 +764,7 @@ class ApplyTests(unittest.TestCase):
 
     def test_unavailable_vulnerability_reporting_stops_before_any_write(self):
         server = FakeGitHub(fresh=True)
-        server.state["private-vulnerability-reporting"] = None  # a private repository answers 404
+        server.state["private-vulnerability-reporting"] = None
         code, _, err = self.run_tool(server, apply=True)
         self.assertEqual((code, server.writes), (2, []), err)
         self.assertIn("private-vulnerability-reporting가 404다", err)
@@ -863,7 +857,6 @@ class ApplyTests(unittest.TestCase):
             {"context": "ci", "app_id": "REPLACE:<APP_ID>"})
         with self.assertRaisesRegex(ValueError, "빈칸"):
             b.github_load(project(self, placeholder))
-        # This repository's own file keeps only per-project values; every policy value is common.
         own = json.loads((ROOT / b.GITHUB_PROFILE).read_text(encoding="utf-8"))
         self.assertEqual(sorted(own), ["expected", "repository", "repository_id"])
         self.assertEqual(own["expected"]["protection"],
@@ -872,7 +865,7 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(sorted(own["expected"]["allowed_actions"]), ["patterns_allowed"])
         profile = b.github_load(ROOT)
         self.assertIs(profile["expected"]["protection"]["required_status_checks"]["strict"], False)
-        for merged in (profile, template):  # identity, verified checks and third-party actions are per project
+        for merged in (profile, template):
             del merged["expected"]["protection"]["required_status_checks"]["checks"]
             del merged["expected"]["allowed_actions"]["patterns_allowed"]
         self.assertEqual(profile["expected"], template["expected"])
@@ -937,10 +930,10 @@ class ApplyTests(unittest.TestCase):
         server.read = lambda path: reads.append(path) or server_read(path)
         code, out, err = self.run_tool(server, profile, apply=True)
         self.assertEqual(code, 0, out + err)
-        self.assertEqual(server.writes, [("PUT", "actions/permissions")])  # the list is never written
-        self.assertNotIn(f"{PREFIX}/actions/permissions/selected-actions", reads)  # nor read (409 under "all")
+        self.assertEqual(server.writes, [("PUT", "actions/permissions")])
+        self.assertNotIn(f"{PREFIX}/actions/permissions/selected-actions", reads)
         self.assertIn("건너뜀: actions.allowed_actions가 selected가 아니라", out)
-        self.assertNotIn("건너뜀", self.run_tool(FakeGitHub())[1])  # the default "selected" policy says nothing
+        self.assertNotIn("건너뜀", self.run_tool(FakeGitHub())[1])
 
     def test_apply_deny_matches_spacing_and_quoting(self):
         import fnmatch
@@ -998,7 +991,6 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(tuple(row.split("|")[2].strip() for row in rows[2:]), b.OPS_TOOLS)
 
     def test_every_rule_line_names_at_most_one_tool(self):
-        # One tool per line is what makes an exclusion a plain line deletion.
         for line in b.OPS_MD.splitlines():
             self.assertLessEqual(len([tool for tool in b.OPS_TOOLS if b.ops_mentions(tool, line)]), 1, line)
 
@@ -1021,7 +1013,6 @@ class OpsTests(unittest.TestCase):
         self.assertIn("UptimeRobot", text)
         self.assertTrue(text.endswith("- 뺀 도구: Cloudflare — 웹 도메인이 없는 데스크톱 게임\n"))
         self.assertEqual(self.problems(ops=text), [])
-        # An exclusion line without deleting the tool's lines is not the generated file.
         kept = b.OPS_MD + "- 뺀 도구: Cloudflare — 이유\n"
         self.assertTrue(any("있으면 안 된다" in p for p in self.problems(ops=kept)))
 
@@ -1035,7 +1026,6 @@ class OpsTests(unittest.TestCase):
         self.assertIn("형식", self.problems(ops=b.OPS_MD + "- 뺀 도구: Cloudflare\n")[0])
 
     def test_sdk_stage_checks_env_example(self):
-        # v1 checked these with --sdk; v2 starts once .env.example names any ops secret.
         self.assertEqual(self.problems(env="DATABASE_URL=\n"), [])
         self.assertEqual(self.problems(env="SENTRY_AUTH_TOKEN=\n")[0], ".env.example에 SENTRY_DSN 칸이 없다")
         self.assertEqual(self.problems(env=ENV), [])
@@ -1062,7 +1052,7 @@ class OpsTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith(".env.example: "), problems)
 
-    def test_check_runs_ops_only_when_the_profile_is_on(self):
+    def test_check_runs_ops_only_when_profiles_is_a_list_naming_it(self):
         root = self.repo(ops=None)
         (root / ".baseline").mkdir()
         recorded = {"version": b.VERSION, "profiles": [], "managed": b.MANAGED}
@@ -1074,7 +1064,7 @@ class OpsTests(unittest.TestCase):
         self.assertNotIn(b.OPS_PATH, problems())
         recorded["profiles"] = ["ops"]
         self.assertIn(b.OPS_PATH, problems())
-        recorded["profiles"] = "ops"  # not a list: no crash, no ops check
+        recorded["profiles"] = "ops"
         self.assertNotIn(b.OPS_PATH, problems())
 
 
@@ -1088,7 +1078,7 @@ def workflow_step(text, name):
         line = lines[i]
         indent = len(line) - len(line.lstrip())
         if line.strip() and indent < key_indent:
-            break  # the next step
+            break
         if indent == key_indent and not line.strip().startswith("#"):
             key, _, value = line.strip().partition(":")
             value = value.strip()
@@ -1106,8 +1096,6 @@ def workflow_step(text, name):
 
 class WorkflowPermissionAndGateTests(unittest.TestCase):
     def test_enqueue_token_writes_only_the_answer_comment(self):
-        # The queue call uses the App token; GITHUB_TOKEN only reads and writes the answer comment, which on a PR needs
-        # pull-requests: write (issues: write alone failed).
         for rel in ("github/enqueue.yml", ".github/workflows/enqueue.yml"):
             text = (ROOT / rel).read_text(encoding="utf-8")
             block = text.split("\n    permissions:", 1)[1].split("\n    steps:", 1)[0]
@@ -1153,7 +1141,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
 
     def test_triggers_only_on_dequeued_and_skips_merged(self):
         on_block = self.code.split("\non:\n", 1)[1].split("\n\n", 1)[0]
-        self.assertEqual(on_block, "  pull_request:\n    types: [dequeued]")  # no other event or activity type
+        self.assertEqual(on_block, "  pull_request:\n    types: [dequeued]")
         self.assertNotIn("pull_request_target", self.code)
         self.assertIn("\n  explain:\n    if: ${{ github.event.pull_request.merged != true }}\n", self.code)
 
@@ -1171,21 +1159,20 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         for name in ("GH_TOKEN", "REPO", "PR", "BASE", "REASON"):
             self.assertIn(f"          {name}: ${{{{", self.code)
 
-    def run_script(self, reason, runs, jobs, fail_api=False, merged_after=None, annotations=None):
+    def run_script(self, reason, runs, job_pages, fail_api=False, merged_after=None, annotation_pages=None):
         """Run the step's script against a fake `gh`; the comment body it posted, or None.
 
         merged_after: the PR reads as merged from that PR read on (GitHub dequeues a PR just before it merges it)."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "runs.json").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
-            pages = jobs if jobs and isinstance(jobs[0], list) else [jobs]  # a list of pages: `--paginate` output
-            (tmp / "jobs.json").write_text(json.dumps({"jobs": pages[0]}), encoding="utf-8")
-            (tmp / "all-jobs.json").write_text("".join(json.dumps({"jobs": page}) for page in pages), encoding="utf-8")
-            pages = annotations if annotations and isinstance(annotations[0], list) else [annotations or []]  # `--paginate` output
+            (tmp / "jobs.json").write_text(json.dumps({"jobs": job_pages[0]}), encoding="utf-8")
+            (tmp / "all-jobs.json").write_text("".join(json.dumps({"jobs": page}) for page in job_pages), encoding="utf-8")
+            pages = annotation_pages or [[]]
             (tmp / "annotations.json").write_text(json.dumps(pages[0]), encoding="utf-8")
             (tmp / "all-annotations.json").write_text("".join(json.dumps(page) for page in pages), encoding="utf-8")
             list_runs = "exit 1" if fail_api else f'cat "{tmp}/runs.json"'
-            read_notes = "exit 1" if annotations is None else (
+            read_notes = "exit 1" if annotation_pages is None else (
                 f'echo "$2" >> "{tmp}/notes-read"; case " $* " in *" --paginate "*) cat "{tmp}/all-annotations.json" ;;'
                 f' *) cat "{tmp}/annotations.json" ;; esac')
             read_pr = "exit 1" if fail_api else (
@@ -1215,7 +1202,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
     def test_no_comment_when_the_pr_merges_right_after_leaving_the_queue(self):
         runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
                  "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
-        self.assertIsNone(self.run_script("MERGE", runs, [], merged_after=2))
+        self.assertIsNone(self.run_script("MERGE", runs, [[]], merged_after=2))
 
     def test_comment_names_reason_failed_jobs_and_run(self):
         def run(id, pr, sha, day):
@@ -1224,12 +1211,12 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         runs = [run(1, 7, "a", 1), run(2, 7, "b", 2), run(3, 70, "c", 3)]
         jobs = [{"name": "test", "conclusion": "failure", "html_url": "https://github.com/o/r/actions/runs/2/job/9"},
                 {"name": "lint", "conclusion": "success", "html_url": "u"}]
-        body = self.run_script("CI_FAILURE", runs, jobs)
+        body = self.run_script("CI_FAILURE", runs, [jobs])
         self.assertTrue(body.startswith("<!-- merge-queue-dequeued:v1 -->\n"))
         self.assertIn("`CI_FAILURE`", body)
         self.assertIn("- [test](https://github.com/o/r/actions/runs/2/job/9): failure", body)
         self.assertNotIn("lint", body)
-        self.assertIn("실행: https://github.com/o/r/actions/runs/2\n", body)  # pr-70 is another PR; run 2 is pr-7's latest
+        self.assertIn("실행: https://github.com/o/r/actions/runs/2\n", body)
 
     def test_newest_runs_of_the_group_and_failed_jobs_on_later_pages(self):
         runs = [{"id": i, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
@@ -1238,9 +1225,9 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         pages = [[{"name": f"ok{i}", "conclusion": "success", "html_url": "u"} for i in range(100)],
                  [{"name": "late", "conclusion": "timed_out", "html_url": "https://github.com/o/r/job/1"}]]
         body = self.run_script("CI_TIMEOUT", runs, pages)
-        self.assertIn("실행: https://github.com/o/r/actions/runs/12\n", body)  # the newest of 12 runs, not the oldest
+        self.assertIn("실행: https://github.com/o/r/actions/runs/12\n", body)
         self.assertIn("- [late](https://github.com/o/r/job/1): timed_out", body)
-        self.assertEqual(body.count("- [late]"), 10)  # the newest 10 runs are read; each fake run has the same jobs
+        self.assertEqual(body.count("- [late]"), 10)
 
     def test_long_job_names_are_cut_to_100_characters(self):
         runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
@@ -1248,11 +1235,11 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         jobs = [{"name": "a" * 100, "conclusion": "failure", "html_url": "u1"},
                 {"name": "[b]" + "b" * 200, "conclusion": "failure", "html_url": "u2"},
                 {"name": "검" * 150, "conclusion": "failure", "html_url": "u3"}]
-        body = self.run_script("CI_FAILURE", runs, jobs)
-        self.assertIn(f"- [{'a' * 100}](u1): failure", body)  # exactly 100 is kept whole
-        self.assertIn(f"- [{'b' * 100}…](u2): failure", body)  # sanitized first, then cut, with the marker
+        body = self.run_script("CI_FAILURE", runs, [jobs])
+        self.assertIn(f"- [{'a' * 100}](u1): failure", body)
+        self.assertIn(f"- [{'b' * 100}…](u2): failure", body)
         self.assertNotIn("b" * 101, body)
-        self.assertIn(f"- [{'검' * 100}…](u3): failure", body)  # counts characters, not bytes
+        self.assertIn(f"- [{'검' * 100}…](u3): failure", body)
 
     def test_failed_jobs_show_their_first_error_lines_neutralized(self):
         runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
@@ -1267,11 +1254,11 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         annotations = [note("Process completed with exit code 1."), note("a warning", "warning"),
                        note("PR #7 본문 Review 칸에 「리뷰한 head:」 SHA가 없습니다."),
                        note("hi @owner `x` <img src=y>\n\tline2  "), note("   "), note("c" * 250), note("fourth")]
-        body = self.run_script("CI_FAILURE", runs, jobs, annotations=annotations)
-        self.assertEqual(self.notes_read, "repos/o/r/check-runs/41/annotations?per_page=100\n")  # only a safe id of a failed job
+        body = self.run_script("CI_FAILURE", runs, [jobs], annotation_pages=[annotations])
+        self.assertEqual(self.notes_read, "repos/o/r/check-runs/41/annotations?per_page=100\n")
         self.assertIn("- [policy](u1): failure\n"
                       "  - `PR #7 본문 Review 칸에 「리뷰한 head:」 SHA가 없습니다.`\n"
-                      "  - `hi @owner x <img src=y> line2`\n"  # one line, no backticks, inside a code span
+                      "  - `hi @owner x <img src=y> line2`\n"
                       f"  - `{'c' * 200}…`\n"
                       "- [odd](u2): failure\n", body)
         for word in ("Process completed", "a warning", "fourth", "lint"):
@@ -1286,7 +1273,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         page1 = [note(f"w{i}", "warning") for i in range(100)]
         page2 = [note("f1"), note("f2")]
         page3 = [note("f3"), note("f4")]
-        body = self.run_script("CI_FAILURE", runs, jobs, annotations=[page1, page2, page3])
+        body = self.run_script("CI_FAILURE", runs, [jobs], annotation_pages=[page1, page2, page3])
         self.assertIn("- [policy](u1): failure\n  - `f1`\n  - `f2`\n  - `f3`\n", body)
         self.assertNotIn("f4", body)
 
@@ -1296,7 +1283,7 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
                  "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
         jobs = [{"name": "policy", "conclusion": "failure", "html_url": "u1", "check_run_url": "https://x/check-runs/5"}]
         page = [{"annotation_level": "failure", "message": f"{i:03d}" + "x" * 190} for i in range(100)]
-        body = self.run_script("CI_FAILURE", runs, jobs, annotations=[page] * 5)
+        body = self.run_script("CI_FAILURE", runs, [jobs], annotation_pages=[page] * 5)
         self.assertIn("  - `000", body)
         self.assertIn("  - `002", body)
         self.assertNotIn("  - `003", body)
@@ -1305,11 +1292,11 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
         runs = [{"id": 1, "head_branch": "gh-readonly-queue/main/pr-7-a", "head_sha": "a",
                  "created_at": "2026-01-01T00:00:00Z", "html_url": "https://github.com/o/r/actions/runs/1"}]
         jobs = [{"name": "test", "conclusion": "failure", "html_url": "u1", "check_run_url": "https://x/check-runs/5"}]
-        body = self.run_script("CI_FAILURE", runs, jobs)  # no annotations: the fake API fails
+        body = self.run_script("CI_FAILURE", runs, [jobs])
         self.assertIn("실패한 job:\n- [test](u1): failure\n\n", body)
 
     def test_api_error_still_posts_the_sanitized_reason(self):
-        body = self.run_script("MANUAL`$(id)\n<b>", [], [], fail_api=True)
+        body = self.run_script("MANUAL`$(id)\n<b>", [], [[]], fail_api=True)
         self.assertIn("`MANUALid", body)
         self.assertIn("머지 큐에서 빠졌다", body)
         self.assertNotIn("실패한 job", body)
@@ -1416,7 +1403,6 @@ else:
             return [json.loads(line) for line in writes.read_text(encoding="utf-8").splitlines()] if writes.exists() else []
 
     def open_issues(self):
-        # A pull request with the same title and an Issue of another workflow are not ours; ours is on the second page.
         return [[{"number": 1, "title": self.TITLE, "pull_request": {}}, {"number": 2, "title": self.TITLE + "2"}],
                 [{"number": 7, "title": self.TITLE}]]
 
@@ -1723,7 +1709,7 @@ sys.exit(1 if broken else 0)  # "late error": the pages look whole, but gh faile
         state["annotations"]["4"] = ["Canceling since a higher priority waiting request for ci-1 exists"]
         self.assert_stop("서버를 못 받았다는 기록이 없는 job이 있다: `waiting`", state)
         state = self.state()
-        state["jobs"][-1]["conclusion"] = "cancelled"  # the aggregate job itself was cancelled
+        state["jobs"][-1]["conclusion"] = "cancelled"
         self.assert_stop("`ci`(cancelled)", state)
 
     def test_an_aggregate_failure_without_a_lost_job_stops_it(self):
@@ -1819,7 +1805,7 @@ sys.exit(1 if broken else 0)  # "late error": the pages look whole, but gh faile
         for event, branch in (("pull_request", "topic"), ("push", "main")):
             self.assert_rerun(self.state(event, branch))
             total = len(self.calls)
-            self.assertEqual(total, 11)  # run, jobs, annotations, head, runs: twice, then the POST
+            self.assertEqual(total, 11)
             for number in range(1, total + 1):
                 every = event == "pull_request" and number < total
                 for answer in ("error", "late error", "", "{}", '[{"', "null") if every else ("error",):
@@ -1827,7 +1813,7 @@ sys.exit(1 if broken else 0)  # "late error": the pages look whole, but gh faile
                         state = self.state(event, branch)
                         state["break"] = {str(number): answer}
                         self.assert_error(state, during_wait=lambda after: None)
-                        self.assertEqual(len(self.calls), number)  # nothing is read or sent after the bad answer
+                        self.assertEqual(len(self.calls), number)
                         self.assertEqual(len(self.posts), int(number == total))
 
     def test_a_broken_setting_is_an_error(self):

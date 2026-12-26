@@ -14,13 +14,12 @@ import unittest
 
 for name in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CURSOR_CONVERSATION_ID", "GEMINI_CLI",
              "GROK_SESSION_ID"):
-    os.environ.pop(name, None)  # or review-report reads the run records of the session that runs these tests
+    os.environ.pop(name, None)
 
-REAL_RUN = subprocess.run  # tests patch subprocess.run; git still runs for real
+REAL_RUN = subprocess.run
 ROOT = Path(__file__).resolve().parent
-CORE_GA = (ROOT / "core/.gitattributes").read_bytes()  # the core lines every repo starts .gitattributes with
+CORE_GITATTRIBUTES = (ROOT / "core/.gitattributes").read_bytes()
 sys.path.insert(0, str(ROOT))
-# Classes that run git or baseline.py for real take about 4 minutes; they run in CI (which sets CI) or on request.
 slow = unittest.skipUnless(os.environ.get("CI") or os.environ.get("BASELINE_SLOW_TESTS"),
                            "느린 테스트: CI나 BASELINE_SLOW_TESTS=1에서 돈다")
 
@@ -109,7 +108,7 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(sorted(set(written) & set(skills)), skills)
         self.assertEqual((self.repo / ".claude/skills/tdd/SKILL.md").read_bytes(),
                          (ROOT / "skills/tdd/SKILL.md").read_bytes())
-        self.assertEqual((self.repo / ".gitattributes").read_bytes(), CORE_GA)
+        self.assertEqual((self.repo / ".gitattributes").read_bytes(), CORE_GITATTRIBUTES)
         self.assertEqual((self.repo / "CLAUDE.md").read_bytes(), b"@AGENTS.md\n")
         self.assertEqual(self.copy.read_bytes(), (ROOT / "baseline.py").read_bytes())
 
@@ -128,19 +127,18 @@ class InitCheckTests(unittest.TestCase):
         ci = self.repo / ".github/workflows/ci.yml"
         ci.parent.mkdir(parents=True)
         ci.write_text((ROOT / "github/ci.yml").read_text(encoding="utf-8"), encoding="utf-8")
-        self.assertCheck(0)  # the template as copied
+        self.assertCheck(0)
         with ci.open("a", encoding="utf-8") as f:
             f.write("  extra:\n    steps:\n      - run: echo hi\n")
-        self.assertCheck(0)  # a job added by the repo
+        self.assertCheck(0)
         ci.write_text("jobs:\n  ci:\n    steps:\n      # run: python3 -I .baseline/baseline.py check\n"
                       "      - run: python3 -I .baseline/baseline.py run test\n", encoding="utf-8")
         self.assertCheck(1, ".github/workflows/ci.yml: `python3 -I .baseline/baseline.py check`를 도는 단계가 없다")
         ci.unlink()
-        self.assertCheck(0)  # not on GitHub: skipped
+        self.assertCheck(0)
 
     def test_review_round_two_fixes(self):
         import baseline as b
-        # a list right under the label fills it; the template's 「Closes #」 line does not
         listed = "## Summary\n완료 기준:\n- 테스트가 통과한다\n\n## Evidence\n실행 확인:\n- make test → OK\n"
         self.assertEqual(b.body_problems(listed, {"reasons": []}), [])
         numbered = "## Summary\n완료 기준:\n1. 통과\n\n## Evidence\n실행 확인: ok\n"
@@ -154,9 +152,8 @@ class InitCheckTests(unittest.TestCase):
             problems = b.body_problems(body, {"reasons": []})
             self.assertEqual(len(problems), 1, problems)
             self.assertIn("gh pr view <PR> --json body --jq .body 2>/dev/null", problems[0])
-        for text in ("`hint: …` 줄을 막는다\n", "hint: 사람이 쓴 한 줄\n"):  # a body that only talks about it
+        for text in ("`hint: …` 줄을 막는다\n", "hint: 사람이 쓴 한 줄\n"):
             self.assertEqual(b.body_problems(listed + text, {"reasons": []}), [])
-        # only the managed hook's pin changes
         own = b'"args": ["-I", "hooks/my_allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"]'
         self.assertEqual(b.pin_settings(own, "2" * 64), own)
         managed = b'"${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + b"1" * 64 + b'"'
@@ -164,15 +161,13 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(b.pin_settings(own, "2" * 64, "o/r"), own)
         repo = b.pin_settings(managed, "2" * 64, "o/r")
         self.assertTrue(repo.endswith(b"2" * 64 + b'", "--repo", "o/r"'), repo)
-        for origin in ("o/s", "O/R", None):  # an existing --repo stays whatever origin says now
+        for origin in ("o/s", "O/R", None):
             self.assertEqual(b.pin_settings(repo, "3" * 64, origin), repo.replace(b"2" * 64, b"3" * 64), origin)
         settings = json.loads(b.core_files(b.DEFAULT_COMMANDS, "o/r")[".claude/settings.json"])
-        self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-2:], ["--repo", "o/r"])  # one per line
-        # a trailing comment after the check command is still the check step
+        self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-2:], ["--repo", "o/r"])
         self.assertTrue(b.CI_CHECK.fullmatch("      - run: python3 -I .baseline/baseline.py check  # 관리 검사"))
 
     def test_git_diff_check_ignores_skill_copies(self):
-        # upstream skills may end in a blank line; core .gitattributes keeps `git diff --check` quiet there (#280)
         self.init()
         (self.repo / ".claude/skills/mine").mkdir()
         (self.repo / ".claude/skills/mine/SKILL.md").write_text("mine\n\n", encoding="utf-8")
@@ -211,7 +206,7 @@ class InitCheckTests(unittest.TestCase):
         self.assertEqual(lines[:3], ["node_modules/", ".env", "!.env.example"])
         self.assertEqual(lines.count(".env"), 1)
         self.assertEqual(lines[-5:], [".env.*", "*.pem", "*.key", "*.p12", "!.env.example"])
-        self.assertCheck(0)  # .env.example stays tracked: the exception comes after .env.*
+        self.assertCheck(0)
 
     def test_init_adds_the_exception_when_only_it_is_missing(self):
         (self.repo / ".gitignore").write_text(".env\n.env.*\n*.pem\n*.key\n*.p12\n", encoding="utf-8")
@@ -234,7 +229,7 @@ class InitCheckTests(unittest.TestCase):
         (self.repo / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
         other = self.repo / "other"
         clean = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        subprocess.run(["git", "init", "-q", str(other)], check=True, env=clean)  # set up outside any caller GIT_DIR
+        subprocess.run(["git", "init", "-q", str(other)], check=True, env=clean)
         (other / ".git/info/exclude").write_text(".env\n.env.*\n!.env.example\n*.pem\n*.key\n*.p12\n", encoding="utf-8")
         from unittest import mock
         with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git")}):
@@ -260,7 +255,7 @@ class InitCheckTests(unittest.TestCase):
     def test_check_needs_secrets_ignored_by_the_repo_gitignore_alone(self):
         self.init()
         (self.repo / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
-        home = self.repo / "home"  # a global ignore that has .env must not make check pass
+        home = self.repo / "home"
         (home / ".config/git").mkdir(parents=True)
         (home / ".config/git/ignore").write_text(".env\n.env.*\n*.pem\n*.key\n*.p12\n", encoding="utf-8")
         from unittest import mock
@@ -472,7 +467,7 @@ class MigrateTests(unittest.TestCase):
         result = self.migrate("--apply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.repo / ".claude/settings.json").read_text(encoding="utf-8"), '{"mine": true}\n')
-        self.assertIn("코어 deny 줄이 없다", self.check().stderr)  # migrate leaves it; check names the fix
+        self.assertIn("코어 deny 줄이 없다", self.check().stderr)
         fix = cli("fix-settings", script=self.repo / ".baseline/baseline.py", cwd=self.repo)
         self.assertEqual(fix.returncode, 0, fix.stdout + fix.stderr)
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
@@ -505,7 +500,6 @@ class MigrateTests(unittest.TestCase):
         agents = (self.repo / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual([line for line in agents.splitlines() if line.startswith("- 상시 지시:")],
                          ["- 상시 지시: 우리 방식."])
-        # enqueue accepts only a line with its command, so the owner hears that this one is refused.
         self.assertIn("확인 AGENTS.md: 상시 지시 줄에 `python3 -I .baseline/baseline.py enqueue", result.stdout)
 
     def test_apply_without_agents_md_writes_the_core(self):
@@ -537,7 +531,7 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_gitattributes_with_lines_below_the_core_line_stays(self):
-        text = CORE_GA.decode() + "*.png binary\n"
+        text = CORE_GITATTRIBUTES.decode() + "*.png binary\n"
         self.write(".gitattributes", text)
         result = self.migrate("--apply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -546,12 +540,12 @@ class MigrateTests(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_gitattributes_with_the_old_core_line_gets_the_new_lines_once(self):
-        first = CORE_GA.splitlines(keepends=True)[0].decode()
+        first = CORE_GITATTRIBUTES.splitlines(keepends=True)[0].decode()
         self.write(".gitattributes", first + "*.png binary\n")
         result = self.migrate("--apply")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("renormalize", result.stdout)
-        self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"), CORE_GA.decode() + "*.png binary\n")
+        self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"), CORE_GITATTRIBUTES.decode() + "*.png binary\n")
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_gitattributes_without_the_core_line_gets_it_on_top(self):
@@ -561,7 +555,7 @@ class MigrateTests(unittest.TestCase):
         self.assertIn("확인 .gitattributes: 맨 앞에 코어 줄을 넣는다. `git add --renormalize .`", result.stdout)
         self.assertIn("- 고친다 .gitattributes", result.stdout)
         self.assertEqual((self.repo / ".gitattributes").read_text(encoding="utf-8"),
-                         CORE_GA.decode() + "*.png filter=lfs diff=lfs merge=lfs -text\n")
+                         CORE_GITATTRIBUTES.decode() + "*.png filter=lfs diff=lfs merge=lfs -text\n")
         self.assertEqual(self.check().returncode, 0, self.check().stderr)
 
     def test_pristine_v1_copy_is_replaced(self):
@@ -757,7 +751,6 @@ class RunBudgetTests(unittest.TestCase):
         self.assertIn(".gitattributes: 없거나 일반 파일이 아니다", result.stderr)
 
     def test_check_refuses_a_symlinked_parent_folder(self):
-        # .github/pull_request_template.md is managed; a linked .github would pass on the right bytes.
         github = self.repo / ".github"
         github.rename(self.repo / "gh")
         github.symlink_to("gh")
@@ -766,7 +759,6 @@ class RunBudgetTests(unittest.TestCase):
         self.assertIn(".github/pull_request_template.md: 없거나 일반 파일이 아니다", result.stderr)
 
     def test_check_refuses_a_symlinked_copy_of_itself(self):
-        # Otherwise the root moves to wherever the link points, and the real root goes unchecked.
         fake = self.repo / "vendor/fake"
         fake.mkdir(parents=True)
         (fake / ".baseline").mkdir()
@@ -808,7 +800,7 @@ class RunBudgetTests(unittest.TestCase):
         calls = self.log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(calls, ["install", "exec -- sh -c echo set > out.txt"])
         self.log.unlink()
-        self.assertEqual(self.run_with(env, "build").returncode, 0)  # N/A: no install outside setup
+        self.assertEqual(self.run_with(env, "build").returncode, 0)
         self.assertFalse(self.log.exists())
 
     def test_run_setup_names_mise_trust_when_mise_install_fails(self):
@@ -819,7 +811,6 @@ class RunBudgetTests(unittest.TestCase):
         self.assertIn(".mise.toml", result.stderr)
 
     def test_run_without_mise_settings_does_not_need_mise(self):
-        # The core .mise.toml holds only comments and [tools]; init copies it.
         self.assertTrue((self.repo / ".mise.toml").is_file())
         env = {**os.environ, "PATH": f"/usr/bin{os.pathsep}/bin"}
         if shutil.which("mise", path=env["PATH"]):
@@ -832,7 +823,7 @@ class RunBudgetTests(unittest.TestCase):
         result = self.run_with(env, "check")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("mise가 없다", result.stderr)
-        result = self.run_with(env, "build")  # N/A needs no toolchain
+        result = self.run_with(env, "build")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("N/A", result.stdout)
 
@@ -900,9 +891,9 @@ class RunBudgetTests(unittest.TestCase):
             f.write(b"@rules.md\r\n" * 3)
         half = (150000 - size - 33) // 2 + 1
         (self.repo / "rules.md").write_bytes(b"x" * half)
-        self.assertEqual(cli("budget", script=self.copy).returncode, 0)  # twice would reach the limit
+        self.assertEqual(cli("budget", script=self.copy).returncode, 0)
         (self.repo / "rules.md").write_bytes(b"x" * (150000 - size - 33))
-        self.assertEqual(cli("budget", script=self.copy).returncode, 1)  # a CRLF line still counts
+        self.assertEqual(cli("budget", script=self.copy).returncode, 1)
 
     def test_budget_fails_at_500_review_prompt_lines(self):
         (self.repo / "prompts").mkdir()
@@ -927,7 +918,6 @@ class RunBudgetTests(unittest.TestCase):
 
 
 HOOK = ROOT / "core/.claude/hooks/check.py"
-# Stands in for .baseline/baseline.py: logs where `run check` ran, fails while FAIL exists.
 FAKE_BASELINE = """import os, pathlib, sys
 with open(os.environ["HOOK_LOG"], "a") as log:
     log.write(" ".join(sys.argv[1:]) + " @ " + os.getcwd() + "\\n")
@@ -1039,7 +1029,7 @@ class StopHookTests(unittest.TestCase):
         (other / ".baseline").mkdir()
         (other / ".baseline/baseline.py").write_text(FAKE_BASELINE)
         self.assertEqual(self.hook(cwd=other).returncode, 0)
-        self.assertEqual(self.hook(project="").returncode, 0)  # no CLAUDE_PROJECT_DIR: do nothing
+        self.assertEqual(self.hook(project="").returncode, 0)
         self.assertEqual(self.runs(), [])
 
     def test_a_handmade_gitfile_into_the_project_is_not_run(self):
@@ -1212,7 +1202,7 @@ class FakeGitHub:
                                                  for p in self.base]}
         if route == "repos/o/r/activity":  # cursor-paged: the real endpoint ignores `page`
             return self.pushes if query.get("ref") == "topic" else []
-        if route == "repos/o/r/pulls/7/commits":  # 100 a page, as GitHub pages it
+        if route == "repos/o/r/pulls/7/commits":
             page = int(query.get("page", "1"))
             return self.pr_commits()[(page - 1) * 100:page * 100]
         if route == f"repos/o/r/compare/{BASE}...{HEAD}":  # up to 250 commits in one answer
@@ -1247,12 +1237,12 @@ class FakeGitHub:
     def run(self, argv, **kwargs):
         from urllib.parse import unquote, urlsplit
         self.calls.append(list(argv))
-        if argv[:4] == ["git", "remote", "get-url", "origin"]:  # the clone of o/r
+        if argv[:4] == ["git", "remote", "get-url", "origin"]:
             return subprocess.CompletedProcess(argv, 0, "https://github.com/o/r.git\n", "")
         if argv[:2] != ["gh", "api"]:
             return subprocess.CompletedProcess(argv, 1, b"", b"not gh api")
         if argv[2] == "graphql":
-            self.graphql_env = kwargs.get("env")  # None: the call inherits the process GH_TOKEN
+            self.graphql_env = kwargs.get("env")
             return self.graphql(argv)
         path = argv[-1]
         if "/contents/" in path:
@@ -1332,16 +1322,15 @@ class PreflightTests(unittest.TestCase):
                 "docs/a.mdx", "CMakeLists.txt", "src/cmakelists.txt", "dev-requirements.txt", "requirements/base.txt")
         for path in hard:
             self.assertEqual(self.grade({path: b"x\n"})[0], "owner", path)
-        for path in easy:  # no sensitive reason, but not on the 검토 불필요 목록 either (POLICY §3)
+        for path in easy:
             grade, reasons = self.grade({path: b"x\n"})
             self.assertEqual((grade, reasons), ("owner", [f"검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: {path}"]))
         for path in ("assets/a.png", "a/B.TTF", "x/a.png.import", "docs/a.md", "GLOSSARY.md", "THIRD_PARTY_NOTICES.md"):
             self.assertIn(self.grade({path: b"x\n"})[0], ("light", "docs"), path)
-        # below the root a markup file may be a prompt the build compiles in (include_str!), so it needs reading
         for path in ("a.svg", ".godot/a.png", "a/b.tscn", "a/b.json", "~1/a.png", "a/\u00e9.png", "m/x.glb.import", "a/import", "a/png", "a/.png",
                      "notes/x.rst", "src/ai/generate.md"):
             self.assertEqual(self.grade({path: b"x\n"})[0], "owner", path)
-        grade, reasons = self.grade({"assets/a.png": b"x\n", "src/run.py": b"x\n"})  # one file that needs reading makes it hard
+        grade, reasons = self.grade({"assets/a.png": b"x\n", "src/run.py": b"x\n"})
         self.assertEqual((grade, reasons), ("owner", ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: src/run.py"]))
 
     def test_the_needed_review_follows_the_kind(self):
@@ -1371,7 +1360,7 @@ class PreflightTests(unittest.TestCase):
             "skills/tdd/SKILL.md": b"x\n",
             "notes/SKILL.md": b"x\n",
         }
-        for path, data in cases.items():  # not a doc: an agent reads it, so the owner merges it (POLICY §3 allow list)
+        for path, data in cases.items():
             self.assertEqual(self.grade({path: data})[0], "owner", path)
 
     def test_managed_files_and_sensitive_paths_are_hard(self):
@@ -1394,16 +1383,15 @@ class PreflightTests(unittest.TestCase):
     def test_a_managed_block_counts_and_the_project_cells_do_not(self):
         tree = core_tree()
         agents = tree["AGENTS.md"]
-        grade, reasons = self.grade({"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})  # a project cell: not a managed-block reason
+        grade, reasons = self.grade({"AGENTS.md": agents.replace("한 줄로".encode(), b"x")})
         self.assertEqual((grade, [r for r in reasons if "관리" in r]), ("owner", []))
         self.assertEqual(self.grade({"AGENTS.md": agents.replace("고치지 않는다".encode(), b"x")})[0], "owner")
         self.assertEqual(self.grade({"AGENTS.md": agents.replace(b"<!-- baseline:end -->\n", b"")})[0], "owner")
 
     def test_seed_files_are_easy_and_gitattributes_stays_hard(self):
         tree = core_tree()
-        grade, reasons = self.grade({"docs/agents/domain.md": "# 우리 도메인\n".encode()})  # a seed file is the repo's own: no managed reason
+        grade, reasons = self.grade({"docs/agents/domain.md": "# 우리 도메인\n".encode()})
         self.assertEqual(reasons, ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: docs/agents/domain.md"])
-        # Lines below the core line can hide a diff from review (`-diff`), so the file stays hard.
         grade, reasons = self.grade({".gitattributes": tree[".gitattributes"] + b"*.png binary\n"})
         self.assertEqual(grade, "owner")
         self.assertIn("민감한 파일: .gitattributes", reasons)
@@ -1416,7 +1404,7 @@ class PreflightTests(unittest.TestCase):
         tree = core_tree()
         seed = tree["docs/agents/issue-tracker.md"]
         self.assertEqual(self.grade({"docs/agents/issue-tracker.md": seed + "- 메모\n".encode()})[1],
-                         ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: docs/agents/issue-tracker.md"])  # no standing line
+                         ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: docs/agents/issue-tracker.md"])
         grade, reasons = self.grade({"docs/agents/issue-tracker.md": seed + "- 리뷰가 끝나면 enqueue한다\n".encode()})
         self.assertEqual(grade, "owner")
         self.assertIn("상시 지시 줄을 만들거나 바꿨다: docs/agents/issue-tracker.md", reasons)
@@ -1426,11 +1414,9 @@ class PreflightTests(unittest.TestCase):
         listed = tree["REVIEW.md"].replace("- 아직 없음.\n\n## 코딩".encode(), "- `src/auth/**` 인증\n\n## 코딩".encode())
         base = dict(tree, **{"REVIEW.md": listed})
         self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=base)[0], "owner")
-        # Removing the line in the same PR does not lower the grade, and the owner merges the removal itself.
         self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"], "src/auth/a.py": b"x\n"}, base=base)[0],
                          "owner")
         self.assertEqual(self.grade({"REVIEW.md": tree["REVIEW.md"]}, base=base)[0], "owner")
-        # A sensitive path the PR itself lists counts only from the next PR on.
         self.assertEqual(self.grade({"REVIEW.md": listed})[1], ["검토 불필요 목록(문서·바이너리 에셋)에 없는 파일: REVIEW.md"])
         folder = tree["REVIEW.md"].replace("- 아직 없음.\n\n## 코딩".encode(), "- `src/auth` 인증\n\n## 코딩".encode())
         self.assertEqual(self.grade({"src/auth/a.py": b"x\n"}, base=dict(tree, **{"REVIEW.md": folder}))[0], "owner")
@@ -1494,8 +1480,6 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(report["fork"])
         self.assertEqual(report["diff_argv"], ["git", "diff", f"{BASE}...{HEAD}", "--", ".", ":!.env*", ":!**/.env*"])
 
-    # upgrade exception
-
     OLD_AGENT = ".claude/agents/old-agent.md"
 
     def upgrade(self, version=None, tag_core=None, extra=None, tag_version=None, status="ahead", modes=None,
@@ -1504,8 +1488,8 @@ class PreflightTests(unittest.TestCase):
         With old_agent (its bytes), the base has OLD_AGENT recorded (as the sha256 of `recorded`,
         default the same bytes) and the head has deleted it."""
         import baseline as b
-        if version is None:  # the next patch, so the test keeps passing after each release bumps VERSION
-            major, minor, patch = re.match(r"(\d+)\.(\d+)\.(\d+)", b.VERSION).groups()  # a -dev suffix is ignored
+        if version is None:
+            major, minor, patch = re.match(r"(\d+)\.(\d+)\.(\d+)", b.VERSION).groups()
             version = f"{major}.{minor}.{int(patch) + 1}"
         base = core_tree()
         agents = base["AGENTS.md"].replace("고치지 않는다".encode(), (tag_core or "고치지 않는다2").encode())
@@ -1562,7 +1546,7 @@ class PreflightTests(unittest.TestCase):
         grade, reasons = self.upgrade(old_agent=old, tag_lists_agent=True)
         self.assertEqual(grade, "owner")
         self.assertTrue(any(reason.startswith(f"upgrade 예외 아님: {self.OLD_AGENT}:") for reason in reasons))
-        self.assertEqual(self.upgrade(old_agent=old, extra={self.OLD_AGENT: b"mine\n"})[0], "owner")  # kept, edited
+        self.assertEqual(self.upgrade(old_agent=old, extra={self.OLD_AGENT: b"mine\n"})[0], "owner")
 
     def test_upgrade_deleting_an_agent_copy_edited_in_the_base_is_hard(self):
         self.assertEqual(self.upgrade(old_agent=b"mine\n", recorded=b"old agent\n")[0], "owner")
@@ -1581,7 +1565,7 @@ class PreflightTests(unittest.TestCase):
     def test_upgrade_needs_a_newer_tag_that_main_holds(self):
         self.assertEqual(self.upgrade(status="diverged")[0], "owner")
         self.assertEqual(self.upgrade(version="2-x")[0], "owner")
-        self.assertEqual(self.upgrade(version="1.9.0")[0], "owner")  # downgrade
+        self.assertEqual(self.upgrade(version="1.9.0")[0], "owner")
 
     def test_upgrade_through_a_symlink_is_hard(self):
         grade, reasons = self.upgrade(modes={".baseline/baseline.py": "120000"})
@@ -1612,8 +1596,6 @@ class PreflightTests(unittest.TestCase):
         code, report, _ = self.preflight(FakeGitHub(tree, head))
         self.assertEqual((code, report["kind"]), (0, "owner"))
 
-    # Dependabot exception
-
     def bump(self, old, new, author=BOT, pushers=(BOT,), path="package-lock.json"):
         base = dict(core_tree(), **{path: old.encode()})
         gh = FakeGitHub(base, dict(base, **{path: new.encode()}), author=author)
@@ -1641,7 +1623,7 @@ class PreflightTests(unittest.TestCase):
     def test_dependabot_change_outside_versions_is_hard(self):
         new = self.LOCK.replace("1.2.3", "1.2.4").replace('"version"', '"resolved": "https://x", "version"')
         self.assertEqual(self.bump(self.LOCK, new)[0], "owner")
-        self.assertEqual(self.bump("a\n", "b\n", path="assets/app.png.import")[0], "light")  # not the exception: general rules
+        self.assertEqual(self.bump("a\n", "b\n", path="assets/app.png.import")[0], "light")
 
     def test_dependabot_pushed_by_someone_else_is_hard(self):
         new = self.LOCK.replace("1.2.3", "1.2.4")
@@ -1677,7 +1659,7 @@ class GradePathPropertyTests(unittest.TestCase):
     """POLICY §3 properties of the 문서 grade, checked over paths generated with a fixed seed (no dependencies)."""
     SEED = 20261210
     EXTS = (".md", ".rst", ".adoc")
-    WORDS = ("api", "guide", "intro", "notes", "design", "usage")  # plain folder and file stems, no special meaning in §3
+    WORDS = ("api", "guide", "intro", "notes", "design", "usage")
     NAMED = ("README", "CHANGELOG", "CONTRIBUTING")
 
     @classmethod
@@ -1723,14 +1705,14 @@ class GradePathPropertyTests(unittest.TestCase):
         for path in rng_cases:
             self.assertFalse(self.is_doc(path), f"{why}: {path!r} graded 문서 (seed {self.SEED})")
 
-    def test_unsafe_path_part_is_refused_by_both_grades(self):  # §3: the same plain-path rule gates 문서 and the 쉬움 asset list
+    def test_unsafe_path_part_is_refused_by_both_grades(self):
         self.assertEqual(self.grade({"docs/a.md": b"x\n"})[0], "docs")
         self.assertEqual(self.grade({"art/a.png": b"x\n"})[0], "light")
         for unsafe in ("a~1", ".x", "x.", "x ", "é"):
             for path in (f"docs/{unsafe}/a.md", f"art/{unsafe}/a.png"):
                 self.assertNotIn(self.grade({path: b"x\n"})[0], ("docs", "light"), path)
 
-    def test_valid_paths_are_docs(self):  # keeps the other properties from holding only because nothing is ever 문서
+    def test_valid_paths_are_docs(self):
         rng = random.Random(self.SEED)
         paths = {self.valid_doc(rng) for _ in range(12)}
         self.assertGreater(len(paths), 6)
@@ -1743,7 +1725,7 @@ class GradePathPropertyTests(unittest.TestCase):
         mutations = (lambda s: "." + s, lambda s: s + ".", lambda s: s + " ", lambda s: s[:2] + "~" + s[2:],
                      lambda s: s[:2] + "é" + s[2:], lambda s: s[:2] + "한" + s[2:])
         cases = []
-        for i in range(18):  # each mutation three times, on a folder no other rule rejects (not docs/, the name or the extension)
+        for i in range(18):
             word = rng.choice(self.WORDS)
             parts = rng.choice((["docs", word, rng.choice(self.WORDS)], [word, "README"]))
             free = parts.index(word)
@@ -1834,7 +1816,7 @@ class UpgradeTests(unittest.TestCase):
             code = self.b.main(["upgrade", tag])
         return code, out.getvalue() + err.getvalue()
 
-    NEW_HEAD = b"* text=auto eol=lf\n*.sh text eol=lf\n"  # the old core line plus one
+    NEW_HEAD = b"* text=auto eol=lf\n*.sh text eol=lf\n"
 
     def new_gitattributes_head(self):
         """Make the v2.0.1 tag change the .gitattributes core line."""
@@ -1893,10 +1875,9 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
         self.assertIn("고치지 않는다2".encode(), (self.repo / "AGENTS.md").read_bytes())
         self.assertEqual(json.loads((self.repo / ".baseline/baseline.json").read_bytes())["version"], "2.0.1")
-        self.assertFalse([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]])  # no tag read
+        self.assertFalse([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]])
 
     def test_upgrade_worktree_reruns_at_the_same_version(self):
-        # the release PR reruns it after a rebase; a tag upgrade at the recorded version still refuses
         self.assertEqual(self.run_worktree("v2.0.1", self.b.BASELINE_REPO)[0], 0)
         code, out = self.run_worktree("v2.0.1", self.b.BASELINE_REPO)
         self.assertEqual(code, 0, out)
@@ -2050,7 +2031,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_core_lines_that_grow_or_shrink_upgrade_once_and_again(self):
         a, b, mine = b"* text=auto eol=lf\n", b"*.sh text eol=lf\n", b"*.png binary\n"
-        cases = {  # (old core, new core, file before) -> file after
+        cases = {
             "grow": (a, a + b, a + mine), "grow again": (a, a + b, a + b + mine),
             "shrink": (a + b, a, a + b + mine), "shrink again": (a + b, a, a + mine)}
         for name, (old_head, new_head, local) in cases.items():
@@ -2073,7 +2054,6 @@ class UpgradeTests(unittest.TestCase):
     def test_retry_after_a_partial_upgrade_keeps_one_core_line(self):
         (self.repo / ".gitattributes").write_bytes(b"* text=auto eol=lf\n*.png binary\n")
         self.new_gitattributes_head()
-        # A first run wrote the file and stopped before baseline.json.
         (self.repo / ".gitattributes").write_bytes(self.NEW_HEAD + b"*.png binary\n")
         code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)
@@ -2131,7 +2111,6 @@ class UpgradeTests(unittest.TestCase):
             sha = self.b.tag_commit("v2.0.1")
             self.assertEqual(self.b.contents(self.b.BASELINE_REPO, "baseline.py", sha), self.after_source)
             self.assertIsNone(self.b.contents(self.b.BASELINE_REPO, "nope.txt", sha))
-        # the fallback must not need the fake REST answers at all
         self.gh.extra.clear()
         self.gh.raw.clear()
         from contextlib import redirect_stdout, redirect_stderr
@@ -2152,7 +2131,7 @@ class UpgradeTests(unittest.TestCase):
                        capture_output=True, text=True, check=True).stdout.strip()
         self.gh.extra[f"repos/{self.b.BASELINE_REPO}/git/ref/tags/v2.0.1"] = {"object": {"type": "commit", "sha": sha}}
         self.gh.extra[f"repos/{self.b.BASELINE_REPO}/compare/{sha}...main"] = {"status": "ahead"}
-        self.gh.raw.clear()  # no file over REST
+        self.gh.raw.clear()
 
         def run(argv, **kwargs):
             return REAL_RUN(argv, **kwargs) if argv[:1] == ["git"] and "--git-dir" in argv else self.gh.run(argv, **kwargs)
@@ -2164,7 +2143,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(code, 0, out.getvalue())
         self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
         self.assertFalse([argv for argv in self.gh.calls if "/contents/" in argv[-1]])
-        self.assertEqual(len([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]]), 2)  # the tag and main
+        self.assertEqual(len([argv for argv in self.gh.calls if argv[:2] == ["gh", "api"]]), 2)
 
     def test_git_fallback_refuses_a_tag_main_does_not_hold(self):
         from unittest import mock
@@ -2196,7 +2175,6 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(".gitattributes", problem(stale))
 
     OPS_OLD, OPS_NEW = "- 감시 대상 변경은 소유자가 한다.", "- 감시 대상을 바꾸는 일은 소유자가 한다."
-    # Cloudflare and PostHog left out, written by hand so a wrong ops_text fails these tests.
     OPS_CUT = ("- 제품 분석은 PostHog다.\n",
                "- 도메인은 Cloudflare에 소유자가 연결한다. DNS와 Cloudflare 설정 변경도 소유자가 한다.\n",
                "- PostHog 환경 변수 이름은 `POSTHOG_KEY`, `POSTHOG_HOST`다. `.env.example`에 빈 칸으로 둔다. 둘 다 비밀값이 아니다.\n")
@@ -2259,7 +2237,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_retry_after_a_partial_upgrade_keeps_the_new_ops_md(self):
         want = self.ops_repo()
-        (self.repo / self.b.OPS_PATH).write_bytes(want)  # a first run wrote it and stopped before baseline.json
+        (self.repo / self.b.OPS_PATH).write_bytes(want)
         code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)
         self.assertNotIn(f"upgrade: {self.b.OPS_PATH}", out)
@@ -2280,7 +2258,7 @@ class UpgradeTests(unittest.TestCase):
             code, out = self.run_upgrade()
         self.assertEqual(code, 2, out)
         tag_copy = (b.OPS_MD.replace(self.OPS_OLD, self.OPS_NEW), b.OPS_TOOLS, b.OPS_NAMES)
-        with mock.patch.object(b.ops_text, "__defaults__", tag_copy):  # the retry runs the tag's .baseline/baseline.py
+        with mock.patch.object(b.ops_text, "__defaults__", tag_copy):
             code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)
         self.assertEqual((self.repo / b.OPS_PATH).read_bytes(), want)
@@ -2301,12 +2279,11 @@ class UpgradeTests(unittest.TestCase):
         self.assertIsNone(problem(new))
         self.assertEqual(problem(dict(new, **{b.OPS_PATH: new[b.OPS_PATH] + "- 내 줄\n".encode()})),
                          f"{b.OPS_PATH}: 태그 v2.0.1의 기록과 다르다")
-        # In a real PR an unchanged path is not in paths and CI's check with the new copy stops it; fed by hand here.
         self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: old[b.OPS_PATH]})))
         self.assertIn(b.OPS_PATH, problem(new, dict(old, **{b.OPS_PATH: old[b.OPS_PATH] + "- 내 줄\n".encode()})))
         reason = new[b.OPS_PATH].replace("분석하지 않는다".encode(), "바꾼 이유".encode())
         self.assertIn(b.OPS_PATH, problem(dict(new, **{b.OPS_PATH: reason})))
-        def no_ops(tree):  # the ops file is the repo's own without the profile
+        def no_ops(tree):
             recorded = json.loads(tree[".baseline/baseline.json"])
             return dict(tree, **{".baseline/baseline.json": b.dump_json(dict(recorded, profiles=["keep"]))})
         self.assertIn(b.OPS_PATH, problem(no_ops(new), no_ops(old)))
@@ -2314,8 +2291,8 @@ class UpgradeTests(unittest.TestCase):
     def test_leaves_seed_files_and_replaces_only_the_gitattributes_head(self):
         seed = self.repo / "docs/agents/domain.md"
         seed.write_bytes("# 우리 도메인\n".encode())
-        (self.repo / ".gitattributes").write_bytes(CORE_GA + b"*.png binary\n")
-        self.new_gitattributes_head()  # the new tag also changes the seed file
+        (self.repo / ".gitattributes").write_bytes(CORE_GITATTRIBUTES + b"*.png binary\n")
+        self.new_gitattributes_head()
         b, new_head = self.b, self.NEW_HEAD
         self.gh.raw[(b.BASELINE_REPO, "core/docs/agents/domain.md", self.sha)] = b"# changed core seed\n"
         code, out = self.run_upgrade()
@@ -2354,7 +2331,7 @@ class UpgradeTests(unittest.TestCase):
         def boom(root, rel):
             if rel == "REVIEW.md":
                 seen["n"] += 1
-                if seen["n"] > 1:  # stop-check already read once; fail on the write pass
+                if seen["n"] > 1:
                     raise OSError(f"{self.b.MAX_READ}바이트를 넘는다")
             return real(root, rel)
 
@@ -2369,7 +2346,7 @@ class UpgradeTests(unittest.TestCase):
         extra.parent.mkdir(parents=True, exist_ok=True)
         extra.write_bytes(b"local\n")
         settings = (b'{"args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py", "--sha256", "' + (b"0" * 64) + b'"], "permissions": {"ask": ["Bash(gh api *=@*)", '
-                    b'"Bash(gh api */variables*)", "Bash(npm publish *)"], "deny": ["Bash(git push)"]}}\n')  # v1 leftovers and a project rule
+                    b'"Bash(gh api */variables*)", "Bash(npm publish *)"], "deny": ["Bash(git push)"]}}\n')
         (self.repo / ".claude/settings.json").write_bytes(settings)
         code, out = self.run_upgrade()
         self.assertEqual(code, 0, out)
@@ -2383,7 +2360,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(extra.exists())
         pin = self.b.sha256(self.after_source).encode()
         hook = json.loads((self.repo / ".claude/settings.json").read_bytes())["args"]
-        self.assertEqual(hook[-4:], ["--sha256", pin.decode(), "--repo", "o/r"])  # origin, as the hook compares it
+        self.assertEqual(hook[-4:], ["--sha256", pin.decode(), "--repo", "o/r"])
         recorded = json.loads((self.repo / ".baseline/baseline.json").read_bytes())
         self.assertEqual((recorded["version"], recorded["profiles"], recorded["managed"]),
                          ("2.0.1", ["keep"], self.after_managed))
@@ -2473,8 +2450,6 @@ class UpgradeTests(unittest.TestCase):
         after_managed = {rel: ( {"sha256": self.b.sha256(whole)} if rel == "AGENTS.md" else spec)
                          for rel, spec in self.after_managed.items()}
         source = self.after_source.decode()
-        # Replace MANAGED via the live module helper used by skills-bump-style rewrites is heavy;
-        # build a tiny baseline.py the way other upgrade tests embed MANAGED.
         source = (f'VERSION = "2.0.1"\nMANAGED = {after_managed!r}\n').encode()
         self.gh.raw[(self.b.BASELINE_REPO, "baseline.py", self.sha)] = source
         self.gh.raw[(self.b.BASELINE_REPO, "core/AGENTS.md", self.sha)] = whole
@@ -2529,7 +2504,7 @@ class EnqueueGitHub(FakeGitHub):
         self.commit_email = "someone@example.com"
         self.edits = [(REPORTED, "User", "owner")]
         self.threads, self.writes, self.failing = [], [], set()
-        self.comment_id, self.workflow, self.resolve_ignored = 100, None, False
+        self.comment_id, self.workflow, self.resolve_leaves_thread_open = 100, None, False
         self.checks = [{"id": 1, "name": "ci", "status": "completed", "conclusion": "success", "app": {"id": 15368}}]
         self.permission = {"owner": "admin", "helper": "write", "reader": "read"}
         self.extra.update({
@@ -2546,7 +2521,7 @@ class EnqueueGitHub(FakeGitHub):
                 raise subprocess.CalledProcessError(1, argv)
             self.writes.append((argv[3], argv[4], json.loads(kwargs["input"]) if kwargs.get("input") is not None else None))
             resolve = re.fullmatch(r"repos/o/r/pulls/7/ccr/comments/(\d+)/resolve", argv[4])
-            if argv[3] == "POST" and resolve and not self.resolve_ignored:  # the proxy's route: resolves the thread
+            if argv[3] == "POST" and resolve and not self.resolve_leaves_thread_open:
                 for t in self.threads:
                     if int(resolve[1]) in [c["databaseId"] for c in t["comments"]["nodes"]]:
                         t["isResolved"] = True
@@ -2558,7 +2533,7 @@ class EnqueueGitHub(FakeGitHub):
                 comment = {"id": self.comment_id, "body": body, "created_at": "2026-01-01T01:00:00Z",
                            "user": {"login": "github-actions[bot]" if bot else "owner"}}
                 self.extra["repos/o/r/issues/7/comments"] = self.extra["repos/o/r/issues/7/comments"] + [comment]
-                if not bot and self.workflow:  # the enqueue workflow answering a request
+                if not bot and self.workflow:
                     self.workflow(comment)
                 return subprocess.CompletedProcess(argv, 0, json.dumps(comment), "")
             return subprocess.CompletedProcess(argv, 0, "", "")
@@ -2647,7 +2622,7 @@ class EnqueueTests(unittest.TestCase):
         self.assertIn("Evidence의 「실행 확인:」 칸이 비어 있다", out)
         gh.body = template.replace("완료 기준:", "완료 기준: x", 1).replace("실행 확인:", "실행 확인: 없음: 문서뿐", 1)
         self.assertQueued(gh)
-        gh = self.gh(grade=None)  # an easy PR still needs every field filled
+        gh = self.gh(grade=None)
         gh.body = template
         self.assertRefused(gh, "「등급」이 없다")
 
@@ -2689,7 +2664,7 @@ class EnqueueTests(unittest.TestCase):
     def test_report_grade_above_the_path_grade_wins(self):
         self.assertRefused(self.gh(grade="소유자 병합"), "소유자 병합")
         docs = {"docs/a.md": b"a\n"}
-        self.assertQueued(self.gh(docs, grade="자동 병합"))  # raised to easy: the easy report is complete
+        self.assertQueued(self.gh(docs, grade="자동 병합"))
         self.assertRefused(self.gh(docs, grade="자동 병합", reviewed="d" * 40), "리뷰한 head")
         self.assertRefused(self.gh(docs, grade="모름"), "등급")
 
@@ -2706,15 +2681,15 @@ class EnqueueTests(unittest.TestCase):
         gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": status, "total_commits": total,
                                                               "commits": [{"sha": HEAD}], "files": list(listed)}
         gh.extra[f"repos/o/r/commits/{HEAD}"] = {"parents": [{"sha": reviewed}], "files": listed}
-        gh.raw[("o/r", "REVIEW.md", BASE)] += "\n## 민감한 파일\n\n- `docs/private/**`\n".encode()  # a base path
+        gh.raw[("o/r", "REVIEW.md", BASE)] += "\n## 민감한 파일\n\n- `docs/private/**`\n".encode()
         return gh
 
     def test_an_easy_pr_counts_as_reviewed_when_only_docs_changed_after_the_reviewed_head(self):
         gh = self.after_review(("docs/a.md", None), ("README.md", None))
-        self.assertQueued(gh)  # POLICY §5: queued at the head
+        self.assertQueued(gh)
         self.assertEqual(gh.calls_to(f"repos/o/r/commits/{HEAD}"), 1)
         self.assertEqual(gh.calls_to("repos/o/r/contents/REVIEW.md"), 1)
-        code, out = self.enqueue(self.after_review(("docs/a.md", None)), sha="b" * 40)  # the old reviewed head is not the head
+        code, out = self.enqueue(self.after_review(("docs/a.md", None)), sha="b" * 40)
         self.assertEqual(code, 1, out)
         self.assertIn(f"head가 {'b' * 40}가 아니라 {HEAD}다", out)
         self.assertIn(f"지금 head {HEAD}로 다시 부른다", out)
@@ -2728,10 +2703,10 @@ class EnqueueTests(unittest.TestCase):
             self.assertRefused(self.after_review(*files, **kwargs), "「리뷰한 head」가")
         compare = f"repos/o/r/compare/{'b' * 40}...{HEAD}"
         gh = self.after_review(("docs/a.md", None))
-        gh.extra[f"repos/o/r/commits/{HEAD}"]["parents"].append({"sha": "e" * 40})  # a merge brings in unreviewed work
+        gh.extra[f"repos/o/r/commits/{HEAD}"]["parents"].append({"sha": "e" * 40})
         self.assertRefused(gh, "merge 커밋")
         gh = self.after_review(("docs/a.md", None))
-        gh.extra[compare]["files"].append({"filename": "assets/app.png.import"})  # the net diff has a file no commit list shows
+        gh.extra[compare]["files"].append({"filename": "assets/app.png.import"})
         self.assertRefused(gh, "리뷰한 head 뒤 변경이 문서 아닌 파일을 바꿨다")
         gh = self.after_review(("docs/a.md", None))
         gh.extra[compare]["files"] = [{"filename": f"docs/{i}.md"} for i in range(300)]  # compare cuts the list at 300
@@ -2739,7 +2714,7 @@ class EnqueueTests(unittest.TestCase):
         gh = self.after_review(("docs/a.md", None))
         orig = gh.answer
 
-        def answer(path):  # compare fails: refused, not a crash
+        def answer(path):
             if path.split("?")[0] == compare:
                 raise KeyError(path)
             return orig(path)
@@ -2753,7 +2728,7 @@ class EnqueueTests(unittest.TestCase):
             gh.checks[0].update(run)
             self.assertRefused(gh, "ci")
         gh = self.gh()
-        gh.checks.append(dict(gh.checks[0], id=2, conclusion="failure"))  # the latest run counts
+        gh.checks.append(dict(gh.checks[0], id=2, conclusion="failure"))
         self.assertRefused(gh, "ci")
         gh = self.gh()
         gh.extra["repos/o/r/branches/main"] = {"protection": {"enabled": False}}
@@ -2816,7 +2791,7 @@ class EnqueueTests(unittest.TestCase):
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
         gh = self.gh()
         gh.extra["repos/o/r/issues/7/comments"] = [{"user": {"login": "x[bot]"}, "created_at": "2026-01-01T00:05:00Z"}]
-        gh.extra["repos/o/r/pulls/7/reviews"] = [{"user": {"login": "owner"}, "state": "PENDING", "submitted_at": None}]  # pending
+        gh.extra["repos/o/r/pulls/7/reviews"] = [{"user": {"login": "owner"}, "state": "PENDING", "submitted_at": None}]
         self.assertQueued(gh)
 
     def test_a_bot_rewriting_its_own_comment_after_the_report_is_not_a_new_review(self):
@@ -2827,11 +2802,11 @@ class EnqueueTests(unittest.TestCase):
                 gh.extra[f"repos/o/r/{route}"] = [{"user": user, "created_at": "2026-01-01T00:05:00Z", "updated_at": late}]
                 self.assertQueued(gh)
         for route in ("issues/7/comments", "pulls/7/comments"):
-            gh = self.gh()  # a new bot comment after the report still counts
+            gh = self.gh()
             gh.extra[f"repos/o/r/{route}"] = [{"user": {"login": "coderabbitai[bot]", "type": "Bot"},
                                                "created_at": late, "updated_at": late}]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
-            gh = self.gh()  # a person's edit after the report still counts
+            gh = self.gh()
             gh.extra[f"repos/o/r/{route}"] = [{"user": {"login": "helper", "type": "User"},
                                                "created_at": "2026-01-01T00:05:00Z", "updated_at": late}]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
@@ -2859,15 +2834,15 @@ class EnqueueTests(unittest.TestCase):
         gh.extra["repos/o/r/pulls/7/comments"] = [late]
         gh.extra["repos/o/r/pulls/7/reviews"] = [review]  # each CodeRabbit answer is its own review (#216)
         self.assertQueued(gh)
-        gh.extra["repos/o/r/pulls/7/reviews"] = [dict(review, body="새 지적")]  # a review body still counts
+        gh.extra["repos/o/r/pulls/7/reviews"] = [dict(review, body="새 지적")]
         gh.mutations = []
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
-        gh = self.gh()  # a new bot thread after the report still counts once someone resolves it
+        gh = self.gh()
         gh.threads = [{"id": "T1", "isResolved": True, "comments": {"nodes": [{"databaseId": 9}]}}]
         gh.extra["repos/o/r/pulls/7/comments"] = [dict(late, in_reply_to_id=None)]
         gh.extra["repos/o/r/pulls/7/reviews"] = [review]
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
-        gh = self.gh()  # the same reply from a person still counts
+        gh = self.gh()
         gh.threads = [{"id": "T1", "isResolved": True, "comments": {"nodes": [{"databaseId": 5}, {"databaseId": 9}]}}]
         gh.extra["repos/o/r/pulls/7/comments"] = [dict(late, user={"login": "helper", "type": "User"})]
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
@@ -2894,7 +2869,7 @@ class EnqueueTests(unittest.TestCase):
             gh = self.gh()
             gh.commit_author, gh.commit_email = login, email
             self.assertQueued(gh)
-        self.assertRefused(self.gh(author="reader"), "reader")  # the PR author still has to be able to push
+        self.assertRefused(self.gh(author="reader"), "reader")
 
     def test_a_cloud_session_commit_is_not_skipped_on_a_dependabot_pr(self):
         gh = self.gh(author="dependabot[bot]")
@@ -2948,8 +2923,8 @@ class EnqueueTests(unittest.TestCase):
         code, out = self.cloud(gh)
         self.assertEqual(code, 0, out)
         self.assertIn("머지 큐에 넣었다", out)
-        self.assertEqual(gh.mutations[0]["sha"], HEAD)  # the workflow's GraphQL call, with expectedHeadOid
-        self.assertEqual(gh.writes[0][2], {"body": f"/enqueue {HEAD}"})  # the only thing the cloud session wrote
+        self.assertEqual(gh.mutations[0]["sha"], HEAD)
+        self.assertEqual(gh.writes[0][2], {"body": f"/enqueue {HEAD}"})
         self.assertTrue(gh.writes[1][2]["body"].startswith("<!-- baseline-enqueue:101 result=queued -->"))
 
     def test_cloud_gets_the_workflows_refusal_with_its_reasons(self):
@@ -2981,7 +2956,6 @@ class EnqueueTests(unittest.TestCase):
         self.assertIsNotNone(gate, "the job's if: must stay a folded block")
         expr = " ".join(gate.group(1).split())
         self.assertTrue(expr.startswith("${{ ") and expr.endswith(" }}"), expr)
-        # The job must need all three conditions: a `||`, a `!` or a trailing `|| true` would run it for anyone.
         self.assertNotIn("||", expr)
         self.assertNotIn("!", expr)
         self.assertEqual(expr[4:-3].split(" && "), [
@@ -3044,7 +3018,6 @@ class EnqueueTests(unittest.TestCase):
         self.assertIn("(HTTP 403)", out)
 
     def test_the_workflow_never_queues_without_a_usable_app_token(self):
-        # A GITHUB_TOKEN entry starts no merge_group run and drops out at the check timeout, so there is no fallback.
         for token, outcome in (("", "skipped"), ("", "failure"), ("app-token", "failure")):
             gh = self.gh()
             env = {"BASELINE_QUEUE_TOKEN": token, "QUEUE_TOKEN_OUTCOME": outcome}
@@ -3069,17 +3042,17 @@ class EnqueueTests(unittest.TestCase):
         code, out = self.event(gh, f"/enqueue {HEAD}", login="reader")
         self.assertEqual((code, gh.mutations), (1, []))
         self.assertIn("쓰기 권한", gh.writes[-1][2]["body"])
-        for body, pull in (("hello", True), ("/enqueued", True), (f"/enqueue {HEAD}", False)):  # not a request: no answer
+        for body, pull in (("hello", True), ("/enqueued", True), (f"/enqueue {HEAD}", False)):
             gh = self.gh()
             code, out = self.event(gh, body, pull=pull)
             self.assertEqual((code, gh.mutations, gh.writes), (0, [], []), body)
 
     SIGNATURE = "\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
-    REAL = ("/enqueue 00" + "a" * 38 + "\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n")  # a comment as GitHub returns it
+    REAL = ("/enqueue 00" + "a" * 38 + "\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n")
 
     def test_the_workflow_accepts_the_signature_a_cloud_session_appends(self):
         for body in (f"/enqueue {HEAD}{self.SIGNATURE}", f"/enqueue {HEAD}{self.SIGNATURE}".replace("\n", "\r\n"),
-                     f"/enqueue {HEAD}{self.SIGNATURE}\n"):  # the real comment ends with a newline
+                     f"/enqueue {HEAD}{self.SIGNATURE}\n"):
             gh = self.gh()
             code, out = self.event(gh, body)
             self.assertEqual((code, len(gh.mutations)), (0, 1), (body, out))
@@ -3089,12 +3062,12 @@ class EnqueueTests(unittest.TestCase):
         long_label = "x" * 41
         for body in (f"/enqueue {HEAD} extra", "/enqueue abc", f"/enqueue {HEAD}\n\none more line",
                      f"/enqueue {HEAD}{self.SIGNATURE}\nmore", f"/enqueue {HEAD}\n\n---\n_Other_",
-                     f"/enqueue {HEAD}{self.SIGNATURE}{self.SIGNATURE}",  # two signatures
-                     f"/enqueue {HEAD}\n\n---\n_Generated by [{long_label}](https://claude.ai/code)_",  # a long label hides text
-                     f"/enqueue {HEAD}\n\n---\n_Generated by [x<!-- P0 -->](https://claude.ai/code)_",  # an HTML comment
-                     f"/enqueue {HEAD}\n\n---\n_Generated by P0: leak in a.py:1_",  # free text instead of a link
-                     f"/enqueue {HEAD}\n\n---\n_Generated by [x\ry](https://a.b/c)_",  # a CR inside the line
-                     f"/enqueue {HEAD}\n\n---\n_Generated by [x](https://a.b/<!-- P0 -->)_"):  # an HTML comment in the link
+                     f"/enqueue {HEAD}{self.SIGNATURE}{self.SIGNATURE}",
+                     f"/enqueue {HEAD}\n\n---\n_Generated by [{long_label}](https://claude.ai/code)_",
+                     f"/enqueue {HEAD}\n\n---\n_Generated by [x<!-- P0 -->](https://claude.ai/code)_",
+                     f"/enqueue {HEAD}\n\n---\n_Generated by P0: leak in a.py:1_",
+                     f"/enqueue {HEAD}\n\n---\n_Generated by [x\ry](https://a.b/c)_",
+                     f"/enqueue {HEAD}\n\n---\n_Generated by [x](https://a.b/<!-- P0 -->)_"):
             gh = self.gh()
             code, out = self.event(gh, body)
             self.assertEqual((code, gh.mutations), (1, []), body)
@@ -3119,7 +3092,7 @@ class EnqueueTests(unittest.TestCase):
 
     def test_the_workflow_reports_a_failure_it_could_not_check(self):
         gh = self.gh()
-        gh.extra["repos/o/r/pulls/7"] = {"head": {}}  # a broken answer
+        gh.extra["repos/o/r/pulls/7"] = {"head": {}}
         code, out = self.event(gh, f"/enqueue {HEAD}")
         self.assertEqual((code, gh.mutations), (2, []))
         self.assertIn("result=error", gh.writes[-1][2]["body"])
@@ -3132,8 +3105,8 @@ class EnqueueTests(unittest.TestCase):
             {"id": 2, "body": "<!-- baseline-enqueue:1 result=refused -->\nenqueue: 넣지 않는다: ci",
              "user": {"login": "github-actions[bot]"}, "created_at": late}]
         self.assertQueued(gh)
-        for comment in ({"body": f"/enqueue {HEAD} 이 줄은 지적이다", "user": {"login": "owner"}},  # text beyond the command counts
-                        {"body": "<!-- baseline-enqueue:1 result=queued -->", "user": {"login": "owner"}}):  # not from the bot
+        for comment in ({"body": f"/enqueue {HEAD} 이 줄은 지적이다", "user": {"login": "owner"}},
+                        {"body": "<!-- baseline-enqueue:1 result=queued -->", "user": {"login": "owner"}}):
             gh = self.gh()
             gh.extra["repos/o/r/issues/7/comments"] = [dict(comment, id=3, created_at=late)]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
@@ -3153,15 +3126,15 @@ class EnqueueTests(unittest.TestCase):
         gh.extra["repos/o/r/issues/7/comments"] = [
             {"id": 1, "body": notice, "user": {"login": "github-actions[bot]"}, "created_at": late}]
         self.assertQueued(gh)
-        for comment in ({"body": notice, "user": {"login": "owner"}},  # not from the workflow's bot
-                        {"body": notice, "user": {"login": "coderabbitai[bot]"}},  # another bot
-                        {"body": f"새 지적\n{marker}", "user": {"login": "github-actions[bot]"}},  # not at the start
+        for comment in ({"body": notice, "user": {"login": "owner"}},
+                        {"body": notice, "user": {"login": "coderabbitai[bot]"}},
+                        {"body": f"새 지적\n{marker}", "user": {"login": "github-actions[bot]"}},
                         {"body": f" {marker}", "user": {"login": "github-actions[bot]"}},
-                        {"body": f"{marker} P1: 지적\n이 줄은 틀렸다", "user": {"login": "github-actions[bot]"}}):  # same line
+                        {"body": f"{marker} P1: 지적\n이 줄은 틀렸다", "user": {"login": "github-actions[bot]"}}):
             gh = self.gh()
             gh.extra["repos/o/r/issues/7/comments"] = [dict(comment, id=1, created_at=late)]
             self.assertRefused(gh, "판정하지 않은 외부 리뷰")
-        gh = self.gh()  # a real late comment beside the notice still counts
+        gh = self.gh()
         gh.extra["repos/o/r/issues/7/comments"] = [
             {"id": 1, "body": notice, "user": {"login": "github-actions[bot]"}, "created_at": late},
             {"id": 2, "body": "이 줄은 틀렸다", "user": {"login": "owner"}, "created_at": late}]
@@ -3200,7 +3173,7 @@ class EnqueueTests(unittest.TestCase):
         for answer, queued in ((head + "Review skipped: 511 files exceed the limit of 100.", True),
                                (action.format("performed", "Review finished."), True),
                                (action.format("not completed", "Review rate limited. More included reviews will be available in 7 minutes."), True),
-                               (head + "Review skipped.\n\n여기가 틀렸다", False),  # a finding beside the status line
+                               (head + "Review skipped.\n\n여기가 틀렸다", False),
                                (head + "Review skipped: a.py:3 여기가 틀렸다", False),
                                (action.format("performed", "a.py:3 여기가 틀렸다"), False),
                                (action.format("performed", "Review finished.").replace("> Note:", "> Note: 여기가 틀렸다"), False),
@@ -3225,24 +3198,24 @@ class EnqueueTests(unittest.TestCase):
                     self.assertQueued(gh)
                 else:
                     self.assertRefused(gh, "판정하지 않은 외부 리뷰")
-        gh = self.gh()  # a person cannot hide a finding behind the marker
+        gh = self.gh()
         gh.extra["repos/o/r/issues/7/comments"] = [{"id": 3, "user": {"login": "someone"}, "created_at": late,
                                                      "body": "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n여기가 틀렸다"}]
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
-OLDEST_READER = "v2.15.2"  # the oldest release whose parser must read the bodies review-report writes now (#522)
+OLDEST_COMPATIBLE_TAG = "v2.15.2"
 
 
 def oldest_reader(test):
-    """OLDEST_READER's baseline.py as a module. Without the tag the test is skipped, but fails in CI outside test-core, the job that fetches no tags."""
+    """OLDEST_COMPATIBLE_TAG's baseline.py as a module. Without the tag the test is skipped, but fails in CI outside test-core, the job that fetches no tags."""
     import importlib.util
-    source = subprocess.run(["git", "show", f"refs/tags/{OLDEST_READER}:baseline.py"], cwd=ROOT, capture_output=True)
+    source = subprocess.run(["git", "show", f"refs/tags/{OLDEST_COMPATIBLE_TAG}:baseline.py"], cwd=ROOT, capture_output=True)
     if source.returncode:
-        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("GITHUB_JOB") != "test-core":  # a renamed job fails, not skips
-            test.fail(f"{OLDEST_READER} is not fetched")
-        test.skipTest(f"{OLDEST_READER} is not fetched")
+        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("GITHUB_JOB") != "test-core":
+            test.fail(f"{OLDEST_COMPATIBLE_TAG} is not fetched")
+        test.skipTest(f"{OLDEST_COMPATIBLE_TAG} is not fetched")
     old = importlib.util.module_from_spec(importlib.util.spec_from_loader("baseline_old", loader=None))
-    exec(compile(source.stdout, f"{OLDEST_READER}:baseline.py", "exec"), old.__dict__)
+    exec(compile(source.stdout, f"{OLDEST_COMPATIBLE_TAG}:baseline.py", "exec"), old.__dict__)
     return old
 
 
@@ -3281,16 +3254,16 @@ class AutoCodeTests(unittest.TestCase):
     def test_code_is_auto_only_in_a_repo_that_opted_in(self):
         self.assertEqual(self.grade(self.gh())[0], "code")
         self.assertEqual(self.grade(self.gh(on=False))[0], "owner")
-        gh = self.gh(on=False)  # the PR itself cannot turn it on
+        gh = self.gh(on=False)
         gh.head["AGENTS.md"] += self.LINE
         gh.raw[("o/r", "AGENTS.md", HEAD)] = gh.head["AGENTS.md"]
         self.assertEqual(self.grade(gh)[0], "owner")
-        inside = self.gh(on=False)  # a line inside the managed block does not opt in (POLICY §3)
+        inside = self.gh(on=False)
         inside.base["AGENTS.md"] = inside.base["AGENTS.md"].replace(b"<!-- baseline:end -->", self.LINE + b"<!-- baseline:end -->")
         inside.raw[("o/r", "AGENTS.md", BASE)] = inside.base["AGENTS.md"]
         self.assertEqual(self.grade(inside)[0], "owner")
         for line in (self.LINE.replace("자동 병합".encode(), "일반 등급".encode()), "\n- 상시 지시(자동 병합): 켠다\n".encode()):
-            self.assertEqual(self.grade(self.gh(line=line))[0], "owner", line)  # the old name, and a line without the command
+            self.assertEqual(self.grade(self.gh(line=line))[0], "owner", line)
 
     def test_sensitive_instruction_large_and_unreadable_changes_are_the_owner_s(self):
         for path in (".github/workflows/x.yml", "package.json", "sub/notes.md", "prompts/a.txt", "skills/a.py", ".hooks/pre-push"):
@@ -3353,7 +3326,7 @@ class AutoCodeTests(unittest.TestCase):
         code, out = ReviewStatusTests.status(self, raised)
         self.assertEqual(code, 0, out)
         self.assertIn("큐에 넣는 사람: 소유자", out)
-        lowered = self.gh(on=False)  # the report says 자동 병합 but the paths say 소유자 병합
+        lowered = self.gh(on=False)
         code, out = EnqueueTests.enqueue(self, lowered)
         self.assertEqual((code, lowered.mutations), (1, []), out)
         self.assertIn("소유자 병합 등급이다", out)
@@ -3364,7 +3337,7 @@ class AutoCodeTests(unittest.TestCase):
             gh.fork = True
             return gh
 
-        def opted_out():  # the owner deleted the core standing line
+        def opted_out():
             gh = self.gh()
             kept = [x for x in gh.base["AGENTS.md"].split(b"\n") if not x.startswith("- 상시 지시:".encode())]
             for tree, sha in ((gh.base, BASE), (gh.head, HEAD)):
@@ -3462,11 +3435,11 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("열린 리뷰 스레드: 1개", out)
         self.assertIn("댓글 5 assets/app.png.import:3 coderabbitai[bot] https://github.com/o/r/pull/7#r5", out)
-        self.assertNotIn("첫 줄 지적", out)  # written by anyone, read by an agent
+        self.assertNotIn("첫 줄 지적", out)
         self.assertNotIn("닫힌 지적", out)
         self.assertIn("병합 준비: 아니요", out)
         self.assertIn("--thread 5=<판정>", out)
-        self.assertEqual(gh.writes, [])  # reads only
+        self.assertEqual(gh.writes, [])
 
     def test_cloud_reads_threads_from_the_proxy_route(self):
         code, out = self.status(self.gh(), remote="true")
@@ -3524,14 +3497,14 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_p1_blocks_unless_a_hard_pr_s_re_review_exception_covers_every_later_commit(self):
         p1 = "\n- [Spec] P1: 틀렸다\n- [Standards] P2: 줄이 길다"
-        code, out = self.status(self.resolved(self.gh(left=p1)))  # easy: the reviewed head is the head, the fix needs a new review
+        code, out = self.status(self.resolved(self.gh(left=p1)))
         self.assertEqual(code, 1, out)
         code, out = self.exempt(p1, covered=False)
         self.assertEqual(code, 1, out)
         self.assertIn("재리뷰 예외:", out)
         code, out = self.exempt(p1)
         self.assertEqual(code, 0, out)
-        self.assertIn(f"git diff {'b' * 40}..{HEAD}", out)  # the owner still views the diff
+        self.assertIn(f"git diff {'b' * 40}..{HEAD}", out)
 
     def test_p0_security_unjudged_and_unrecognized_findings_block_even_with_the_exception(self):
         for left in ("\n- [Spec] P0: 깨진다", "\n- 보안 지적(비공개 전달)", "보안 지적(비공개 전달)", "\n- 외부 리뷰 미판정 댓글 5",
@@ -3550,13 +3523,13 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn("병합 준비: 소유자 판단 대기\n", out)
         self.assertIn("  - [소유자 판단] P1: assets/app.png.import:1 불확실: 소유자가 고른다", out.split("병합 준비:")[1])
         self.assertIn("막지 않는 지적이 1개", out)
-        code, out = self.exempt(left)  # later commits all carry a 재리뷰 예외: still the owner's call, with the diff named
+        code, out = self.exempt(left)
         self.assertEqual(code, 1, out)
         self.assertIn("병합 준비: 소유자 판단 대기", out)
         self.assertIn(f"git diff {'b' * 40}..{HEAD}", out.split("병합 준비:")[1])
-        code, out = self.exempt(left, covered=False)  # a later commit with no line is not hidden behind the owner's call
+        code, out = self.exempt(left, covered=False)
         self.assertIn("병합 준비: 아니요", out)
-        code, out = self.status(self.resolved(self.gh(left=left)))  # easy PRs have no owner path
+        code, out = self.status(self.resolved(self.gh(left=left)))
         self.assertIn("병합 준비: 아니요", out)
         self.assertEqual(EnqueueTests().enqueue(self.resolved(self.gh(left=left)))[0], 1)
         for blocking in ("\n- [소유자 판단] P0: 깨진다", "\n- [소유자 판단] 심각도 없음", "\n- [소유자 판단] P1: 보안 지적(비공개 전달)",
@@ -3567,7 +3540,7 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertIn("병합 준비: 아니요", out, blocking)
 
     def test_pr_358_s_remaining_findings_still_block_with_the_owner_path(self):
-        import baseline as b  # its 「남은 지적」 (shortened): a security item and P3, which REVIEW.md does not define
+        import baseline as b
         left = ("\n- 보안 지적(비공개 전달)\n- [Standards] P3 baseline.py:1308 불확실: 정한 경로 목록이 코드 리터럴로만 있다"
                 "\n- [Spec] P3 POLICY.md:27 불확실: 사이트 빌드 안내가 `.md`만 말한다")
         self.assertTrue(b.findings_block(REPORT.format(head=HEAD, grade="소유자 병합", left=left), relax=True, owner=True)[0])
@@ -3593,7 +3566,7 @@ class ReviewStatusTests(unittest.TestCase):
             ("\n- [소유자 판단] P1: x\n- [Spec] P2: y", owner),
             ("\n- [소유자 판단] P1: x\n- [Spec] P1: y", lambda r, o: not (r and o)),
             ("\n- [Spec] P0: x", always),
-            ("\n- [Spec] P0: x. [Spec] P2: y와 같은 원인", always),  # only the label at the start counts
+            ("\n- [Spec] P0: x. [Spec] P2: y와 같은 원인", always),
             ("\n- [Spec] P3: x", always),
             ("\n- [소유자 판단] P0: x", always),
             ("\n- [소유자 판단] P2: x", always),
@@ -3616,9 +3589,9 @@ class ReviewStatusTests(unittest.TestCase):
             with self.subTest(left=left, relax=relaxed, owner=owned, required=required):
                 body = f"## Review\n\n등급: 소유자 병합\n남은 지적:{left}\n\n## Summary by CodeRabbit\nc\n"
                 self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], blocks(relaxed, owned))
-        for relaxed, owned, required in itertools.product(*[(False, True)] * 3):  # no line, the template's blank one, no section
+        for relaxed, owned, required in itertools.product(*[(False, True)] * 3):
             for body in ("## Review\n\n등급: 소유자 병합\n", "## Review\n\n남은 지적:\n", "## Summary\nx\n",
-                         "## Review \n\n남은 지적: 있음\n"):  # a heading with a trailing space is no section
+                         "## Review \n\n남은 지적: 있음\n"):
                 with self.subTest(body=body, relax=relaxed, owner=owned, required=required):
                     self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], required)
 
@@ -3676,7 +3649,7 @@ class ReviewStatusTests(unittest.TestCase):
             result = answer(path)
             if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
                 reads.append(1)
-                if len(reads) >= 3:  # preflight reads the PR twice; the last read is review-status's own
+                if len(reads) >= 3:
                     result = dict(result, head=dict(result["head"], sha="d" * 40))
             return result
         gh.answer = moving
@@ -3722,13 +3695,13 @@ class ReviewStatusTests(unittest.TestCase):
             code, out = self.status(gh)
             self.assertEqual(code, 0 if ready else 1, (value, out))
             self.assertIn("병합 준비: 예" if ready else "「보안 리뷰」가 없거나", out)
-        code, out = self.status(self.resolved(self.gh()))  # an auto-merge PR has no such field
+        code, out = self.status(self.resolved(self.gh()))
         self.assertEqual(code, 0, out)
         self.assertNotIn("보안 리뷰", out)
 
     def test_a_security_review_of_an_earlier_head_needs_the_re_review_exception(self):
-        seen = "9" * 40  # the code review saw head, the security review the commit before the fix
-        for left, ready in (("없음", True), ("\n- [Spec] P1: 틀렸다", False)):  # the lines do not relax a P1 found at head
+        seen = "9" * 40
+        for left, ready in (("없음", True), ("\n- [Spec] P1: 틀렸다", False)):
             gh = self.hard(left=left)
             gh.body = gh.body.replace(f"보안 리뷰: {HEAD} · 없음", f"보안 리뷰: {seen} · 지적 1개")
             gh.extra[f"repos/o/r/compare/{seen}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
@@ -3774,7 +3747,7 @@ class ReviewStatusTests(unittest.TestCase):
             result = answer(path)
             if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
                 reads.append(1)
-                if len(reads) >= 3:  # same branch name, other commit: only the last read sees it
+                if len(reads) >= 3:
                     result = dict(result, base=dict(result["base"], sha="e" * 40))
             return result
         gh.answer = moving
@@ -3789,7 +3762,7 @@ class ReviewStatusTests(unittest.TestCase):
         def moving(path):
             result = answer(path)
             if path.startswith("repos/o/r/issues/7/comments"):
-                seen.append(1)  # the last read before the final PR read
+                seen.append(1)
             elif seen and path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
                 result = dict(result, body=result["body"] + "\n- 보안 지적(비공개 전달)")
             return result
@@ -3806,7 +3779,7 @@ class ReviewStatusTests(unittest.TestCase):
         def moving(path):
             result = answer(path)
             if path.startswith("repos/o/r/issues/7/comments"):
-                seen.append(1)  # the last read before the final PR read
+                seen.append(1)
             elif seen and path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
                 result = dict(result, head=dict(result["head"], sha="d" * 40))
             return result
@@ -3822,9 +3795,9 @@ class ReviewStatusTests(unittest.TestCase):
             gh = self.hard(reviewed=reviewed)
             gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": [{"sha": HEAD}]}
             line = f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n"
-            if written == "outside":  # in another section (Summary, a bot's summary): not the Review field
+            if written == "outside":
                 gh.body += "\n" + line
-            elif written == "bare":  # the SHA in the Review section but not as a `재리뷰 예외:` line with a reason
+            elif written == "bare":
                 gh.body = gh.body.replace("버린 지적: 없음\n", f"버린 지적: {HEAD[:7]}\n")
             elif written == "inside":
                 gh.body = gh.body.replace("버린 지적: 없음\n", "버린 지적: 없음\n" + line)
@@ -3833,9 +3806,9 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual("Review 칸에 없다" in out, not ready, out)
 
     PATCH = "@@ -0,0 +1 @@\n+x"
-    OLD_BASE = "a" * 40  # the merge base at the reviewed head; BASE is the one at head
+    REVIEWED_MERGE_BASE = "a" * 40
 
-    def merged(self, reviewed_patch=PATCH, merged_in=(), between=("docs/other.md",), old_base=OLD_BASE):
+    def merged(self, reviewed_patch=PATCH, merged_in=(), between=("docs/other.md",), reviewed_merge_base=REVIEWED_MERGE_BASE):
         """A hard PR reviewed at 9…, then updated by merges: merged_in are commits the base branch already has, between
         the files the base branch changed from the old merge base to the new one."""
         reviewed = "9" * 40
@@ -3847,29 +3820,29 @@ class ReviewStatusTests(unittest.TestCase):
         if reviewed_patch is not None:
             file["patch"] = reviewed_patch
         gh.extra[f"repos/o/r/compare/{BASE}...{reviewed}"] = {"status": "ahead", "files": [file],
-                                                              "merge_base_commit": {"sha": old_base}}
-        gh.extra[f"repos/o/r/compare/{old_base}...{BASE}"] = {"status": "ahead", "files": [{"filename": f} for f in between]}
+                                                              "merge_base_commit": {"sha": reviewed_merge_base}}
+        gh.extra[f"repos/o/r/compare/{reviewed_merge_base}...{BASE}"] = {"status": "ahead", "files": [{"filename": f} for f in between]}
         gh.extra[f"repos/o/r/git/trees/{reviewed}"] = {"truncated": False, "tree": [
             {"path": ".github/workflows/x.yml", "mode": "100644"}]}
         return gh
 
-    def test_merges_that_leave_the_pr_s_own_change_unchanged_need_no_exception_line(self):  # smallnext#575
-        main = "e" * 40  # a commit of the base branch that a merge brought in
+    def test_merges_that_leave_the_pr_s_own_change_unchanged_need_no_exception_line(self):
+        main = "e" * 40
         code, out = self.status(self.merged(merged_in=(main,)))
         self.assertEqual(code, 0, out)
         self.assertIn("PR 자신의 변경(diff 줄)이 같다. 지금 head를 리뷰한 것으로 본다", out)
         self.assertNotIn("재리뷰 예외:", out)
         gh = self.merged(merged_in=(main,))
         gh.body = gh.body.replace("남은 지적: 없음", "남은 지적:\n- [Spec] P1: 틀렸다")
-        code, out = self.status(gh)  # the usual rules: a P1 still blocks
+        code, out = self.status(gh)
         self.assertEqual(code, 1, out)
-        gh = self.merged(old_base=BASE)  # the same merge base: nothing in between to read
+        gh = self.merged(reviewed_merge_base=BASE)
         code, out = self.status(gh)
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.calls_to(f"repos/o/r/compare/{BASE}...{BASE}"), 0)
 
     def test_a_base_change_to_a_file_the_pr_changes_is_not_the_same_change(self):
-        for between in ((".github/workflows/x.yml",), ("docs/other.md",) * 300):  # a PR file, or a cut list
+        for between in ((".github/workflows/x.yml",), ("docs/other.md",) * 300):
             code, out = self.status(self.merged(between=between))
             self.assertEqual(code, 1, out)
             self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
@@ -3881,7 +3854,7 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
 
-    def test_a_changed_file_missing_from_both_trees_is_not_the_same_change(self):  # its mode is unknown
+    def test_a_changed_file_missing_from_both_trees_is_not_the_same_change(self):
         gh = self.merged()
         answer = gh.answer
         gh.answer = lambda path: ({"truncated": False, "tree": []} if path.startswith("repos/o/r/git/trees/") else answer(path))
@@ -3897,8 +3870,8 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertNotIn(main[:7], out)
 
     def test_a_change_moved_elsewhere_with_the_same_context_is_not_the_same_change(self):
-        gh = self.merged("@@ -10,2 +10,3 @@\n a\n+x\n b")  # reviewed: x between a and b at line 10
-        gh.patches[".github/workflows/x.yml"] = "@@ -40,2 +40,3 @@\n a\n+x\n b"  # head: the same lines at line 40
+        gh = self.merged("@@ -10,2 +10,3 @@\n a\n+x\n b")
+        gh.patches[".github/workflows/x.yml"] = "@@ -40,2 +40,3 @@\n a\n+x\n b"
         code, out = self.status(gh)
         self.assertEqual(code, 1, out)
         self.assertNotIn("PR 자신의 변경(diff 줄)이 같다", out)
@@ -3928,7 +3901,7 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual(b.findings_block(body), (False, ["[Spec] P2: 이름"]))
             self.assertEqual(b.exception_reasons(lines), {HEAD[:7]: "문서만 고쳤다"})
             self.assertEqual(b.report_problems("\n\n".join(b.review_parts(body)[1]), HEAD), [])
-        self.assertEqual(b.fold_review("\n\n".join(b.review_parts(folded)[1])), b.fold_review("\n\n".join(report)))  # folds once
+        self.assertEqual(b.fold_review("\n\n".join(b.review_parts(folded)[1])), b.fold_review("\n\n".join(report)))
 
     def test_the_oldest_supported_parser_reads_a_folded_body(self):
         """A revert, or an older copy (a cloud /enqueue on an old `.baseline/`), must read new bodies the same way."""
@@ -3972,7 +3945,7 @@ class ReviewStatusTests(unittest.TestCase):
         for line, ready in ((f"재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n", False),
                             (f"재리뷰 예외: {HEAD} 문서만 고쳤다\n재리뷰 예외: {twin} 문서만 고쳤다\n", True)):
             gh = self.hard(reviewed=reviewed)
-            gh.commits = {twin: [], **gh.commits}  # both are the PR's own commits
+            gh.commits = {twin: [], **gh.commits}
             gh.extra[f"repos/o/r/compare/{reviewed}...{HEAD}"] = {"status": "ahead", "commits": [{"sha": twin}, {"sha": HEAD}]}
             gh.body = gh.body.replace("버린 지적: 없음\n", "버린 지적: 없음\n" + line)
             code, out = self.status(gh)
@@ -3994,7 +3967,7 @@ class ReviewStatusTests(unittest.TestCase):
 
     def test_cloud_thread_list_that_misses_a_review_comment_is_an_error(self):
         gh = self.resolved(self.gh())
-        gh.threads = gh.threads[1:]  # the proxy list was cut: comment 5 has no thread
+        gh.threads = gh.threads[1:]
         code, out = self.status(gh, remote="true")
         self.assertEqual(code, 2, out)
         self.assertIn("스레드 목록에 없는 리뷰 댓글", out)
@@ -4027,15 +4000,15 @@ class ApiCountTests(unittest.TestCase):
         self.b = b
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.origins = {}  # pr(): (files, commits, hard) -> (origin shas, listed commits)
-        for name in ("GIT_TREES", "GIT_DIRS", "GIT_SIZES"):  # each test fetches into its own bare repos
+        self.origins = {}
+        for name in ("GIT_TREES", "GIT_DIRS", "GIT_SIZES"):
             patcher = mock.patch.dict(getattr(b, name), clear=True)
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def origin(self, base, commits):
         """(base SHA, head SHA, host): o/r with base on main and one commit per {path: bytes or None} in commits."""
-        self.b.GIT_TREES.clear()  # a new host: the bare repos of the last one point elsewhere
+        self.b.GIT_TREES.clear()
         self.b.GIT_DIRS.clear()
         self.b.GIT_SIZES.clear()
         root = Path(tempfile.mkdtemp(dir=self.tmp.name))
@@ -4053,7 +4026,7 @@ class ApiCountTests(unittest.TestCase):
                     (work / rel).unlink()
                     continue
                 (work / rel).parent.mkdir(parents=True, exist_ok=True)
-                if isinstance(data, str):  # a symlink to that target
+                if isinstance(data, str):
                     os.symlink(data, work / rel)
                 else:
                     (work / rel).write_bytes(data)
@@ -4061,7 +4034,7 @@ class ApiCountTests(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "c")
             if tree is base:
                 base_sha = git("rev-parse", "HEAD")
-        self.listed = git("rev-list", "--reverse", f"{base_sha}..HEAD").split()  # the PR's commits, oldest first
+        self.listed = git("rev-list", "--reverse", f"{base_sha}..HEAD").split()
         bare = host / "o" / "r.git"
         REAL_RUN(["git", "clone", "-q", "--bare", str(work), str(bare)], check=True, capture_output=True)
         for key, value in (("uploadpack.allowFilter", "true"), ("uploadpack.allowAnySHA1InWant", "true")):
@@ -4075,7 +4048,7 @@ class ApiCountTests(unittest.TestCase):
         from io import StringIO
         from unittest import mock
         swap = list(zip(shas, (BASE, HEAD))) if shas else []
-        self.fetches = []  # the git fetches, each a network round trip
+        self.fetches = []
 
         def run(argv, **kwargs):
             if argv[:1] == ["git"] and "--git-dir" in argv:
@@ -4120,7 +4093,6 @@ class ApiCountTests(unittest.TestCase):
         commits after it must be docs only. hard: the first commit adds src/run.py and the report is a 소유자 병합 one on the
         first commit."""
         base, per, head = self.split(files, commits, hard)
-        # Building the origin's commits is the slow part, and a run only reads it: one origin per shape, fresh caches per run.
         key = (files, commits, hard)
         if key in self.origins:
             for cache in (self.b.GIT_TREES, self.b.GIT_DIRS, self.b.GIT_SIZES):
@@ -4174,7 +4146,7 @@ class ApiCountTests(unittest.TestCase):
             self.assertFalse([c for c in calls if any(part in c for part in ("/contents/", "/commits", "/files"))], calls)
             counts[files] = len(calls), len(self.fetches)
         self.assertEqual(counts[3], counts[400], counts)
-        self.assertEqual(counts[400][0], 3)  # the PR, read before and after, and the head's blob sizes
+        self.assertEqual(counts[400][0], 3)
 
     def test_many_files_come_in_one_blob_fetch(self):
         files = {f"src/f{i}.txt": f"{i}\n".encode() for i in range(300)}
@@ -4193,7 +4165,7 @@ class ApiCountTests(unittest.TestCase):
             for rel, data in files.items():
                 self.assertEqual(self.b.contents("o/r", rel, head), data)
             self.assertIsNone(self.b.contents("o/r", "missing.txt", head))
-        self.assertEqual(len(self.fetches), 2, self.fetches)  # the tree, then every blob at once
+        self.assertEqual(len(self.fetches), 2, self.fetches)
         self.assertEqual(gh.calls, [])
 
     def test_git_and_rest_grade_alike(self):
@@ -4208,7 +4180,7 @@ class ApiCountTests(unittest.TestCase):
         self.assertFalse([c for c in self.rest(gh) if "/contents/" in c])
         gh = EnqueueGitHub(base, dict(base, **changes, **{"docs/link.md": b"a\n"}))
         gh.modes["docs/link.md"] = "120000"
-        code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"])  # git fails: REST as before
+        code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"])
         self.assertEqual(code, 0, out)
         via_rest = json.loads(out.splitlines()[-1])
         self.assertTrue([c for c in self.rest(gh) if "/contents/" in c])
@@ -4235,9 +4207,9 @@ class ApiCountTests(unittest.TestCase):
                 code, out = self.run_main(gh, ["review-preflight", PR_URL, "--json"])
             self.assertEqual(code, 0, out)
             return json.loads(out)["grade"]
-        self.assertEqual(grade(2, 2), "자동 병합")  # the whole list: the exception as before
-        self.assertEqual(grade(2, 1), "소유자 병합")  # a path git sees is missing from the list
-        self.assertEqual(grade(3001, 3000), "소유자 병합")  # REST cut the list at 3000
+        self.assertEqual(grade(2, 2), "자동 병합")
+        self.assertEqual(grade(2, 1), "소유자 병합")
+        self.assertEqual(grade(3001, 3000), "소유자 병합")
 
     def test_a_head_blob_over_the_read_limit_is_never_fetched(self):
         """git cannot tell a blob's size before it has it: REST's tree tells it, and the blob stays on the server.
@@ -4252,7 +4224,7 @@ class ApiCountTests(unittest.TestCase):
             here = REAL_RUN(["git", "--git-dir", self.b.GIT_DIRS[shas[2], "o/r"], "cat-file", "-e", blob(big)["sha"]],
                             capture_output=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
             self.assertNotEqual(here.returncode, 0, "the big blob was fetched")
-            rest_code, rest_out = self.run_main(EnqueueGitHub(base, dict(base, **changes)), argv)  # git fails: REST
+            rest_code, rest_out = self.run_main(EnqueueGitHub(base, dict(base, **changes)), argv)
             self.assertEqual(code, rest_code, (out, rest_out))
             if read:
                 self.assertEqual(code, 2, out)
@@ -4340,7 +4312,6 @@ class ApiCountTests(unittest.TestCase):
         commits after the reviewed head are checked for docs only, one by one (2 commits: one after it)."""
         from unittest import mock
         per_commit = re.compile(r"repos/o/r/commits/[0-9a-f]{40}$")
-        # Read past an empty tip and across two nonempty commits in the real git log.
         for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
             gh, shas, host = self.pr(3, 4, after_first=True)
             code, out = self.run_main(gh, argv + [shas[1]] if argv[0] == "enqueue" else argv, shas, host)
@@ -4348,7 +4319,6 @@ class ApiCountTests(unittest.TestCase):
             calls = self.rest(gh)
             self.assertFalse([c for c in calls if "/pulls/7/commits" in c or "/files" in c
                               or per_commit.fullmatch(c.split("?")[0])], calls)
-        # Scaling check over MemoryReads seam (1/2, 150, 249 commits).
         for argv in (["review-status", PR_URL], ["enqueue", PR_URL]):
             for after_first, sizes in ((False, (1, 150, 249)), (True, (2, 150, 249))):
                 counts = {}
@@ -4386,7 +4356,7 @@ class ApiCountTests(unittest.TestCase):
         import io
         from collections import Counter
         from unittest import mock
-        for host in (True, False):  # over git, and over REST when git fails
+        for host in (True, False):
             for argv in (["review-preflight", PR_URL, "--json"], ["review-status", PR_URL], ["enqueue", PR_URL],
                          ["review-report", PR_URL, "--file", "-"], ["review-report", PR_URL, "--exception"]):
                 hard = "--exception" in argv
@@ -4400,9 +4370,9 @@ class ApiCountTests(unittest.TestCase):
                 with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(report.encode()), encoding="utf-8")):
                     code, out = self.run_main(gh, argv, shas if host else None, origin if host else None)
                 self.assertEqual(code, 0, (argv, out))
-                if hard:  # it got to the end: the comment or the body went out
+                if hard:
                     self.assertTrue(gh.writes, argv)
-                calls = [" ".join(argv[2:]) for argv in gh.calls if argv[:2] == ["gh", "api"]]  # GraphQL too
+                calls = [" ".join(argv[2:]) for argv in gh.calls if argv[:2] == ["gh", "api"]]
                 twice = [c for c, n in Counter(calls).items() if n > 1 and c != "-H Accept: application/vnd.github+json repos/o/r/pulls/7"]
                 self.assertEqual(twice, [], (argv[0], host))
 
@@ -4416,7 +4386,7 @@ class ApiCountTests(unittest.TestCase):
             code, out = self.run_main(gh, ["enqueue", PR_URL, sha])
             self.assertEqual(code, 1, out)
             self.assertIn(reason, out)
-            self.assertEqual(self.rest(gh), ["repos/o/r/pulls/7"], reason)  # no grading, no other read
+            self.assertEqual(self.rest(gh), ["repos/o/r/pulls/7"], reason)
 
 
 class MemoryReads:
@@ -4497,7 +4467,7 @@ class PRSnapshotTests(unittest.TestCase):
         self.assertEqual((snap.commits(), snap.files()), ([{"sha": HEAD}], [{"filename": "docs/a.md"}]))
         self.assertEqual(snap.commit(HEAD, BASE), ([{"sha": BASE}], [{"filename": "app/.env"}]))
         self.assertFalse(snap.over_git)
-        self.assertEqual(sum(io.calls.values()), 4)  # changes, files, commits, the one commit: no compare, no log
+        self.assertEqual(sum(io.calls.values()), 4)
 
     def test_git_count_at_the_limit_refuses(self):
         snap, _ = self.snap(git=(set(), set(), 250))
@@ -4517,7 +4487,6 @@ class PRSnapshotTests(unittest.TestCase):
                                    f"repos/o/r/compare/{BASE}...{HEAD}": own})
         self.assertEqual(snap.compare(HEAD)[0], None)
         self.assertEqual(snap.compare("short")[0], None)
-        # e…: a commit the base branch already has (it came in by a merge), so not the PR's own
         self.assertEqual([snap.compare(reported), snap.compare(reported)], [([HEAD], None)] * 2)
         self.assertEqual(sum(io.calls.values()), 2)
 
@@ -4563,7 +4532,7 @@ class PRSnapshotTests(unittest.TestCase):
         snap, io = self.snap(rest={f"repos/o/r/commits/{sha}?per_page=100&page=1": {
             "parents": [{"sha": BASE}], "files": [{"filename": "a"}]}})
         self.assertEqual([snap.commit(sha, BASE), snap.commit(sha, BASE)], [([{"sha": BASE}], [{"filename": "a"}])] * 2)
-        self.assertEqual(sum(io.calls.values()), 2)  # one log, one commit read
+        self.assertEqual(sum(io.calls.values()), 2)
 
 
 class UnlabelTests(unittest.TestCase):
@@ -4623,7 +4592,6 @@ class UnlabelTests(unittest.TestCase):
 
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰: 도구 · 모델 · 보통\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 자동 병합\n버린 지적: 없음\n남은 지적: {left}\n"
-    # SECTION as review-report writes it: 등급, 버린 지적 and 남은 지적 shown, the rest folded (GitHub needs the blank lines)
     FOLDED = ("등급: 자동 병합\n\n<details><summary>리뷰 기록</summary>\n\n리뷰: 도구 · 모델 · 보통 (실행 기록 없음: 시험)\n"
               "리뷰한 head: {head}\n검토 범위: 1/1\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: {left}\n")
     BODY = "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n리뷰한 head:\n남은 지적:\n\n🤖 footer\n\n## Summary by CodeRabbit\nc\n"
@@ -4683,10 +4651,10 @@ class ReviewReportTests(unittest.TestCase):
     def test_without_a_record_to_read_the_report_is_not_written_whatever_the_tool(self):
         text = self.SECTION.format(head=HEAD, left="없음")
         gh = self.gh()
-        code, out = self.report(gh, text, no_record=None)  # a tool whose records are not read, or a person
+        code, out = self.report(gh, text, no_record=None)
         self.assertEqual((code, gh.body), (1, self.BODY), out)
         self.assertIn("--no-record", out)
-        gh = self.gh({"docs/a.md": b"x\n"})  # docs need no review
+        gh = self.gh({"docs/a.md": b"x\n"})
         code, out = self.report(gh, text, no_record=None)
         self.assertEqual(code, 0, out)
 
@@ -4698,7 +4666,7 @@ class ReviewReportTests(unittest.TestCase):
                 Path(home, path).parent.mkdir(parents=True, exist_ok=True)
                 Path(home, path).write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
             for i, (prompt, finished) in enumerate(agents):
-                if tool == "codex":  # the prompt here is (name, forked)
+                if tool == "codex":
                     name, forked = prompt
                     put(f"sessions/2026/12/25/rollout-{i}.jsonl",
                         {"type": "session_meta", "payload": {"id": f"c{i}", "parent_thread_id": "s-1", "agent_path": f"/root/{name}",
@@ -4799,7 +4767,6 @@ class ReviewReportTests(unittest.TestCase):
                 self.assertEqual(runs(change), 0, change)
             for stop in ("max_tokens", "refusal", "cancelled", None):
                 self.assertEqual(runs(stop=stop), 0, stop)
-            # Stopped for repeating a tool call: end_turn, but no report.
             for last in ({**report, "tool_calls": [{"id": "1"}]}, {"type": "tool_result", "content": "x"}, {**report, "content": " "}):
                 self.assertEqual(runs(last=last), 0, last)
             self.assertEqual(runs(), 1)
@@ -4821,7 +4788,7 @@ class ReviewReportTests(unittest.TestCase):
                 Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(folder), encoding="utf-8")
                 self.assertEqual(len(b.gemini_runs("1")), want, folder)
             Path(home, ".gemini", "tmp", "p", ".project_root").write_text(str(Path.cwd()), encoding="utf-8")
-            run.with_name("d.jsonl").mkdir()  # an unreadable record does not hide the others
+            run.with_name("d.jsonl").mkdir()
             for why, want in (("You have stopped calling tools without finishing.", 1), ("You have exceeded the time limit.", 0)):
                 with run.open("a", encoding="utf-8") as f:
                     f.write("\n" + json.dumps({"type": "user", "content": [
@@ -4839,7 +4806,7 @@ class ReviewReportTests(unittest.TestCase):
                         {"type": "turn_ended", "status": "success"}]
                 Path(home, "s-1", "subagents", "c.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
                 self.assertEqual(len(b.cursor_runs("s-1")), want, answers)
-                with Path(home, "s-1", "subagents", "c.jsonl").open("a", encoding="utf-8") as f:  # more work, not answered
+                with Path(home, "s-1", "subagents", "c.jsonl").open("a", encoding="utf-8") as f:
                     f.write("\n" + "\n".join(map(json.dumps, (rows[0], rows[-1]))))
                 self.assertEqual(b.cursor_runs("s-1"), [], answers)
 
@@ -4876,8 +4843,8 @@ class ReviewReportTests(unittest.TestCase):
     def test_a_report_without_a_finished_review_of_the_head_is_not_written(self):
         text = self.SECTION.format(head=HEAD, left="없음")
         for agents, session in (((), "s-1"), ([self.REVIEW], "s-2"), ([self.SECURITY], "s-1"),
-                                ([("implement it", "model-a", "high", "end_turn")], "s-1"),  # saw the SHA only in git's output
-                                ([(self.REVIEW[0], "model-a", "high", "tool_use")], "s-1"),  # still running, or cut off
+                                ([("implement it", "model-a", "high", "end_turn")], "s-1"),
+                                ([(self.REVIEW[0], "model-a", "high", "tool_use")], "s-1"),
                                 ([(self.REVIEW[0], "<synthetic>", None, "end_turn")], "s-1")):
             gh = self.gh()
             code, out = self.recorded(gh, text, "--thread", "5=고쳤다", agents=agents, session=session)
@@ -4899,7 +4866,7 @@ class ReviewReportTests(unittest.TestCase):
             gh = self.gh()
             code, out = self.recorded(gh, text, agents=[(prompt, "model-a", "high", "end_turn")])
             self.assertEqual((code, gh.body), (1, self.BODY), prompt + out)
-            self.assertIn(f"`코드 리뷰: {HEAD}`", out)  # the line to add
+            self.assertIn(f"`코드 리뷰: {HEAD}`", out)
         for form in ("- 코드 리뷰: {}", "`코드 리뷰: {}`", "**코드 리뷰:** {}.", "코드 리뷰: {}\r\n끝"):
             code, out = self.recorded(self.gh(), text, agents=[(form.format(HEAD), "model-a", "high", "end_turn")])
             self.assertEqual(code, 0, form + out)
@@ -4917,7 +4884,7 @@ class ReviewReportTests(unittest.TestCase):
             code, out = self.recorded(self.gh({"app.py": b"x\n"}), text, agents=[self.REVIEW, security])
             self.assertEqual(code, 0, form + out)
             code, out = self.recorded(self.gh({"app.py": b"x\n"}), text, agents=[security, security])
-            self.assertEqual(code, 1, form + out)  # not the code review as well
+            self.assertEqual(code, 1, form + out)
 
     def test_a_turn_that_cannot_be_read_leaves_the_review_unfinished(self):
         code, out = self.recorded(self.gh(), self.SECTION.format(head=HEAD, left="없음"),
@@ -4929,11 +4896,11 @@ class ReviewReportTests(unittest.TestCase):
         quoted = (f"코드 리뷰: {HEAD}\n보안 리뷰: {HEAD} · 없음", "model-a", "high", "end_turn")
         code, out = self.recorded(self.gh({"app.py": b"x\n"}), text, agents=[quoted, quoted])
         self.assertEqual(code, 1, out)
-        self.assertNotIn(f"`코드 리뷰: {HEAD}`", out)  # the quote does not hide the code review either
+        self.assertNotIn(f"`코드 리뷰: {HEAD}`", out)
 
     def test_the_two_code_review_subagents_do_not_stand_in_for_the_security_review(self):
         owner = {"app.py": b"x\n"}
-        for grade in ("소유자 병합", "자동 병합"):  # the grade written in the report does not lower what is asked
+        for grade in ("소유자 병합", "자동 병합"):
             text = self.SECTION.format(head=HEAD, left="없음").replace("자동 병합", grade) + f"보안 리뷰: {HEAD} · 없음\n"
             code, out = self.recorded(self.gh(owner), text, agents=[self.REVIEW, self.REVIEW])
             self.assertEqual(code, 1, out)
@@ -4976,13 +4943,13 @@ class ReviewReportTests(unittest.TestCase):
         gh = self.gh(changes)
         gh.body = ("## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.HARD.format(head=self.REVIEWED).replace("소유자 병합", grade)
                    + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
-        gh.commits = {**{sha: [] for sha in commits}, **gh.commits}  # the later commits are the PR's own
+        gh.commits = {**{sha: [] for sha in commits}, **gh.commits}
         gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {"status": status, "total_commits": len(commits),
                                                                    "commits": [{"sha": sha} for sha in commits]}
         return gh
 
     def test_a_report_on_an_earlier_head_is_written_only_when_only_docs_changed_after_it(self):
-        for path, written in (("docs/a.md", True), ("src/b.py", False)):  # POLICY §5, easy PRs
+        for path, written in (("docs/a.md", True), ("src/b.py", False)):
             gh = self.gh()
             gh.extra[f"repos/o/r/compare/{self.REVIEWED}...{HEAD}"] = {
                 "status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}], "files": [{"filename": path}]}
@@ -5017,28 +4984,28 @@ class ReviewReportTests(unittest.TestCase):
         report = ("등급: 소유자 병합\n\n<details><summary>리뷰 기록</summary>\n\n리뷰: 도구 · 모델 · 보통\n"
                   f"리뷰한 head: {self.REVIEWED}\n검토 범위: 1/1\n재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: 없음\n")
         self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + report +
-                         "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")  # the full SHA: a short one may name two commits
-        code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")  # a rerun replaces the line
+                         "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
+        code, out = self.exception(gh, "--exception", f"{HEAD}=리뷰 지적 1을 그대로 고쳤다")
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
         self.assertIn(f"재리뷰 예외: {HEAD} 리뷰 지적 1을 그대로 고쳤다\n", gh.body)
         import baseline as b
-        self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)  # still the head the reviewer saw
+        self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)
 
     def test_owner_decision_relabels_only_the_p1_items_and_keeps_the_reviewer_s_report(self):
         items = "- [Spec] P1: assets/app.png.import:1 불확실: 고를 일\n- [Standards] P2: 이름\n- [Spec] P1: 보안 지적(비공개 전달)\n"
         for extra in (("--owner-decision",), ("--owner-decision", "--exception", f"{HEAD[:7]}=소유자 결정대로 고쳤다")):
-            gh = self.hard()  # the head moved after the review and 검토 범위 1/1 no longer counts the PR's files
+            gh = self.hard()
             gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n" + items)
             code, out = self.exception(gh, *extra)
             self.assertEqual(code, 0, out)
             self.assertIn("남은 지적:\n- [소유자 판단] P1: assets/app.png.import:1 불확실: 고를 일\n- [Standards] P2: 이름\n"
                           "- [Spec] P1: 보안 지적(비공개 전달)\n", gh.body)
             import baseline as b
-            self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)  # still the head the reviewer saw
+            self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)
             self.assertEqual("재리뷰 예외:" in gh.body, len(extra) > 1)
 
-    def test_owner_decision_works_on_the_reviewed_head_itself(self):  # round 3 left a P1 and nothing came after it
+    def test_owner_decision_works_on_the_reviewed_head_itself(self):
         gh = self.hard()
         gh.body = gh.body.replace(self.REVIEWED, HEAD).replace("남은 지적: 없음\n", "남은 지적:\n- [Spec] P1: assets/app.png.import:1 x\n")
         code, out = self.exception(gh, "--owner-decision")
@@ -5046,14 +5013,14 @@ class ReviewReportTests(unittest.TestCase):
         self.assertIn("남은 지적:\n- [소유자 판단] P1: assets/app.png.import:1 x\n", gh.body)
 
     def test_a_reviewer_may_write_an_owner_decision_item_and_its_cite_is_checked(self):
-        for line, written in ((1, True), (9, False)):  # assets/app.png.import has one line at head
+        for line, written in ((1, True), (9, False)):
             gh = self.gh()
             text = self.SECTION.format(head=HEAD, left="").replace("남은 지적: \n", f"남은 지적:\n- [소유자 판단] P1: assets/app.png.import:{line} x\n").replace("자동 병합", "소유자 병합")
             code, out = self.report(gh, text)
             self.assertEqual(code, 0 if written else 1, out)
             self.assertIn("- [소유자 판단] P1:" if written else "assets/app.png.import:9를 가리키는데", gh.body if written else out)
 
-    def test_owner_decision_reads_the_list_like_findings_block(self):  # blank and indented lines, as section() reads them
+    def test_owner_decision_reads_the_list_like_findings_block(self):
         import baseline as b
         text = "리뷰한 head: x\n남은 지적:\n\n- [Spec] P1: a.py:1 x\n\n  - [Standards] P1: b.py:1 y\n버린 지적: 없음\n"
         moved, count = b.owner_decision(text)
@@ -5074,7 +5041,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(code, 2, out)
 
     def test_an_exception_is_refused_unless_every_later_commit_of_a_hard_pr_has_one(self):
-        other, twin = "e" * 40, HEAD[:7] + "0" * 33  # twin: a different commit with the same first 7 characters
+        other, twin = "e" * 40, HEAD[:7] + "0" * 33
         for gh, given, reason in (
                 (self.hard(commits=(other, HEAD)), [f"{HEAD[:7]}=문서"], f"빠진 커밋: {other[:7]}"),
                 (self.hard(), [f"{other[:7]}=문서", f"{HEAD[:7]}=문서"], f"--exception {other[:7]}는 리뷰나 보안 리뷰가 본 head 뒤 커밋이 아니다"),
@@ -5091,7 +5058,7 @@ class ReviewReportTests(unittest.TestCase):
     def test_an_exception_is_refused_when_the_pr_s_own_change_is_the_same(self):
         gh = self.hard()
         gh.patches["assets/app.png.import"] = "@@ -0,0 +1 @@\n+x"
-        gh.extra[f"repos/o/r/compare/{BASE}...{self.REVIEWED}"] = {"status": "ahead", "files": gh.files(),  # only merges came after
+        gh.extra[f"repos/o/r/compare/{BASE}...{self.REVIEWED}"] = {"status": "ahead", "files": gh.files(),
                                                                    "merge_base_commit": {"sha": BASE}}
         gh.extra[f"repos/o/r/git/trees/{self.REVIEWED}"] = {"truncated": False, "tree": [
             {"path": f["filename"], "mode": "100644"} for f in gh.files()]}
@@ -5111,19 +5078,19 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual((gh.body, gh.writes), (body, []), out)
 
     def test_exception_lines_after_a_list_are_separated_by_a_blank_line(self):
-        for items in ("- [Spec] P2 a.py:1 x\n", "- [Spec] P2 a.py:1 x\n  이어지는 설명\n"):  # a continuation line is in the item
+        for items in ("- [Spec] P2 a.py:1 x\n", "- [Spec] P2 a.py:1 x\n  이어지는 설명\n"):
             gh = self.hard()
             gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n" + items)
             code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
             self.assertEqual(code, 0, (items, out))
-            self.assertIn(f"</details>\n\n버린 지적: 없음\n\n남은 지적:\n{items}", gh.body)  # the list comes last
+            self.assertIn(f"</details>\n\n버린 지적: 없음\n\n남은 지적:\n{items}", gh.body)
             self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n\n</details>", gh.body)
-        code, out = self.exception(gh, "--exception", f"{HEAD}=지적을 고쳤다")  # the rerun still finds and replaces the line
+        code, out = self.exception(gh, "--exception", f"{HEAD}=지적을 고쳤다")
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
 
     def test_an_exception_follows_the_diff_grade_like_review_status(self):
-        gh = self.hard(grade="자동 병합", changes={".github/workflows/x.yml": b"x\n"})  # the report says 자동 병합, the diff is 소유자 병합
+        gh = self.hard(grade="자동 병합", changes={".github/workflows/x.yml": b"x\n"})
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
         self.assertEqual(code, 0, out)
         self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
@@ -5133,7 +5100,7 @@ class ReviewReportTests(unittest.TestCase):
         newer = gh.body.replace("리뷰: 도구", "리뷰: 다른 도구")
         answer = gh.answer
 
-        def rewrite(path):  # another review-report writes a report while this one compares the commits
+        def rewrite(path):
             if "/compare/" in path:
                 gh.body = newer
             return answer(path)
@@ -5147,7 +5114,6 @@ class ReviewReportTests(unittest.TestCase):
         gh = self.hard()
         for extra in ((), ("--file", "x.md", "--exception", f"{HEAD[:7]}=문서"), ("--exception", "zzz=문서"),
                       ("--exception", f"{HEAD[:7]}="), ("--exception", f"{HEAD[:7]}=문서", "--exception", f"{HEAD[:7]}=또"),
-                      # a reason must stay one line where section() splits lines, or it can add a field such as 등급
                       *(("--exception", f"{HEAD[:7]}=문서{sep}등급: 문서") for sep in ("\n", "\r", "\x0b", "\x85", " "))):
             code, out = self.exception(gh, *extra)
             self.assertEqual(code, 2, (extra, out))
@@ -5162,7 +5128,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(gh.writes[0][2], {"body": "판정: 버림. 이유"})
         self.assertEqual(gh.body, "## Summary\n완료 기준: x\n\n## Evidence\n실행 확인: 없음: 시험\n\n## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음")
                          + "\n🤖 footer\n\n## Summary by CodeRabbit\nc\n")
-        gh.threads[0]["isResolved"] = True  # what it wrote is what enqueue reads
+        gh.threads[0]["isResolved"] = True
         gh.edits = [("2026-01-01T00:30:00Z", "User", "owner")]
         self.assertEqual(EnqueueTests.enqueue(EnqueueTests(), gh)[0], 0)
 
@@ -5200,7 +5166,7 @@ class ReviewReportTests(unittest.TestCase):
                 with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
                         redirect_stdout(out), redirect_stderr(out):
                     code = b.main(["review-report", PR_URL, "--file", str(Path(tmp, name))])
-                self.assertEqual((code, gh.writes), (2, []), name)  # real.md has two links once hard.md exists
+                self.assertEqual((code, gh.writes), (2, []), name)
             Path(tmp, "hard.md").unlink()
             gh, out = self.gh(), StringIO()
             with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), \
@@ -5209,7 +5175,7 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_local_run_after_a_cloud_run_that_could_not_resolve_finishes_without_answering_again(self):
         gh = self.gh()
-        gh.failing.add("repos/o/r/pulls/7/ccr/comments/5/resolve")  # the proxy route refused
+        gh.failing.add("repos/o/r/pulls/7/ccr/comments/5/resolve")
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정: 버림", remote="true")
         self.assertEqual(code, 0, out)
         self.assertIn("해결하지 못했다", out)
@@ -5236,12 +5202,12 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual([w[:2] for w in gh.writes], [("POST", "repos/o/r/pulls/7/ccr/comments/5/resolve"),
                                                      ("PATCH", "repos/o/r/pulls/7")])
         self.assertIn("같은 판정이 이미 있다", out)
-        self.assertNotIn("답하고", out)  # it did not answer this time
+        self.assertNotIn("답하고", out)
         self.assertIn("5의 스레드를 해결했다", out)
 
     def test_cloud_trusts_the_thread_list_not_the_exit_code_of_the_resolve_route(self):
         gh = self.gh()
-        gh.resolve_ignored = True  # accepted (exit 0) but the thread stays open
+        gh.resolve_leaves_thread_open = True
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정", remote="true")
         self.assertEqual(code, 0, out)
         self.assertIn("해결하지 못했다", out)
@@ -5293,28 +5259,28 @@ class ReviewReportTests(unittest.TestCase):
             return b.scope_problems("검토 범위: " + scope + "\n", paths)
         ok = "2/6 (건너뜀: *.png 2개 — 생성 바이너리; *.png.import 2개 — Godot 생성 파일)"
         self.assertEqual(problems(ok), [])
-        self.assertEqual(problems("3/6 (건너뜀: a/1.png — 이유; *.png.import 2개 — 이유)"), [])  # a path named one by one is not counted twice
+        self.assertEqual(problems("3/6 (건너뜀: a/1.png — 이유; *.png.import 2개 — 이유)"), [])
         self.assertIn("실제 1개", problems("3/6 (건너뜀: a/1.png — 이유; *.png 2개 — 이유)")[0])
-        for ext in ("py", "PY", "pyi", "mts", "yml", "yaml", "json", "tscn", "md", "svg", "sh", "toml", "tres"):  # not on the allow list
+        for ext in ("py", "PY", "pyi", "mts", "yml", "yaml", "json", "tscn", "md", "svg", "sh", "toml", "tres"):
             self.assertIn("묶어 건너뛸 수 없다", problems(f"5/6 (건너뜀: *.{ext} 1개 — 이유)")[0], ext)
-        self.assertIn("묶어 건너뛸 수 없다", problems("4/6 (건너뜀: *.import 2개 — 이유)")[0])  # a bare `.import` could be a scene's
+        self.assertIn("묶어 건너뛸 수 없다", problems("4/6 (건너뜀: *.import 2개 — 이유)")[0])
         self.assertIn("묶어 건너뛸 수 없다", problems("5/6 (건너뜀: *.glb.import 1개 — 이유)")[0])
         self.assertIn("실제 0개", b.scope_problems("검토 범위: 5/6 (건너뜀: *.png.import 1개 — 이유)\n", ["a.png", "b.glb.import", "c.png", "d.png", "e.png", "f.png"])[0])
-        self.assertTrue(problems("0/6 (건너뜀: **/* 6개 — 이유)"))  # not an extension
+        self.assertTrue(problems("0/6 (건너뜀: **/* 6개 — 이유)"))
         self.assertTrue(problems("0/6 (건너뜀: src/* 1개 — 이유)"))
         self.assertIn("두 번", problems("2/6 (건너뜀: *.png 2개 — 이유; *.png 2개 — 이유)")[0])
         self.assertIn("까닭이 없다", problems("4/6 (건너뜀: *.png 2개)")[0])
-        self.assertTrue(problems("3/6 (건너뜀: *.png 2개 — 이유)"))  # 3 read + 2 skipped is not 6
-        self.assertTrue(problems("4/6 (건너뜀: *.png 3개 — 이유)"))  # the count must match the PR's files
+        self.assertTrue(problems("3/6 (건너뜀: *.png 2개 — 이유)"))
+        self.assertTrue(problems("4/6 (건너뜀: *.png 3개 — 이유)"))
 
     def test_a_finding_that_cites_a_line_past_the_end_of_a_changed_file_is_not_written(self):
-        gh = self.gh()  # assets/app.png.import has one line
+        gh = self.gh()
         text = self.SECTION.format(head=HEAD, left="\n- [Spec] P1 assets/app.png.import:1 ok\n- [Standards] P2 assets/app.png.import:9 x")
         code, out = self.report(gh, text)
         self.assertEqual((code, gh.writes), (1, []), out)
         self.assertIn("assets/app.png.import:9", out)
         self.assertNotIn("assets/app.png.import:1 ", out)
-        gh = self.gh()  # other paths and a range inside the file pass
+        gh = self.gh()
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="\n- [Spec] P1 other.py:900 a\n- [Spec] P2 assets/app.png.import:1-1 b"))
         self.assertEqual(code, 0, out)
 
@@ -5335,7 +5301,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(gh.body, "## Summary\nx\n\n## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음")
                          + "\n🤖 footer\n\n*자동 생성*\n\n<!-- release notes by coderabbit.ai -->\n\n<!-- coderabbit-ai-generated:v1 -->"
                          "\n\n## Summary by CodeRabbit\nc\n")
-        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))  # a second run changes nothing
+        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual((code, gh.writes[-1][2]["body"]), (0, gh.writes[-2][2]["body"]), out)
 
     def test_a_rerun_after_a_partial_failure_answers_each_thread_once(self):
@@ -5371,9 +5337,9 @@ class ReviewReportTests(unittest.TestCase):
         gh.body = "## Summary\nx\n\n## Review\n\n남은 지적:\n\n*자동 생성*\n"
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual(code, 0, out)
-        self.assertTrue(gh.body.endswith("</details>\n\n버린 지적: 없음\n\n남은 지적: 없음\n"), gh.body)  # prose after the report is dropped
+        self.assertTrue(gh.body.endswith("</details>\n\n버린 지적: 없음\n\n남은 지적: 없음\n"), gh.body)
 
-    def test_trailing_prose_is_dropped_and_bot_markers_stay_after_the_findings(self):  # PR 463's live body, shortened
+    def test_trailing_prose_is_dropped_and_bot_markers_stay_after_the_findings(self):
         import baseline as b
         old = oldest_reader(self)
         start = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->"
@@ -5382,7 +5348,7 @@ class ReviewReportTests(unittest.TestCase):
             body = (f"## Summary\nx\n\n## Review\n\n리뷰한 head: {BASE}\n등급: 소유자 병합\n남은 지적:\n- [소유자 판단] P1: x\n\n"
                     f"버린 지적: 없음\n\n`review-report`가 쓴다.\n\n{start}\n\n<!-- coderabbit-ai-generated:v1 -->\n\n"
                     f"## Summary by CodeRabbit\n\n* **기능 개선**\n\n{end}\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n")
-            for _ in range(2):  # a second write keeps what the first kept
+            for _ in range(2):
                 text = b.fold_review(self.SECTION.format(head=HEAD, left=left))
                 body = b.replace_review(body, text)
             self.assertNotIn("`review-report`가 쓴다.", body)
@@ -5401,7 +5367,7 @@ class ReviewReportTests(unittest.TestCase):
         dismissed = "\n- [Spec] P1: 틀렸다 (재현 안 됨)\n- [Standards] P2: 이름 (규칙이 정한 이름)"
         gh = self.gh()
         text = self.SECTION.format(head=HEAD, left="없음").replace("버린 지적: 없음", "버린 지적:" + dismissed)
-        for _ in range(2):  # a second write changes nothing
+        for _ in range(2):
             code, out = self.report(gh, text)
             self.assertEqual(code, 0, out)
             self.assertIn("</details>\n\n버린 지적:" + dismissed + "\n\n남은 지적: 없음\n", gh.body)
@@ -5409,7 +5375,7 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_a_kept_paragraph_that_changes_a_field_is_not_written(self):
         gh = self.gh()
-        gh.body = "## Summary\nx\n\n## Review\n\n리뷰한 head:\n\n---\n 남은 지적: 있음\n"  # a kept footer paragraph
+        gh.body = "## Summary\nx\n\n## Review\n\n리뷰한 head:\n\n---\n 남은 지적: 있음\n"
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual((code, gh.writes), (1, []), out)
 
@@ -5422,7 +5388,7 @@ class ReviewReportTests(unittest.TestCase):
     def test_cloud_answers_and_resolves_threads_through_the_proxy_routes(self):
         gh = self.gh()
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "9=판정", remote="true")
-        self.assertEqual(code, 0, out)  # 9 is a reply in the thread whose first comment is 5
+        self.assertEqual(code, 0, out)
         self.assertEqual([w[:2] for w in gh.writes], [("POST", "repos/o/r/pulls/7/comments/5/replies"),
                                                      ("POST", "repos/o/r/pulls/7/ccr/comments/5/resolve"),
                                                      ("PATCH", "repos/o/r/pulls/7")])
@@ -5430,7 +5396,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertTrue(gh.threads[0]["isResolved"])
         self.assertFalse(any(argv[2] == "graphql" for argv in gh.calls))
         self.assertIn("에 답하고 스레드를 해결했다", out)
-        gh.writes = []  # a rerun sees the thread resolved and writes only the body
+        gh.writes = []
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정", remote="true")
         self.assertEqual((code, [w[0] for w in gh.writes]), (0, ["PATCH"]), out)
         self.assertIn("이미 해결됐다", out)
@@ -5441,7 +5407,7 @@ class ReviewReportTests(unittest.TestCase):
                                 remote="true")
         self.assertEqual((code, gh.writes), (1, []), out)
         gh = self.gh()
-        gh.threads = []  # a comment the proxy lists no thread for
+        gh.threads = []
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=a", remote="true")
         self.assertEqual((code, gh.writes), (1, []), out)
 
@@ -5454,8 +5420,8 @@ class ReviewReportTests(unittest.TestCase):
         self.assertIn("같은 판정이 이미 있다", out)
         self.assertEqual([w[:2] for w in gh.writes], [("POST", "repos/o/r/pulls/7/ccr/comments/5/resolve"),
                                                      ("PATCH", "repos/o/r/pulls/7")])
-        self.assertFalse(any("/collaborators/" in argv[-1] for argv in gh.calls))  # the proxy blocks it
-        gh = self.gh()  # an outsider's identical words do not count
+        self.assertFalse(any("/collaborators/" in argv[-1] for argv in gh.calls))
+        gh = self.gh()
         gh.extra["repos/o/r/pulls/7/comments"].append(dict(said, author_association="NONE"))
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정: 버림", remote="true")
         self.assertEqual(code, 0, out)
@@ -5470,7 +5436,7 @@ class ReviewReportTests(unittest.TestCase):
                 result = answer(path)
                 if path.split("?")[0] == "repos/o/r/pulls/7" and "page=" not in path:
                     reads.append(1)
-                    if len(reads) >= 3:  # after the snapshot's and preflight's, the third read is before PATCH
+                    if len(reads) >= 3:
                         result = dict(result, **{side: dict(result[side], sha="d" * 40 if side == "head" else "e" * 40)})
                 return result
             gh.answer = moving
@@ -5491,7 +5457,6 @@ class SettingsFixTests(unittest.TestCase):
     rule() models a Claude Code Bash rule as a glob over the whole command (`*` is any text); it is not Claude Code.
     Single commands only: Claude Code also splits compound commands and strips wrappers before it matches."""
     PIN = "a" * 64
-    # What a v1 consumer has after merging the v2.0.0 fields into its v1 profile file (docs/releases/v2.0.0.md).
     V1_DENY = ["Read(./.env)", "Read(./.env.*)", "Read(**/.env)", "Read(**/.env.*)", "Bash(git push * main)",
                "Bash(git push * *:main)", "Bash(git push * +main)", "Bash(git push *refs/heads/main*)",
                "Bash(gh api *protection*)", "Bash(gh api *rulesets*)", "Bash(gh repo edit *)", "Bash(git push)"]
@@ -5512,7 +5477,6 @@ class SettingsFixTests(unittest.TestCase):
                "Bash(gh api *Environment*)")
     KEPT = ["Bash(gh pr merge *)", "Bash(gh pr merge)", "Bash(gh api *enqueuePullRequest*)",
             "Bash(gh api *mergePullRequest*)", "Bash(npm publish *)"]
-    # A write each narrow ask line asked about. Each is denied now.
     NARROW_WRITES = {
         "Bash(gh api *PullRequestAutoMerge*)": ["gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{})}'"],
         "Bash(gh api */merge*)": ["gh api repos/o/r/pulls/1/merge -X PUT", "gh api repos/o/r/merges -f base=main -f head=x",
@@ -5547,7 +5511,6 @@ class SettingsFixTests(unittest.TestCase):
         "Bash(gh api *Environment*)": ["gh api graphql -f query='mutation{%sEnvironment(input:{})}'" % verb
                                        for verb in ("create", "update", "delete")],
     }
-    # The narrow ask lines asked about these too. No core deny line may match them.
     NARROW_QUIET = ["gh api repos/o/r/keys", "gh api repos/o/r/contents/src/keys/a.ts",
                     "gh api repos/o/r/compare/main...fix/keys", "gh api repos/o/r/branches/fix/transfer-fix",
                     "gh api repos/o/r/pulls/1/comments -f body=x -f path=src/keys/a.ts",
@@ -5555,7 +5518,7 @@ class SettingsFixTests(unittest.TestCase):
                     "gh api repos/o/r/contents/.github/workflows/merge-queue-dequeued.yml",
                     "gh api graphql -f query='{node(id:\"x\"){... on Repository{name}}}'",
                     "gh api graphql -f query='{repository(owner:\"o\",name:\"r\"){pullRequest(number:1){isCrossRepository}}}'",
-                    "gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{})}'"]  # reversible write
+                    "gh api graphql -f query='mutation{disablePullRequestAutoMerge(input:{})}'"]
     QUIET = ["gh api repos/o/r/issues -X POST -F body=@file.md",
              "gh api repos/o/r/issues/7/comments -F body=@file.md",
              "gh api -X PATCH repos/o/r/issues/7 -f state=closed"]
@@ -5594,12 +5557,12 @@ class SettingsFixTests(unittest.TestCase):
         for name in ("deny", "ask", "allow"):  # deny beats ask beats allow
             if any(self.rule(rule, command) for rule in rules.get(name, [])):
                 return name
-        return "평소 흐름"  # no rule: the permission mode decides
+        return "평소 흐름"
 
     def test_core_deny_is_core_settings(self):
         core = json.loads((ROOT / "core/.claude/settings.json").read_text(encoding="utf-8"))
         self.assertEqual(core["permissions"]["deny"], list(self.b.CORE_DENY))
-        self.assertEqual(self.b.OLD_ASK, self.DROPPED)  # only these go; another line needs its own review
+        self.assertEqual(self.b.OLD_ASK, self.DROPPED)
 
     def test_v1_leftovers_ask_on_every_write_and_the_fix_stops_only_that(self):
         before = self.v1()
@@ -5610,7 +5573,6 @@ class SettingsFixTests(unittest.TestCase):
             self.assertEqual(self.verdict(after, command), "평소 흐름", command)
         for command in self.DENIED:
             self.assertEqual(self.verdict(after, command), "deny", command)
-        # Another repo's write gets no rule and goes to the mode, as in a v2 consumer.
         self.assertEqual(self.verdict(after, "gh api repos/other/repo/issues -X POST -f title=x"), "평소 흐름")
         core = json.loads((ROOT / "core/.claude/settings.json").read_text(encoding="utf-8"))
         self.assertEqual(self.verdict(core, "gh api repos/other/repo/issues -X POST -f title=x"), "평소 흐름")
@@ -5634,7 +5596,7 @@ class SettingsFixTests(unittest.TestCase):
                         "gh api --input body.json /graphql", "gh api --input body.json '/graphql'",
                         'gh api --input body.json "/graphql"',
                         "gh api --input body.json https://api.github.com/graphql",
-                        "gh api --input body.json 'https://api.github.com/graphql'"):  # no narrow v1 line
+                        "gh api --input body.json 'https://api.github.com/graphql'"):
             with self.subTest(command=command):
                 self.assertEqual(self.verdict(after, command), "deny")
         for command in self.NARROW_QUIET:
@@ -5646,9 +5608,9 @@ class SettingsFixTests(unittest.TestCase):
         before = self.v1()
         after = json.loads(self.b.settings_fix(self.b.dump_json(before), self.PIN, self.b.CORE_DENY))
         rules = after["permissions"]
-        self.assertEqual(rules["deny"][:len(self.V1_DENY)], self.V1_DENY)  # never fewer, old order first
+        self.assertEqual(rules["deny"][:len(self.V1_DENY)], self.V1_DENY)
         self.assertLessEqual(set(self.b.CORE_DENY), set(rules["deny"]))
-        self.assertEqual(rules["ask"], self.KEPT)  # the rest, the project's own line too, in order
+        self.assertEqual(rules["ask"], self.KEPT)
         self.assertEqual(rules["allow"], ["Bash(npm test)"])
         self.assertEqual(after["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
 
@@ -5662,7 +5624,7 @@ class SettingsFixTests(unittest.TestCase):
         self.assertEqual(pinned["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], self.PIN)
         self.assertEqual(pinned["hooks"]["PreToolUse"][1]["hooks"][0]["args"][-1], "b" * 64)
         self.assertEqual(self.b.upgraded_settings(old, self.PIN, self.b.CORE_DENY), self.b.settings_fix(old, self.PIN, self.b.CORE_DENY))
-        tampered = self.b.pin_settings(old, self.PIN).replace(b"b" * 64, b"c" * 64)  # the PR also edits the project hook
+        tampered = self.b.pin_settings(old, self.PIN).replace(b"b" * 64, b"c" * 64)
         self.assertNotEqual(tampered, self.b.upgraded_settings(old, self.PIN, self.b.CORE_DENY))
 
     def test_fix_is_idempotent_and_leaves_bytes_alone_when_nothing_changes(self):
@@ -5674,7 +5636,7 @@ class SettingsFixTests(unittest.TestCase):
                     b'{"permissions": {"deny": ["Read(a)"], "deny": ["Read(b)"]}}\n'):  # rewriting drops Read(a)
             with self.assertRaises(ValueError):
                 self.b.settings_fix(odd, self.PIN, self.b.CORE_DENY)
-            self.assertEqual(self.b.upgraded_settings(odd, self.PIN, self.b.CORE_DENY), odd)  # upgrade only pins
+            self.assertEqual(self.b.upgraded_settings(odd, self.PIN, self.b.CORE_DENY), odd)
 
     def test_check_names_the_fix_and_fix_settings_clears_it(self):
         tmp = tempfile.TemporaryDirectory()
@@ -5697,7 +5659,7 @@ class SettingsFixTests(unittest.TestCase):
         self.assertNotIn("settings.json", check.stderr)
         self.assertEqual(cli("fix-settings", script=copy, cwd=repo).stdout.strip(),
                          "fix-settings: .claude/settings.json: 바꿀 것이 없다")
-        settings.write_text('{"permissions": {"deny": "x"}}\n', encoding="utf-8")  # a person fixes this one
+        settings.write_text('{"permissions": {"deny": "x"}}\n', encoding="utf-8")
         fix = cli("fix-settings", script=copy, cwd=repo)
         self.assertEqual(fix.returncode, 2, fix.stdout)
         self.assertIn("ask·deny가 목록이 아니다", fix.stderr)
@@ -5709,10 +5671,10 @@ class SettingsFixTests(unittest.TestCase):
         repo = Path(tmp.name)
         git = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
         git("init", "-q")
-        self.assertEqual(cli("init", repo).returncode, 0)  # no origin yet: no --repo
+        self.assertEqual(cli("init", repo).returncode, 0)
         settings, copy = repo / ".claude/settings.json", repo / ".baseline/baseline.py"
         self.assertNotIn(b"--repo", settings.read_bytes())
-        self.assertNotIn("--repo", cli("check", script=copy, cwd=repo).stderr)  # nothing to pin yet
+        self.assertNotIn("--repo", cli("check", script=copy, cwd=repo).stderr)
         self.assertIn("--repo를 채우지 못했다", cli("fix-settings", script=copy, cwd=repo).stderr)
         git("remote", "add", "origin", "https://github.com/o/r.git")
         check = cli("check", script=copy, cwd=repo)
@@ -5726,7 +5688,7 @@ class SettingsFixTests(unittest.TestCase):
         cli("fix-settings", script=copy, cwd=repo)
         self.assertEqual(json.loads(settings.read_bytes())["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], "o/r")
         big = {"permissions": {"ask": ["Bash(gh api *-X*)"], "deny": ["x" * (self.b.MAX_READ - 300)]}}
-        settings.write_bytes(self.b.dump_json(big))  # readable now, too big once the deny lines are added
+        settings.write_bytes(self.b.dump_json(big))
         fix = cli("fix-settings", script=copy, cwd=repo)
         self.assertEqual((fix.returncode, settings.read_bytes()), (2, self.b.dump_json(big)), fix.stderr)
         settings.unlink()
@@ -5752,7 +5714,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    CLEAN = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}  # the caller's repository stays out
+    CLEAN = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
 
     def hook(self, command=COMMAND, cwd=None, tool="Bash", argv=None, env=None):
         event = {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(cwd or self.repo),
@@ -5777,13 +5739,13 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_settings_pin_this_baseline_py_and_allow_no_rule(self):
         import baseline as b
         core = json.loads((ROOT / "core/.claude/settings.json").read_text(encoding="utf-8"))
-        self.assertEqual(core["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], "0" * 64)  # init writes the real pin
+        self.assertEqual(core["hooks"]["PreToolUse"][0]["hooks"][0]["args"][-1], "0" * 64)
         settings = json.loads(b.core_files(b.DEFAULT_COMMANDS)[".claude/settings.json"])
         hook, = settings["hooks"]["PreToolUse"][0]["hooks"]
         self.assertEqual(hook["args"], ["-I", "${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py",
                                         "--sha256", self.pinned])
         self.assertEqual((settings["permissions"]["allow"], settings["permissions"]["ask"]), ([], []))
-        self.assertLessEqual({"Read(**/.env*)", "Read(**/.env*/**)"}, set(settings["permissions"]["deny"]))  # .envrc too
+        self.assertLessEqual({"Read(**/.env*)", "Read(**/.env*/**)"}, set(settings["permissions"]["deny"]))
 
     def test_says_nothing_for_any_other_command(self):
         for command in (self.COMMAND + "; rm -rf ~", self.COMMAND + "\nrm x", "python3 .baseline/baseline.py enqueue 7 "
@@ -5830,7 +5792,6 @@ class AllowEnqueueHookTests(unittest.TestCase):
                      "check --help", "review-status 7 \\; id", "review-status 7 *", "review-status 7 ~/x",
                      "review-status 7 =id", "review-status '7", "doctor (", "check\ttrue", ""):
             self.assertIsNone(self.hook(base + rest), rest)
-        # Only a PR number of origin: a URL or another remote could post free text to another repository.
         for rest in (f"review-report {PR_URL} --thread 5=x", f"review-preflight {PR_URL}", "review-status https://github.com/x/y/pull/1",
                      "review-report 7 --thread 5=x --remote other", "review-status 7 --remote upstream", "review-status 7 --remote",
                      "review-status --remote origin 7", "review-status 07", "review-status 0", "review-status", "review-status 7 8",
@@ -5843,7 +5804,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
     def test_says_nothing_when_the_copy_is_not_the_pinned_bytes(self):
         (self.repo / ".baseline/baseline.py").write_bytes(b"print('x')\n")
         self.assertIsNone(self.hook())
-        self.assertIsNone(self.hook(cwd=self.tmp.name))  # no copy there
+        self.assertIsNone(self.hook(cwd=self.tmp.name))
         for argv in ([], ["--sha256"], ["--sha256", "x" * 64], ["--sha", self.pinned]):
             self.assertIsNone(self.hook(argv=argv or ["--x"]), argv)
 
@@ -5886,10 +5847,10 @@ class AllowEnqueueHookTests(unittest.TestCase):
             self.git("remote", "set-url", "origin", url)
             for command in commands:
                 self.assertIsNone(self.hook(command), (url, command))
-            self.assertEqual(self.hook("python3 -I .baseline/baseline.py check"), "allow")  # no PR, no repository
+            self.assertEqual(self.hook("python3 -I .baseline/baseline.py check"), "allow")
         self.git("remote", "set-url", "origin", f"https://github.com/{self.REPO}.git")
         self.git("config", "url.https://github.com/someone/.insteadOf", "https://github.com/acme/")
-        self.assertIsNone(self.hook())  # what get-url gives, as baseline.py reads it
+        self.assertIsNone(self.hook())
         self.git("config", "--unset", "url.https://github.com/someone/.insteadOf")
         system = Path(self.tmp.name) / "system.gitconfig"
         system.write_text("[url \"https://github.com/someone/\"]\n\tinsteadOf = https://github.com/acme/\n", encoding="utf-8")
@@ -5897,8 +5858,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
         from unittest import mock
         with mock.patch.dict(os.environ, dict(self.CLEAN, GIT_CONFIG_SYSTEM=str(system)), clear=True):
             self.assertEqual(self.git("remote", "get-url", "origin", env={"GIT_CONFIG_SYSTEM": str(system)}),
-                             "https://github.com/someone/app.git")  # the fixture: plain git reads it
-            self.assertEqual(b.remote_repo(cwd=self.repo)[0], self.REPO)  # baseline.py does not, like the hook
+                             "https://github.com/someone/app.git")
+            self.assertEqual(b.remote_repo(cwd=self.repo)[0], self.REPO)
         self.git("remote", "remove", "origin")
         self.assertIsNone(self.hook())
         self.git("remote", "add", "origin", f"https://github.com/{self.REPO}.git")
@@ -5946,7 +5907,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertIsNone(self.hook(base + "link/../.git/baseline-review.md"))
         self.assertEqual(self.hook(base + "sub/../.git/baseline-review.md"), "allow")
         review.unlink()
-        self.assertIsNone(self.hook(base + ".git/baseline-review.md"))  # nothing to read
+        self.assertIsNone(self.hook(base + ".git/baseline-review.md"))
 
     def test_review_file_that_is_a_symlink_or_a_hard_link_is_refused(self):
         review = self.git_repo()
@@ -5981,7 +5942,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         script.chmod(0o755)
         self.git("config", "core.fsmonitor", str(script))
         self.git("status")
-        self.assertTrue(marker.exists())  # the fixture runs the program for git itself
+        self.assertTrue(marker.exists())
         marker.unlink()
         for command in ("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md",
                         "python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"):
@@ -6006,7 +5967,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         show = ("cat-file", "-s", "origin/main:.baseline/baseline.py")
         with self.assertRaises(subprocess.CalledProcessError):
             self.git(*show)
-        self.assertTrue(marker.exists())  # the fixture: plain git runs the program to fetch the blob
+        self.assertTrue(marker.exists())
         marker.unlink()
         with self.assertRaises(subprocess.CalledProcessError):  # a git without GIT_NO_LAZY_FETCH is still blocked
             self.git(*show, env={"GIT_ALLOW_PROTOCOL": "none"})
@@ -6015,11 +5976,11 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env))
         self.assertEqual(self.hook("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md",
                                    argv=["--sha256", hashlib.sha256(b"print('y')\n").hexdigest(), "--repo", self.REPO],
-                                   env=env), "allow")  # rev-parse reads no object
+                                   env=env), "allow")
         self.assertFalse(marker.exists())
         calls = log.read_text(encoding="utf-8").splitlines()
         self.assertTrue(calls)
-        for call in calls:  # each variable alone blocks it on some git, so every call has both
+        for call in calls:
             self.assertTrue(call.startswith("1|none|"), call)
 
     def test_git_variables_that_could_change_what_git_reads_mean_no_answer(self):
@@ -6037,8 +5998,8 @@ class AllowEnqueueHookTests(unittest.TestCase):
         for command in (main, review):
             self.assertEqual(self.hook(command, env=ok), "allow", command)
         check = "python3 -I .baseline/baseline.py check"
-        self.assertEqual(self.hook(check, env={"GIT_DIR": str(other / ".git")}), "allow")  # no PR: the local copy needs no git
-        self.assertIsNone(self.hook(env={"GIT_DIR": str(other / ".git")}))  # a PR reads origin with git
+        self.assertEqual(self.hook(check, env={"GIT_DIR": str(other / ".git")}), "allow")
+        self.assertIsNone(self.hook(env={"GIT_DIR": str(other / ".git")}))
 
     def traced_git(self):
         """(log, env): with env the hook's git writes GIT_NO_LAZY_FETCH|GIT_ALLOW_PROTOCOL|args to log, then runs."""
@@ -6062,14 +6023,14 @@ class AllowEnqueueHookTests(unittest.TestCase):
             return subprocess.run(["git", "mktree"], cwd=self.repo, input=line + "\n", check=True, capture_output=True,
                                   text=True, env=self.CLEAN).stdout.strip()
         for mode, kind, sha in (("040000", "tree", self.git("rev-parse", "HEAD^{tree}")), ("160000", "commit", commit)):
-            folder = tree(f"{mode} {kind} {sha}\tbaseline.py")  # .baseline/baseline.py is a tree, then a gitlink
+            folder = tree(f"{mode} {kind} {sha}\tbaseline.py")
             root = tree(f"040000 tree {folder}\t.baseline")
             self.git("update-ref", "refs/remotes/origin/main", self.git("commit-tree", root, "-m", mode))
             self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env), mode)
             self.assertEqual(self.shown(log), [], mode)
         self.git("update-ref", "refs/remotes/origin/main", commit)
         self.assertEqual(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check", env=env), "allow")
-        self.assertEqual(len(self.shown(log)), 1)  # the tracer sees show when the path is a blob
+        self.assertEqual(len(self.shown(log)), 1)
 
     def test_copy_over_the_size_limit_is_not_hashed(self):
         big = b"#" * (4 << 20) + b"\n"
@@ -6081,17 +6042,17 @@ class AllowEnqueueHookTests(unittest.TestCase):
         log, env = self.traced_git()
         self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check",
                                     argv=argv, env=env))
-        self.assertEqual(self.shown(log), [])  # the size is checked before the bytes are read
+        self.assertEqual(self.shown(log), [])
 
     def test_review_file_without_git_says_nothing(self):
         shutil.rmtree(self.repo / ".git")
         (self.repo / ".git").mkdir()
-        (self.repo / ".git/baseline-review.md").write_text("x", encoding="utf-8")  # not a repository: git fails
+        (self.repo / ".git/baseline-review.md").write_text("x", encoding="utf-8")
         self.assertIsNone(self.hook("python3 -I .baseline/baseline.py review-report 7 --file .git/baseline-review.md"))
 
     def test_origin_main_copy_takes_the_same_commands_when_it_has_the_pinned_bytes(self):
         self.git_repo()
-        (self.repo / ".baseline/baseline.py").write_bytes(b"print('x')\n")  # the local copy does not matter here
+        (self.repo / ".baseline/baseline.py").write_bytes(b"print('x')\n")
         main = "python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) "
         for rest in ("check", "review-status 7", "review-preflight 12 --json", "review-report 7 --thread 5='수용: 고쳤다'",
                      "review-report 7 --file .git/baseline-review.md --thread 5=x"):
@@ -6108,7 +6069,6 @@ class AllowEnqueueHookTests(unittest.TestCase):
                         "python3 <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check",
                         "python3 -I <(git show origin/main:.baseline/baseline.py; id) check"):
             self.assertIsNone(self.hook(command), command)
-        # A moved origin/main gives other bytes: no answer. A `git replace` changes neither run.
         (self.repo / "x").write_text("x", encoding="utf-8")
         self.git("add", ".baseline/baseline.py", "x")
         self.git("commit", "-qm", "y")
@@ -6119,7 +6079,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
         self.git("replace", self.git("rev-parse", "HEAD~1:.baseline/baseline.py"), self.git("rev-parse", "HEAD:.baseline/baseline.py"))
         self.assertEqual(self.hook(main + "check"), "allow")
         self.assertEqual(self.git("show", "origin/main:.baseline/baseline.py").encode() + b"\n",
-                         (self.repo / ".baseline/baseline.py").read_bytes())  # plain `git show` follows the replacement
+                         (self.repo / ".baseline/baseline.py").read_bytes())
 
     def test_origin_main_copy_without_git_says_nothing(self):
         self.assertIsNone(self.hook("python3 -I <(git --no-replace-objects show --no-textconv origin/main:.baseline/baseline.py) check"))
@@ -6227,11 +6187,11 @@ class AnonymousRetryTests(unittest.TestCase):
             self.assertEqual(b.gh_api("repos/c/p/commits?per_page=1"), [{"sha": "abc"}])
             self.assertIsNone(b.contents("c/p", "missing", "main"))
             with self.assertRaisesRegex(OSError, r"^gh api repos/c/p/missing: 토큰 없이: Not Found .*IP allow list"):
-                b.gh_api("repos/c/p/missing")  # a private repo: the token's refusal stays in the message
+                b.gh_api("repos/c/p/missing")
             with self.assertRaisesRegex(OSError, r"^gh api repos/c/p/offline: 토큰 없이: .*timed out"):
                 b.gh_api("repos/c/p/offline")
             with mock.patch.object(b.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", b"(HTTP 403)")):
-                self.assertRaises(OSError, b.gh_api, "repos/c/p/commits")  # other refusals are not retried
+                self.assertRaises(OSError, b.gh_api, "repos/c/p/commits")
         self.assertEqual(seen[0].full_url, "https://api.github.com/repos/c/p/commits?per_page=1")
         self.assertFalse(seen[0].has_header("Authorization"))
         self.assertEqual(len(seen), 4)
@@ -6323,8 +6283,8 @@ class GitReadTests(unittest.TestCase):
         blast = lambda n: {"pstack/LICENSE": b"MIT p\n", "pstack/skills/blast/SKILL.md": b"blast %d\n" % n,
                            "pstack/agents/sicko.md": b"sicko 1\n"}
         self.commit("pin", "2026-10-01T00:00:00Z", blast(1))
-        self.commit("old", "2026-11-10T00:00:00Z", blast(2))  # 13 days before NOW: older than the 7 days
-        self.commit("new", "2026-11-22T00:00:00Z", blast(3))  # 1 day: too new
+        self.commit("old", "2026-11-10T00:00:00Z", blast(2))
+        self.commit("new", "2026-11-22T00:00:00Z", blast(3))
 
     def test_a_commit_older_than_7_days_is_found_without_REST(self):
         self.history()
@@ -6347,7 +6307,7 @@ class GitReadTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn(f"p: lock에 없는 스킬이 {self.shas['old'][:7]}에 있다: fresh.", out)
         fresh = [e for e in pins[0][1]["tree"] if e["path"] == "pstack/skills/fresh/SKILL.md"]
-        self.assertEqual(fresh, [{"path": "pstack/skills/fresh/SKILL.md", "type": "blob"}])  # its name only: no blob sha or size
+        self.assertEqual(fresh, [{"path": "pstack/skills/fresh/SKILL.md", "type": "blob"}])
         self.assertIn(f"p: {self.shas['pin'][:7]} → {self.shas['old'][:7]} (c/p, 스킬: blast)", out)
 
     def test_an_agent_change_alone_is_found_without_REST(self):
@@ -6371,7 +6331,7 @@ class GitReadTests(unittest.TestCase):
         self.run_git("switch", "-q", "-c", "side", self.shas["pin"])
         self.commit("side", "2026-11-09T00:00:00Z", {"pstack/skills/blast/SKILL.md": b"side\n"})
         self.run_git("switch", "-q", "main")
-        self.run_git("update-ref", "refs/heads/main", self.shas["old"])  # pinned on side: old is not behind it, not ahead
+        self.run_git("update-ref", "refs/heads/main", self.shas["old"])
         self.publish()
         code, out = self.bump("side")
         self.assertEqual(code, 0, out)
@@ -6396,7 +6356,7 @@ class GitReadTests(unittest.TestCase):
     def test_a_pin_that_is_not_a_full_sha_is_refused(self):
         self.history()
         self.publish()
-        for bad in ("--output=x", "main", self.shas["pin"][:12]):  # an option, a name, an abbreviation
+        for bad in ("--output=x", "main", self.shas["pin"][:12]):
             code, out = self.bump("pin", commit=bad)
             self.assertEqual(code, 2, out)
             self.assertIn("40자 SHA", out)
@@ -6407,7 +6367,7 @@ class GitReadTests(unittest.TestCase):
         self.publish()
         code, out = self.bump("fresh")
         self.assertEqual(code, 1, out)
-        self.assertIn(f"p: lock에 없는 스킬이 {self.shas['fresh'][:7]}에 있다: fresh.", out)  # not x: another folder
+        self.assertIn(f"p: lock에 없는 스킬이 {self.shas['fresh'][:7]}에 있다: fresh.", out)
 
     def test_other_refusals_do_not_go_to_git(self):
         self.history()
@@ -6440,7 +6400,7 @@ class SkillsBumpTests(unittest.TestCase):
         (self.root / ".baseline/baseline.json").write_bytes(b.dump_json({"version": "x", "managed": {}}))
         self.pin = '{"args": ["--sha256", "%s"]}\n'
         (self.root / ".claude").mkdir()
-        (self.root / ".claude/settings.json").write_text(self.pin % ("0" * 64))  # any earlier hash is replaced
+        (self.root / ".claude/settings.json").write_text(self.pin % ("0" * 64))
         self.gh = FakeSources()
         m = {"LICENSE": b"MIT m\n", "p.json": plugin("1.0.0"),
              "s/grill/SKILL.md": b"grill 1\n", "s/grilling/SKILL.md": b"grilling 1\n",
@@ -6462,7 +6422,7 @@ class SkillsBumpTests(unittest.TestCase):
             "agents": {"sicko": {"source": "p", "path": "pstack/agents/sicko.md"}}}
         self.write_lock()
         self.git("init", "-q")
-        code, out = self.bump()  # the copies of the pins
+        code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "pins")
@@ -6484,7 +6444,7 @@ class SkillsBumpTests(unittest.TestCase):
         from unittest import mock
         out, err = StringIO(), StringIO()
         with mock.patch.object(self.b.subprocess, "run", self.gh.run), redirect_stdout(out), redirect_stderr(err), \
-                mock.patch.object(self.b, "GIT_HOST", str(self.root / "no-git-host")):  # git fails here: REST answers
+                mock.patch.object(self.b, "GIT_HOST", str(self.root / "no-git-host")):
             code = self.b.skills_bump(self.root, "--check" in flags, datetime.fromisoformat(NOW))
         return code, out.getvalue() + err.getvalue()
 
@@ -6507,7 +6467,7 @@ class SkillsBumpTests(unittest.TestCase):
                          {"tag": "v1.1.0", "commit": "2" * 40, "version": "1.1.0"})
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1.1.0\n")
         self.assertEqual(self.read("skills/grill/LICENSE"), b"MIT m\n")
-        self.assertIsNone(self.read("skills/other/SKILL.md"))  # not in the lock
+        self.assertIsNone(self.read("skills/other/SKILL.md"))
 
     def test_the_lock_records_the_upstream_hash_and_a_hand_edit_of_a_copy_is_found_offline(self):
         self.assertEqual(self.b.skills_lock_problems(self.root), [])
@@ -6517,11 +6477,11 @@ class SkillsBumpTests(unittest.TestCase):
         problems = self.b.skills_lock_problems(self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("grill: skills/grill/가 lock의 upstream 해시와 다르다", problems[0])
-        self.git("checkout", "--", "skills/grill/SKILL.md")  # a new file beside the upstream ones is a difference too
+        self.git("checkout", "--", "skills/grill/SKILL.md")
         (self.root / "skills/grill/extra.md").write_bytes(b"x\n")
         self.assertEqual(len(self.b.skills_lock_problems(self.root)), 1)
         (self.root / "skills/grill/extra.md").unlink()
-        del lock["skills"]["grilling"]["tree"]  # a lock without the hash cannot vouch for the copy
+        del lock["skills"]["grilling"]["tree"]
         self.write_lock_of(lock)
         self.assertIn("grilling: lock에 upstream 해시(tree)가 없다", "\n".join(self.b.skills_lock_problems(self.root)))
 
@@ -6561,14 +6521,14 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read("core/.claude/agents/sicko.md"), b"sicko 2\n")
-        self.assertIsNone(self.read(".claude/agents/sicko.md"))  # the root copy waits for upgrade
+        self.assertIsNone(self.read(".claude/agents/sicko.md"))
         self.assertIsNone(self.read("skills/sicko.md"))
         self.assertEqual(self.b.embedded_managed(self.read("baseline.py"))[".claude/agents/sicko.md"],
                          {"sha256": self.b.sha256(b"sicko 2\n")})
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "bump")
         (self.root / "core/.claude/agents/sicko.md").write_bytes(b"edited\n")
-        code, out = self.bump("--check")  # an edited copy is found at the pin
+        code, out = self.bump("--check")
         self.assertEqual(code, 1, out)
 
     def test_an_agent_dropped_from_the_lock_is_removed(self):
@@ -6594,7 +6554,7 @@ class SkillsBumpTests(unittest.TestCase):
     def test_a_new_tag_on_an_older_commit_is_not_taken(self):
         self.m_release("0" * 40, 90, "1.1.0", tag_age=10)
         commits = self.gh.commits["m/s"]
-        commits.insert(0, commits.pop())  # 0... comes before the pinned 1...
+        commits.insert(0, commits.pop())
         code, out = self.bump("--check")
         self.assertEqual(code, 0, out)
         self.assertIn("새 판이 없다", out)
@@ -6603,7 +6563,7 @@ class SkillsBumpTests(unittest.TestCase):
         self.m_release("2" * 40, 10, "1.1.0")
         self.m_release("0" * 40, 90, "1.2.0", tag_age=8)
         commits = self.gh.commits["m/s"]
-        commits.insert(0, commits.pop())  # 0... comes before the pinned 1...
+        commits.insert(0, commits.pop())
         code, out = self.bump("--check")
         self.assertEqual(code, 1, out)
         self.assertIn("m: v1.0.0 → v1.1.0", out)
@@ -6658,7 +6618,7 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump()
         self.assertEqual(code, 2, out)
         self.assertIn(".gitattributes", out)
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
+        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")
 
     def test_changing_a_skill_moves_its_required_skills_and_drops_removed_files(self):
         self.m_release("2" * 40, 10, "1.1.0")
@@ -6678,19 +6638,19 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertIsNone(self.read(".baseline/baseline.py"))
         code, out = self.bump()
         self.assertEqual(code, 0, out)
-        self.assertNotEqual(self.read("baseline.py"), (ROOT / "baseline.py").read_bytes())  # MANAGED did change
+        self.assertNotEqual(self.read("baseline.py"), (ROOT / "baseline.py").read_bytes())
         self.assertEqual({rel: self.read(rel) for rel in before}, before)
         self.assertIsNone(self.read(".baseline/baseline.py"))
         self.assertIsNone(self.read(".claude/skills/grilling/SKILL.md"))
 
     def test_a_skill_added_to_the_lock_comes_from_the_pinned_version(self):
-        code, out = self.bump()  # copies of the pins; no newer version exists
+        code, out = self.bump()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")
         self.lock = json.loads(self.read("skills/skills.lock.json"))
         self.lock["skills"]["other"] = {"source": "m", "path": "s/other", "requires": []}
         self.write_lock()
-        self.assertIn("skip과 skills에 함께 있다: other", self.bump()[1])  # adding it means taking it off skip
+        self.assertIn("skip과 skills에 함께 있다: other", self.bump()[1])
         self.lock["sources"]["m"]["skip"].remove("other")
         self.write_lock()
         code, out = self.bump()
@@ -6706,7 +6666,7 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("m: v1.0.0 → v1.1.0", out)
         self.assertEqual(self.read("skills/skills.lock.json"), before)
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
+        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")
 
     def test_a_new_upstream_skill_is_reported_but_not_copied(self):
         files = dict(self.gh.trees["c/p", "a" * 40], **{"pstack/skills/fresh/SKILL.md": b"fresh\n",
@@ -6714,7 +6674,7 @@ class SkillsBumpTests(unittest.TestCase):
         self.gh.commit("c/p", "b" * 40, 10, files)
         code, out = self.bump("--check")
         self.assertEqual(code, 1, out)
-        self.assertIn("p: lock에 없는 스킬이 bbbbbbb에 있다: fresh.", out)  # grill is in the lock under m
+        self.assertIn("p: lock에 없는 스킬이 bbbbbbb에 있다: fresh.", out)
         self.assertIn("새 판이 없다", out)
         code, out = self.bump()
         self.assertEqual(code, 0, out)
@@ -6732,14 +6692,14 @@ class SkillsBumpTests(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다", out)
         for skip, want in ((["Other`"], "skip은 일부러 두지 않는 스킬 이름(소문자·숫자·-)의 목록이다"),
-                           (["grill"], "skip과 skills에 함께 있다: grill")):  # a name the lock could not hold; a copied skill
+                           (["grill"], "skip과 skills에 함께 있다: grill")):
             self.lock["sources"]["m"]["skip"] = skip
             self.write_lock()
             code, out = self.bump("--check")
             self.assertEqual(code, 2, out)
             self.assertIn(want, out)
         self.lock["sources"]["m"]["skip"] = ["other"]
-        self.lock["skills"]["other"] = "s/other"  # malformed entry: reported, not an AttributeError
+        self.lock["skills"]["other"] = "s/other"
         self.write_lock()
         code, out = self.bump("--check")
         self.assertEqual(code, 2, out)
@@ -6789,14 +6749,14 @@ class SkillsBumpTests(unittest.TestCase):
         code, out = self.bump()
         self.assertEqual(code, 2, out)
         self.assertIn("s/grilling/SKILL.md", out)
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
+        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")
 
     def test_bytes_that_do_not_match_the_tree_are_refused(self):
         self.m_release("2" * 40, 10, "1.1.0")
         self.gh.corrupt.add("s/grill/SKILL.md")
         code, out = self.bump()
         self.assertEqual(code, 2, out)
-        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")  # unchanged
+        self.assertEqual(self.read("skills/grill/SKILL.md"), b"grill 1\n")
 
 
 class DoctorTests(unittest.TestCase):
