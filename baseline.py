@@ -82,11 +82,12 @@ CORE_DENY = (
 # The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
 # v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
 # how a call is written, so ordinary writes too: an issue comment (`-F body=@file`), closing an issue (`-X PATCH`).
-# The other 16 name a path or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with CORE_DENY, which
-# denies the merges, DELETE, secret files and most of the settings writes they asked about. Not denied: a REST PATCH of
-# the repository or organization itself (-X PATCH repos/o/r -f visibility=public), which only the first five matched;
-# disablePullRequestAutoMerge, which can be undone; and a few GraphQL mutations *Repository* and *Environment* also
-# matched (project links, environment order, custom property promotion). A rule sees only the text of the command.
+# The other 16 name a path or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with
+# CORE_DENY, which denies the merges, DELETE, secret files and most of the settings writes they asked about. Not denied:
+# REST writes that only the first five matched, such as a PATCH of the repository or organization itself
+# (-X PATCH repos/o/r -f visibility=public); disablePullRequestAutoMerge, which can be undone; and a few GraphQL
+# mutations *Repository* and *Environment* also matched (project links, environment order, custom property promotion).
+# A rule sees only the text of the command.
 OLD_ASK = (
     "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
     "Bash(gh api *--input*)",
