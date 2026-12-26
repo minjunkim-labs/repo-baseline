@@ -1,0 +1,1 @@
+- `docs/environments.md`의 도구 이름을 지금의 공식 이름으로 맞춘다(Cursor·Grok CLI → Grok Build 앱·TUI, 종료되는 Jules는 뺀다). Grok Build에서 저장소 `.claude/settings.json` deny가 적용된다는 근거가 없어 `?`로 바꾼다. 소비 레포에서 옮길 일은 없다.
