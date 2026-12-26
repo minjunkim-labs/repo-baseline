@@ -26,7 +26,7 @@
 
 띄운 구현 세션이 할 일:
 
-1. 지적을 판정하고 고친다. 고친 커밋은 POLICY §3의 라운드 규칙대로 다시 리뷰한다.
+1. 지적을 판정하고 P0·P1과 취약점만 고친다. 다른 P2는 「남은 지적」에 둔다(POLICY §3). 고친 커밋은 POLICY §3의 라운드 규칙대로 다시 리뷰한다.
 2. `git rev-parse --git-path baseline-review.md`가 출력한 파일에 Review 칸을 쓴다. 「보안 리뷰」에는 보안 리뷰가 보고한 head SHA와 지적 수를 `<40자 SHA> · 없음`이나 `<40자 SHA> · 지적 <N>개`로 쓴다. 취약점은 「남은 지적」에 "보안 지적(비공개 전달)"만 적는다.
 3. `python3 -I .baseline/baseline.py review-report <PR 번호> --file <그 경로>`를 부른다. 다른 세션이 리뷰했거나 실행 기록을 읽을 수 없는 도구면 `--no-record <까닭>`을 더한다(POLICY §3). 판정한 스레드마다 `--thread <댓글 id>=<판정>`을 더한다. 「보안 리뷰」의 형식은 이 명령이 아니라 `review-status`가 검사한다.
 4. 보안 리뷰가 본 head 뒤에 지적을 고친 커밋이 있으면 3번 뒤에 `review-report <PR 번호> --exception <SHA>=<까닭>`으로 적는다(POLICY §5). `--file`로 칸을 다시 쓰면 이 줄이 지워지므로 다시 적는다.
