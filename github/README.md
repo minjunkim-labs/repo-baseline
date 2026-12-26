@@ -161,7 +161,7 @@ PR과 머지 큐는 macOS를 건너뛰므로 macOS에서만 나는 오류는 병
 
 ## CodeRabbit 설정
 
-[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고, 자동 리뷰와 PR 본문 검사를 끈다(`reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`). 리뷰를 요청할 때는 Review 칸이 아직 비어 있어 본문 검사가 늘 그 칸을 지적한다. 별이 10개 미만인 공개 저장소는 켜 두어도 자동 리뷰를 받지 못하므로, PR을 연 세션이 PR마다 한 번 댓글 `@coderabbitai review`로 요청한다. 이 리뷰는 선택이다. 요청·판정 규칙은 POLICY §3의 「외부 리뷰」다. 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다.
+[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고, 자동 리뷰와 PR 본문 검사를 끈다(`reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`). 리뷰를 요청할 때는 Review 칸이 아직 비어 있어 본문 검사가 늘 그 칸을 지적한다. 별이 10개 미만인 공개 저장소는 켜 두어도 자동 리뷰를 받지 못하므로, PR을 연 세션이 POLICY §3이 빼는 PR 말고는 PR마다 한 번 댓글 `@coderabbitai review`로 요청한다. 이 리뷰는 선택이다. 요청·판정 규칙은 POLICY §3의 「외부 리뷰」다. 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다.
 
 - 저장소 루트에 CodeRabbit 설정 파일이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.coderabbit.yaml .coderabbit.yaml`이 아무것도 출력하지 않아야 한다.
 - `.coderabbit.yaml`이 이미 있으면 `language` 줄, `reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`, `reviews.path_filters`의 세 줄을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 이 파일을 보지 않는다.

@@ -105,9 +105,9 @@ OLD_ASK = (
 # lines at the top, seed_sha256 everything (written only when missing, never checked or upgraded).
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "4b0cd2eb7a2e41a1ea8d773edfcc40a2fc9c65cef53efbd6862c2b480d8dc015"},
+    "AGENTS.md": {"block_sha256": "66faa2884ee2d38ae3f1438e021a7053f8625282b8657df386abf195db39d860"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
-    "REVIEW.md": {"block_sha256": "87b2ea3f7b186f14c1ec8742ab7ba1121cc567ebb4f6083f2c62842d32abf5e1"},
+    "REVIEW.md": {"block_sha256": "ca6d9b939aab68a6e69aff713dd58fcbd5ec34aee5dbe4ec7a9e9db8c0a80b5c"},
     ".github/pull_request_template.md": {"sha256": "dd085ab0bccf989f7c649e0a9187c8a0c1b02c743fb8c5ee819d258765659660"},
     ".claude/hooks/allow_enqueue.py": {"sha256": "68bb4cf05ea598b71e120f4aef9bdad9914b928d23daf174b35461a9392f145b"},
     ".claude/hooks/check.py": {"sha256": "6b27ea25423c46e4cd0acd2510b7b4b1d0ee6ae6f38f8f4307a37ce6b1b3b758"},
@@ -4321,10 +4321,16 @@ def cmd_review_report(args):
             reviewed = review_fields("## Review\n" + text)["리뷰한 head"]
             # POLICY §5: a report on an earlier head stands when the commits after it changed only docs
             at = reviewed if reviewed != head and docs_after_review(snap, reviewed) is None else head
-            problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
             checked = preflight(snap, args.remote)
             if checked is None or checked["head"] != head:
                 raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+            uncovered = []
+            # §3: a docs-only owner-merge PR has one round, so its fixes are already pushed when the report is written.
+            # The file's own `재리뷰 예외:` lines count as `--exception` would after a report on the reviewed head.
+            if at != reviewed and SHA_RE.fullmatch(reviewed or "") and exception_reasons(section(("## Review\n" + text).encode("utf-8"), "Review")):
+                uncovered, _ = exception_problems(snap, text, {}, pr_kind(checked, review_fields("## Review\n" + text)))
+                at = head if uncovered else reviewed
+            problems = uncovered + report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
             text, unseen = match_review_runs(text, checked["kind"], no_record)
             problems += unseen
         if problems:
