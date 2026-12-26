@@ -7,13 +7,13 @@ v2 저장소에서 단계마다 쓰는 스킬과 계획 관리다. 규칙은 [PO
 
 ## 단계별 스킬
 
-Matt Pocock 스킬이 뼈대이고, pstack은 Matt가 비우는 칸에만 쓴다. (사람)은 사람만 부르는 스킬(`disable-model-invocation`)이다. 에이전트는 이름을 대고 실행을 권한다. 도구가 스킬을 불러오지 못하면 그 스킬의 `SKILL.md`를 직접 읽고 따른다. 사람만 부르는 스킬은 사람이 그렇게 시킨다.
+Matt Pocock 스킬을 기본으로 쓰고, pstack은 Matt 스킬이 없는 칸에만 쓴다. (사람)은 사람만 부르는 스킬(`disable-model-invocation`)이다. 에이전트는 이름을 대고 실행을 권한다. 도구가 스킬을 불러오지 못하면 그 스킬의 `SKILL.md`를 직접 읽고 따른다. 사람만 부르는 스킬은 사람이 그렇게 시킨다.
 
 | 단계 | 쓸 스킬 | 쓰지 않는 것 |
 | --- | --- | --- |
 | 접수·설계 | 작은 diff는 설계 없이 바로 구현한다. 크면 Matt `grill-with-docs`(사람), 세션 하나를 넘으면 `wayfinder`(사람). 인터페이스는 `codebase-design` | pstack `architect`(겹침) |
-| 스펙·티켓 | `to-spec` → `to-tickets`(사람). spec이 원본 Issue다. spec Issue에는 상태 라벨을 두지 않고(`to-spec`이 붙이는 `ready-for-agent`는 `baseline.py unlabel <번호> ready-for-agent`로 뗀다), 티켓마다 PR을 열면 PR은 `Closes #<티켓>`으로 자기 티켓을 닫고, 마지막으로 병합하는 티켓 PR만 큐에 넣기 전에 `Closes #<spec>`을 더 적는다(티켓을 나란히 돌리면 마지막 PR은 병합 순서로 정해진다). `implement-spec`이면 PR 하나가 spec과 티켓을 모두 닫는다. 티켓은 GitHub blocked-by 관계와 상태 라벨을 쓴다 | |
-| 구현 | 티켓 하나는 `/implement #<티켓>`(사람), Issue 없이 PR 하나로 끝내는 일(POLICY §8)은 `/implement <할 일>`(사람), spec 전체는 `/implement-spec`(사람). 있는 그대로 쓴다. 모두 `tdd`로 만들고 `code-review`를 부른다. 더하는 규칙은 하나다. `code-review`를 부르기 전에 커밋한다(`code-review`는 커밋된 diff만 본다). 막힘이 없는 티켓은 세션을 나란히 띄운다(세션마다 worktree·PR). 버그면 먼저 `diagnosing-bugs` | pstack `tdd`(겹침), `poteto-mode`(흐름·병합 단계가 뼈대와 부딪힘) |
+| 스펙·티켓 | `to-spec` 다음에 `to-tickets`(사람). spec이 원본 Issue다. spec Issue에는 상태 라벨을 두지 않는다(`to-spec`이 붙이는 `ready-for-agent`는 `baseline.py unlabel <번호> ready-for-agent`로 뗀다). 티켓마다 PR을 열면 PR은 `Closes #<티켓>`으로 자기 티켓을 닫는다. 이때 마지막으로 병합하는 티켓 PR만 큐에 넣기 전에 `Closes #<spec>`을 더 적는다(티켓을 나란히 돌리면 마지막 PR은 병합 순서로 정해진다). `implement-spec`이면 PR 하나가 spec과 티켓을 모두 닫는다. 티켓은 GitHub blocked-by 관계와 상태 라벨을 쓴다 | |
+| 구현 | 티켓 하나는 `/implement #<티켓>`(사람), Issue 없이 PR 하나로 끝내는 일(POLICY §8)은 `/implement <할 일>`(사람), spec 전체는 `/implement-spec`(사람). 있는 그대로 쓴다. 모두 `tdd`로 만들고 `code-review`를 부른다. 더하는 규칙은 하나다. `code-review`를 부르기 전에 커밋한다(`code-review`는 커밋된 diff만 본다). 막힘이 없는 티켓은 세션을 나란히 띄운다(세션마다 worktree·PR). 버그면 먼저 `diagnosing-bugs` | pstack `tdd`(겹침), `poteto-mode`(흐름·병합 단계가 Matt 스킬과 부딪힘) |
 | 검증 | 바뀐 동작을 직접 돌려 보고 Evidence 「실행 확인」에 쓴다(POLICY §2). Claude Code에서는 기본 스킬 `/verify`(사람)로 앱을 빌드하고 실행해 확인해도 된다. 이 스킬이 절차를 남긴 `.claude/skills/verify/`를 함께 커밋하면 소유자 병합이다(POLICY §4, [문서](https://code.claude.com/docs/en/skills#run-and-verify-your-app), 2026-12-26 확인). 커밋 직전마다 돌 수 있으니 표 아래 「`verify`」 항목을 먼저 본다. 돌리는 법이 까다로운 앱(화면·게임 등)은 그 절차를 pstack `create-verification-skill`(사람)로 프로젝트 스킬에 남긴다. 검증 절차가 바뀌면 pstack `maintain-verification-skill`(사람)로 그 프로젝트 스킬을 고친다 | |
 | 리뷰 | 구현 세션이 부른 `code-review`가 새 컨텍스트의 하위 에이전트 둘로 Spec과 Standards를 본다. 기준 문서로 `REVIEW.md`를 주고, 지시문마다 `코드 리뷰: <40자 SHA>` 줄을 넣는다. PR을 연 뒤 결과를 `review-report`로 쓰고, 소유자 병합 PR은 새 컨텍스트에서 `prompts/review.md`로 보안 리뷰를 한 번 더 한다(POLICY §3). pstack `blast-radius`(사람, 영향 범위)·`interrogate`(사람, 보안 관점)는 소유자가 원할 때만 | |
 | PR 본문 | 칸은 PR 템플릿이 정한다. Matt `pr`은 글쓰기 지침으로만 쓴다 | pstack `ketchup`·`show-me-your-work` |
@@ -28,7 +28,7 @@ Claude Code에서는 검증 절차를 남긴 프로젝트 스킬의 이름에 �
 
 pstack 스킬에 적힌 Cursor 경로는 다른 도구에서 바꿔 읽는다. `create-verification-skill`이 만드는 `.cursor/skills/verify-<app>/`는 `.claude/skills/verify-<app>/`에 두고, 그 `SKILL.md` 경로를 프로젝트 `AGENTS.md` 길잡이 표에 한 줄로 적는다(`.agents/skills/`만 읽는 도구도 찾게). 이 스킬은 프로젝트만의 스킬이다. `arena`가 읽는 `~/.cursor/rules/pstack-models.mdc`가 없으면 스킬에 적힌 기본값을 쓴다.
 
-Matt 스킬은 트래커·라벨·도메인 문서 설정을 `docs/agents/`에서 읽는다. `/setup-matt-pocock-skills`가 만드는 파일(`issue-tracker.md`는 GitHub, `triage-labels.md`는 아래 상태 라벨 5개, `domain.md`는 루트 `GLOSSARY.md`와 `docs/adr/`)을 고정한 판의 seed로 둔 시작 파일이다. `init`·`migrate`가 없을 때만 쓰고, 그 뒤로는 저장소가 고친다(용어는 [GLOSSARY.md](GLOSSARY.md)).
+Matt 스킬은 트래커·라벨·도메인 문서 설정을 `docs/agents/`에서 읽는다. 이 설정은 `/setup-matt-pocock-skills`가 만드는 파일(`issue-tracker.md`는 GitHub, `triage-labels.md`는 아래 상태 라벨 5개, `domain.md`는 루트 `GLOSSARY.md`와 `docs/adr/`)을 고정한 판의 seed로 둔 시작 파일이다. `init`·`migrate`가 없을 때만 쓰고, 그 뒤로는 저장소가 고친다(용어는 [GLOSSARY.md](GLOSSARY.md)).
 
 | 상태 라벨 | 뜻 |
 | --- | --- |
@@ -38,7 +38,7 @@ Matt 스킬은 트래커·라벨·도메인 문서 설정을 `docs/agents/`에�
 | `ready-for-human` | 사람이 해야 한다 |
 | `wontfix` | 하지 않는다 |
 
-라벨은 소유자가 `python3 -I .baseline/baseline.py github apply`로 만든다([github 프로필](github/README.md)). wayfinder가 쓰는 `wayfinder:*` 라벨 5개와, 이력서·포트폴리오 근거가 될 PR에 붙이는 `career-evidence`도 함께 만든다(둘 다 상태 라벨이 아니다). 에이전트가 Issue·PR의 라벨을 뗄 때는 `python3 -I .baseline/baseline.py unlabel <번호> <라벨>`을 쓴다(저장소 settings를 불러오는 세션에서는 `gh api -X DELETE`가 deny다. Projects 스레드는 그 settings를 적용하지 않으므로 [docs/environments.md](docs/environments.md#projects-스레드의-deny)을 본다. 클라우드는 `gh issue edit --remove-label`의 GraphQL이 막힌다. 붙이는 것은 `gh issue edit --add-label`이나 `gh api`의 POST).
+라벨은 소유자가 `python3 -I .baseline/baseline.py github apply`로 만든다([github 프로필](github/README.md)). wayfinder가 쓰는 `wayfinder:*` 라벨 5개와, 이력서·포트폴리오 근거가 될 PR에 붙이는 `career-evidence`도 함께 만든다(둘 다 상태 라벨이 아니다). 에이전트가 Issue·PR의 라벨을 뗄 때는 `python3 -I .baseline/baseline.py unlabel <번호> <라벨>`을 쓴다. 저장소 settings를 불러오는 세션에서는 `gh api -X DELETE`가 deny다. Projects 스레드는 그 settings를 적용하지 않으므로 [docs/environments.md](docs/environments.md#projects-스레드의-deny)을 본다. 클라우드는 `gh issue edit --remove-label`의 GraphQL이 막힌다. 라벨을 붙일 때는 `gh issue edit --add-label`이나 `gh api`의 POST를 쓴다.
 
 ### 버그 Issue 재현 판정
 
@@ -106,7 +106,7 @@ Issue로 추적하는 작업은 GitHub Issue가 원본이다(POLICY §8). Issue�
 - 일은 `ready-for-agent` 라벨과 열린 차단 관계로 고른다. 계획 보드는 읽지 않는다.
 - Restricted 필드에 쓰지 않는다. 우선순위는 사람이 정한다.
 - Issue를 읽는 도구(REST, `gh`, MCP 등)가 Issue 필드 값을 돌려주면 출력하거나 인용하지 않고, 공개 Issue·PR·커밋에 옮기지 않는다. `gh api`로 Issue를 읽으면 `--jq`로 필요한 칸만 고른다.
-- Restricted 값은 조직 멤버와 읽기 권한 이상의 저장소 협업자에게만 보이고 그 밖의 사람에게는 숨지만(로그인하지 않은 경우는 2026-12-09에 확인), Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 봇과 앱에게 Issue 필드 값을 묻지 않는다. 묻지 않아도 봇이나 앱이 연결된 Issue 요약 등에 스스로 값을 드러낼 수 있다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
+- Restricted 값은 조직 멤버와 읽기 권한 이상의 저장소 협업자에게만 보이고 그 밖의 사람에게는 보이지 않는다(로그인하지 않은 경우는 2026-12-09에 확인). 그러나 Issues 읽기 권한이 있는 앱은 읽을 수 있다. 그래서 봇과 앱에게 Issue 필드 값을 묻지 않는다. 묻지 않아도 봇이나 앱이 연결된 Issue 요약 등에 스스로 값을 드러낼 수 있다. 봇이나 앱의 댓글에 값이 나오면 에이전트는 답하거나 인용하지 않고, 댓글 주소를 소유자에게만 알린다(공개 댓글에 쓰지 않는다). 소유자가 그 댓글을 고치지 않고 지운다. 고치면 수정 기록에 값이 남는다.
 - 공개 Issue에 글을 쓰는 스킬(triage의 agent brief, wayfinder 지도의 Decisions-so-far)에는 공개해도 되는 결정만 쓴다. 내부 판단은 `internal` Issue에 둔다.
 
 근거(2026-12-09 확인): [Managing issue fields](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/managing-issue-fields), [Adding items automatically](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/adding-items-automatically), [Issue field values REST API](https://docs.github.com/en/rest/issues/issue-field-values), [Issue fields GA](https://github.blog/changelog/2026-07-02-issue-fields-are-now-generally-available/).
