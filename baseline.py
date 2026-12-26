@@ -75,6 +75,15 @@ CORE_DENY = (
     "Bash(gh api *method*'DELETE'*)", "Bash(gh api *method*'delete'*)",
     'Bash(gh api *method*"DELETE"*)', 'Bash(gh api *method*"delete"*)',
 )
+# The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
+# v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
+# every `gh api` write: an issue comment (`-F body=@file`), closing an issue (`-X PATCH`). The other 16 name a path
+# or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with CORE_DENY, which
+# denies the merges, DELETE, secret files and most of the settings writes they asked about. Not denied: a REST PATCH of
+# the repository or organization itself (repos/o/r -f visibility=public), which only the first five matched;
+# disablePullRequestAutoMerge, which can be undone; and a few GraphQL mutations *Repository* and *Environment* also
+# matched (project links, environment order, custom property promotion). A rule sees only the text of the command.
+# Other ask lines are left.
 OLD_ASK = (
     "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
     "Bash(gh api *--input*)",
@@ -942,6 +951,7 @@ BOT = "dependabot[bot]"
 INSTRUCTIONS = {"AGENTS.MD", "CLAUDE.MD", "REVIEW.MD"}
 DOC_SUFFIXES = (".md", ".rst", ".adoc")  # not .mdx (a build runs it as JSX), not .txt (build and dependency lists)
 AGENT_DIRS = {".claude", ".agents", ".codex", ".cursor"}
+# shortcut: common manifest and lockfile names only; add a name when a repo's Dependabot touches another.
 MANIFESTS = {
     "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock",
     "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock", "setup.py", "setup.cfg",
@@ -3232,6 +3242,8 @@ def external_reviews(repo, number, reported, reviews, settled=frozenset(), comme
     found += [c for c in issue_comments if not (enqueue_traffic(c) or bot_notice(c) or (
         (c.get("user") or {}).get("login") == ACTIONS_BOT
         and (c.get("body") or "").startswith("<!-- merge-queue-dequeued:v1 -->\n")))]
+    # shortcut: a finding added only by editing a bot's old comment (by the bot, or by a person with
+    # write access) goes unseen, e.g. a pre-merge check turning red; count those edits if that happens.
     items += [(c["created_at"] if is_bot(c.get("user")) else max(c["created_at"], c.get("updated_at") or ""), c) for c in found]
     return sorted({(item.get("user") or {}).get("login") or "ghost" for at, item in items if at and at > reported})
 
