@@ -120,7 +120,7 @@ if [ -f .baseline/baseline.py ]; then python3 -I .baseline/baseline.py run setup
 
 ## Projects 스레드의 deny
 
-Projects 스레드는 저장소의 `.claude/settings.json` 권한 규칙·훅·env를 적용하지 않는다. 근거: [Projects](https://code.claude.com/docs/en/claude-projects) 「What threads pick up from your repositories」, [Settings](https://code.claude.com/docs/en/settings) 「Settings in cloud sessions」(2026-12-05 확인). baseline-e2e 실측(dproj282·cproj282)에서 `gh api -X DELETE .../labels/...`가 막히지 않았다. 메인 push는 GitHub ruleset이, 어려움 PR은 `enqueue`가 그대로 막았다.
+Projects 스레드는 저장소의 `.claude/settings.json` 권한 규칙·훅·env를 적용하지 않는다. 근거: [Projects](https://code.claude.com/docs/en/claude-projects) 「What threads pick up from your repositories」, [Settings](https://code.claude.com/docs/en/settings) 「Settings in cloud sessions」(2026-12-05 확인). baseline-e2e 실측(dproj282·cproj282)에서 `gh api -X DELETE .../labels/...`가 막히지 않았다. 메인 push는 GitHub ruleset이, 소유자 병합 PR(당시 이름은 어려움 PR)은 `enqueue`가 그대로 막았다.
 
 메우는 법은 Default 클라우드 환경의 setup script다. 스크립트가 코어의 `permissions.deny`를 사용자 설정(`/root/.claude/settings.json`, `/home/claude/.claude/settings.json`)에 합친다. 규칙을 더하기만 하고 지우지 않는다. 다른 환경을 쓰는 프로젝트가 있으면 그 환경에도 넣는다.
 

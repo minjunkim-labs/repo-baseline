@@ -47,6 +47,10 @@ CORE_DENY = (
     "Bash(gh api *--input*.env*)", "Bash(gh api *--input*.pem*)", "Bash(gh api *--input*.key*)",
     "Bash(gh api *--input*.p12*)", "Bash(gh api *--input*.ssh/*)",
     "Bash(gh api *--input*.aws/*)",
+    # Repository writes the narrow lines of OLD_ASK asked about: REST paths, then GraphQL mutation names (schema of
+    # 2026-12-23; no v1 line matched enablePullRequestAgentMerge). Broader words (/merge,
+    # Repository, Environment) also match reads such as ?ref=refs/pull/1/merge, "... on Repository" and isCrossRepository.
+    # updateOrganization and updateEnterprise are wider than the v1 lines on purpose: every such name is a settings write.
     "Bash(gh api *actions/variables*)", "Bash(gh api */environments*)",
     "Bash(gh api */invitations*)", "Bash(gh api *actions/permissions*)",
     "Bash(gh api */merges*)", "Bash(gh api */merge-upstream*)", "Bash(gh api *BranchProtectionRule*)",
@@ -77,13 +81,13 @@ CORE_DENY = (
 )
 # The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
 # v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
-# every `gh api` call that names a method, reads a field from a file or takes `--input`: an issue comment
-# (`-F body=@file`), closing an issue (`-X PATCH`). The other 16 name a path or a GraphQL word and match reads too.
-# upgrade and fix-settings drop them only together with CORE_DENY, which denies the merges, DELETE, secret files and
-# most of the settings writes they asked about. Not denied, for example: a REST PATCH of the repository or organization
-# itself (-X PATCH repos/o/r -f visibility=public), which only the first five matched; disablePullRequestAutoMerge,
-# which can be undone; and a few GraphQL mutations *Repository* and *Environment* also matched (project links,
-# environment order, custom property promotion). A rule sees only the text of the command. Other ask lines are left.
+# how a call is written, so ordinary writes too: an issue comment (`-F body=@file`), closing an issue (`-X PATCH`).
+# The other 16 name a path or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with
+# CORE_DENY, which denies the merges, DELETE, secret files and most of the settings writes they asked about. Not denied:
+# REST writes that only the first five matched, such as a PATCH of the repository or organization itself
+# (-X PATCH repos/o/r -f visibility=public); disablePullRequestAutoMerge, which can be undone; and a few GraphQL
+# mutations *Repository* and *Environment* also matched (project links, environment order, custom property promotion).
+# A rule sees only the text of the command.
 OLD_ASK = (
     "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
     "Bash(gh api *--input*)",
@@ -99,7 +103,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "728f50e85b8fb6260336bb84bfc493fe201c44728eb5772a8e132b9433e209ac"},
     ".github/pull_request_template.md": {"sha256": "fd063232b278723327546473435568cd531df7622385e1aa6188ef619ca9fa72"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "8b9edf85413e83db8e8767b98312f523c7e8d4c154b2a7c1f77225d41b61d1f5"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "a0ebb262585cdfb93a0ce1c324ce825bfc572a4466db7738a117fc9b50c2c272"},
     ".claude/hooks/check.py": {"sha256": "eda952d34813baba1be042fb053e28b00e2eed632d34bb981e61100accd787f1"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
     "docs/agents/triage-labels.md": {"seed_sha256": "c628a76f84db7988ac9a98806cb3a8b8da690aa884b20da07a6f2dd3511dab05"},
@@ -951,7 +955,8 @@ BOT = "dependabot[bot]"
 INSTRUCTIONS = {"AGENTS.MD", "CLAUDE.MD", "REVIEW.MD"}
 DOC_SUFFIXES = (".md", ".rst", ".adoc")  # not .mdx (a build runs it as JSX), not .txt (build and dependency lists)
 AGENT_DIRS = {".claude", ".agents", ".codex", ".cursor"}
-# shortcut: common manifest and lockfile names only; add a name when a repo's Dependabot touches another.
+# shortcut: common manifest and lockfile names only; add a name when a repo's Dependabot touches another. is_sensitive
+# reads this list too.
 MANIFESTS = {
     "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock",
     "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock", "setup.py", "setup.cfg",
