@@ -42,6 +42,8 @@
       "Read(**/.env*/**)",
       "Read(~/.ssh/**)",
       "Read(~/.aws/**)",
+      "Read(**/.ssh/**)",
+      "Read(**/.aws/**)",
       "Bash(git push * main)",
       "Bash(git push * main *)",
       "Bash(git push *:main)",
