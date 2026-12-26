@@ -1,0 +1,1 @@
+- `WORKFLOW.md` 「단계별 스킬」의 검증 단계에 Claude Code 기본 스킬 `/verify` 안내를 더한다. 소비 레포에서 옮길 일은 없다.
