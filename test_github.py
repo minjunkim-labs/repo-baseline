@@ -1147,8 +1147,8 @@ class MergeQueueDequeuedWorkflowTests(unittest.TestCase):
 
     def test_permissions_are_minimal_and_nothing_is_checked_out(self):
         self.assertIn("\npermissions: {}\n", self.code)
-        self.assertIn("    permissions:\n      actions: read ", self.code)
-        self.assertIn("\n      checks: read ", self.code)
+        self.assertIn("    permissions:\n      actions: read\n", self.code)
+        self.assertIn("\n      checks: read\n", self.code)
         self.assertIn("\n      pull-requests: write ", self.code)
         for word in ("contents:", "issues:", "id-token:", "statuses:", "checks: write"):
             self.assertNotIn(word, self.code)

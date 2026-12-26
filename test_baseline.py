@@ -1111,7 +1111,7 @@ class SourceTests(unittest.TestCase):
     def test_workflow_hashes_match_github(self):
         import baseline as b
         actual = {f".github/workflows/{p.name}": b.sha256(p.read_bytes()) for p in (ROOT / "github").glob("*.yml")
-                  if b"Copy to .github/workflows/" in p.read_bytes().split(b"\n", 1)[0]}
+                  if b"\njobs:\n" in p.read_bytes()}
         self.assertEqual(b.WORKFLOWS, actual, "github/의 workflow를 고쳤으면 baseline.py의 WORKFLOWS를 이 값으로 바꾼다")
 
     def test_skill_copies_match_the_lock(self):
@@ -5779,7 +5779,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
 
     def test_hook_unlabels_only_the_labels_github_apply_makes(self):
         import baseline as b
-        hook = re.search(r"^LABELS = (\{.*?\})$", self.HOOK.read_text(encoding="utf-8"), re.M | re.S)
+        hook = re.search(r"^REMOVABLE_LABELS = (\{.*?\})$", self.HOOK.read_text(encoding="utf-8"), re.M | re.S)
         self.assertEqual(ast.literal_eval(hook.group(1)), {label["name"] for label in b.LABELS} - {"ready-for-human", "wontfix"})
 
     def test_says_nothing_for_other_subcommands_options_or_shell_syntax(self):
