@@ -42,6 +42,10 @@
   3. 그 PR이 `main`에 병합되면 `release-tag` workflow가 `VERSION`을 읽어 `v<판>` 태그를 그 병합 commit에 낸다. 사람도 에이전트도 태그를 직접 내지 않는다.
   4. 병합 뒤 태그가 나오지 않으면 Actions에서 `release-tag`를 `workflow_dispatch`로 돌린다. 릴리스 노트가 그 commit에 없어 실패했으면 노트와 `VERSION`을 함께 올린 새 릴리스 PR로 고친다.
 - 릴리스 노트 누락으로 태그 생성에 실패하면 위 절차대로 복구 PR을 연다. 새 변경을 배포하는 릴리스 PR은 `changelog.d`에 소비 레포가 손으로 할 일이 있는 항목이나 `upgrade`가 쓰는 파일을 바꾸는 항목이 있을 때만 연다. 어느 조건에도 해당하지 않는 항목만 쌓였으면 다음 릴리스에 함께 낸다.
+- 새 변경을 배포하는 릴리스 PR은 지난 릴리스 태그에서 7일이 지난 뒤에 연다. 쌓인 `github/*.yml` 변경도 그 판에 함께 낸다.
+  - 예외: 장애(CI·병합·도구가 막힘), 되돌림, 보안 수정은 바로 낸다. Summary에 그 PR이나 Issue 번호를 쓴다. 공개하지 않은 취약점이면 번호와 내용 없이 "보안 수정"만 쓴다(POLICY §8).
+  - 소비 레포에는 새 판이 나오기 전에 변경을 손으로 옮기지 않는다. 급한 수정도 바로 낸 새 판을 `upgrade`로 받는다.
+- 2027-01-25까지 `POLICY.md`·`core/`·`baseline.py`·`prompts/`에는 장애·되돌림·보안 수정, 규칙이나 장치를 지우거나 줄이는 변경, 릴리스 PR만 받는다. `baseline.py`의 해시를 함께 바꾸는 `github/*.yml` 변경과 스킬 사본 갱신(`skills-bump`)에도 같은 제한을 둔다. 다른 결함은 Issue로 남기고 개선거리는 끝 보고에 목록으로만 적는다(POLICY §8). 그날이 지나면 이 줄을 지운다.
 - 같은 사실을 README, `docs/start.md`, `prompts/setup.md`에 적었으면 함께 고친다.
 - 리뷰의 `REVIEW.md`·`.baseline/baseline.py`는 `origin/main` 판을 쓰고, `POLICY.md`·`prompts/review.md`는 `.baseline/baseline.json`에 적힌 판의 태그에서 읽는다.
 - 에이전트 도구의 문서를 근거로 쓰면 공식 문서 링크와 확인일을 적는다. 코어에 특정 도구·모델 이름을 넣지 않는다. 단 `skills/skills.lock.json`이 고정한 upstream 사본은 예외다.
