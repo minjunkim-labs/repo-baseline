@@ -4321,10 +4321,16 @@ def cmd_review_report(args):
             reviewed = review_fields("## Review\n" + text)["리뷰한 head"]
             # POLICY §5: a report on an earlier head stands when the commits after it changed only docs
             at = reviewed if reviewed != head and docs_after_review(snap, reviewed) is None else head
-            problems = report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
             checked = preflight(snap, args.remote)
             if checked is None or checked["head"] != head:
                 raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
+            uncovered = []
+            # §3: a docs-only owner-merge PR has one round, so its fixes are already pushed when the report is written.
+            # The file's own `재리뷰 예외:` lines count as `--exception` would after a report on the reviewed head.
+            if at != reviewed and SHA_RE.fullmatch(reviewed or "") and exception_reasons(section(("## Review\n" + text).encode("utf-8"), "Review")):
+                uncovered, _ = exception_problems(snap, text, {}, pr_kind(checked, review_fields("## Review\n" + text)))
+                at = head if uncovered else reviewed
+            problems = uncovered + report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
             text, unseen = match_review_runs(text, checked["kind"], no_record)
             problems += unseen
         if problems:

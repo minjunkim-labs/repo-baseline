@@ -103,7 +103,7 @@ PR 본문 Merge Danger에 영향 범위와 revert로 돌아오지 않는 것(예
 - head가 바뀌면 다시 리뷰한다. 아래는 다시 리뷰하지 않는다. 도구가 확인하지 못하면(조상 아님, 잘린 목록, 읽기 실패) 다시 리뷰한다.
   - PR 자신의 변경이 같음: base를 merge만 해서 base 대비 diff가 바이트까지 같고, 그사이 base가 PR이 바꾼 파일을 건드리지 않았다.
   - 에셋·upgrade·Dependabot PR: 뒤 커밋이 모두 §3의 문서만 바꿨다(merge 커밋은 안 된다). `enqueue`에는 지금 head를 준다.
-  - 소유자 병합 PR의 재리뷰 예외: 뒤 커밋이 문서뿐이거나 리뷰 지적을 그대로 고쳤다. PR 자신의 커밋마다 `review-report <PR> --exception <SHA>=<까닭>`으로 적는다. 모두 적으면 P1도 막지 않고, 고쳤는지는 소유자가 diff로 본다. 새 동작을 더했으면 다시 리뷰한다.
+  - 소유자 병합 PR의 재리뷰 예외: 뒤 커밋이 문서뿐이거나 리뷰 지적을 그대로 고쳤다. PR 자신의 커밋마다 `review-report <PR> --exception <SHA>=<까닭>`으로 적는다. 보고 전에 이미 고쳤으면 `--file`의 글에 `재리뷰 예외: <SHA> <까닭>` 줄로 적는다. 모두 적으면 P1도 막지 않고, 고쳤는지는 소유자가 diff로 본다. 새 동작을 더했으면 다시 리뷰한다.
   - 자동 병합하는 코드에는 위 셋을 쓰지 않는다. 「리뷰한 head」가 지금 head와 같아야 한다.
 - GitHub 저장소는 조직 소유 공개 저장소로 두고 PR 필수, 필수 CI, 머지 큐, force push·삭제 금지를 켠다. 머지 큐는 그때만 쓸 수 있다([문서](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue), 2026-11-16 확인).
 - 클라우드 에이전트에게 주는 비밀값에는 병합 권한이 없다.

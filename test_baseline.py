@@ -4934,6 +4934,24 @@ class ReviewReportTests(unittest.TestCase):
             if not written:
                 self.assertIn(f"「리뷰한 head」가 지금 PR head {HEAD}가 아니다", out)
 
+    def test_a_report_on_an_earlier_head_of_a_hard_pr_needs_a_written_exception_for_every_later_commit(self):
+        other = "e" * 40
+        hard = self.HARD.format(head=self.REVIEWED)
+        for commits, text, reason in (
+                ((HEAD,), hard + f"재리뷰 예외: {HEAD} 지적대로 고쳤다\n", None),
+                ((HEAD,), hard, "지금 PR head"),
+                ((other, HEAD), hard + f"재리뷰 예외: {HEAD} 지적대로 고쳤다\n", f"빠진 커밋: {other[:7]}"),
+                ((HEAD,), hard.replace("소유자 병합", "자동 병합") + f"재리뷰 예외: {HEAD} x\n", "소유자 병합 PR만")):
+            gh = self.hard(commits=commits)
+            body = gh.body
+            code, out = self.report(gh, text)
+            self.assertEqual(code, 1 if reason else 0, out)
+            if reason:
+                self.assertIn(reason, out)
+                self.assertEqual((gh.body, gh.writes), (body, []), out)
+            else:
+                self.assertIn(f"재리뷰 예외: {HEAD} 지적대로 고쳤다\n", gh.body)
+
     def test_an_exception_adds_one_line_per_later_commit_and_keeps_the_reviewer_s_report(self):
         gh = self.hard()
         code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
