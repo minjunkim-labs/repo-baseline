@@ -2137,7 +2137,7 @@ class UpgradeTests(unittest.TestCase):
             return REAL_RUN(argv, **kwargs) if argv[:1] == ["git"] and "--git-dir" in argv else self.gh.run(argv, **kwargs)
         out = StringIO()
         with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host), \
-                mock.patch.dict(self.b.GIT_TREES, clear=True), mock.patch.dict(self.b.GIT_DIRS, clear=True), \
+                mock.patch.object(self.b, "GIT_READS", self.b.GitReads()), \
                 mock.patch.object(self.b, "repo_root", lambda: self.repo), redirect_stdout(out), redirect_stderr(out):
             code = self.b.main(["upgrade", "v2.0.1"])
         self.assertEqual(code, 0, out.getvalue())
@@ -4001,16 +4001,13 @@ class ApiCountTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.origins = {}
-        for name in ("GIT_TREES", "GIT_DIRS", "GIT_SIZES"):
-            patcher = mock.patch.dict(getattr(b, name), clear=True)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(b, "GIT_READS", b.GitReads())
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def origin(self, base, commits):
         """(base SHA, head SHA, host): o/r with base on main and one commit per {path: bytes or None} in commits."""
-        self.b.GIT_TREES.clear()
-        self.b.GIT_DIRS.clear()
-        self.b.GIT_SIZES.clear()
+        self.b.GIT_READS = self.b.GitReads()
         root = Path(tempfile.mkdtemp(dir=self.tmp.name))
         host, work = root / "host", root / "work"
         work.mkdir()
@@ -4095,8 +4092,7 @@ class ApiCountTests(unittest.TestCase):
         base, per, head = self.split(files, commits, hard)
         key = (files, commits, hard)
         if key in self.origins:
-            for cache in (self.b.GIT_TREES, self.b.GIT_DIRS, self.b.GIT_SIZES):
-                cache.clear()
+            self.b.GIT_READS = self.b.GitReads()
         else:
             self.origins[key] = self.origin(base, per), self.listed
         shas, self.listed = self.origins[key]
@@ -4221,7 +4217,7 @@ class ApiCountTests(unittest.TestCase):
                               ({"REVIEW.md": big}, True)):
             shas = self.origin(base, [changes])
             code, out = self.run_main(EnqueueGitHub(base, dict(base, **changes)), argv, shas[:2], shas[2])
-            here = REAL_RUN(["git", "--git-dir", self.b.GIT_DIRS[shas[2], "o/r"], "cat-file", "-e", blob(big)["sha"]],
+            here = REAL_RUN(["git", "--git-dir", self.b.GIT_READS.dirs[shas[2], "o/r"], "cat-file", "-e", blob(big)["sha"]],
                             capture_output=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
             self.assertNotEqual(here.returncode, 0, "the big blob was fetched")
             rest_code, rest_out = self.run_main(EnqueueGitHub(base, dict(base, **changes)), argv)
@@ -4251,14 +4247,14 @@ class ApiCountTests(unittest.TestCase):
             self.assertEqual(self.b.contents("o/r", "docs/a.md", head), b"a\n")
             with self.assertRaisesRegex(OSError, f"src/big.bin: {self.b.MAX_READ}바이트를 넘는다"):
                 self.b.contents("o/r", "src/big.bin", head)
-        here = REAL_RUN(["git", "--git-dir", self.b.GIT_DIRS[host, "o/r"], "cat-file", "-e", blob(big)["sha"]],
+        here = REAL_RUN(["git", "--git-dir", self.b.GIT_READS.dirs[host, "o/r"], "cat-file", "-e", blob(big)["sha"]],
                         capture_output=True, env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
         self.assertNotEqual(here.returncode, 0, "the big blob was fetched")
         self.assertFalse([c for c in gh.calls if "/contents/" in c[-1]], gh.calls)
 
     def test_contents_falls_back_if_git_cannot_read_a_cached_blob(self):
         from unittest import mock
-        self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
+        self.b.GIT_READS.commits["o/r", HEAD] = self.b.GitCommit("bare", {"docs/a.md": ("100644", "a" * 40)})
         with mock.patch.object(self.b, "bare_git", side_effect=OSError("git timed out")), \
                 mock.patch.object(self.b, "gh_api", return_value=b"from REST") as rest:
             self.assertEqual(self.b.contents("o/r", "docs/a.md", HEAD), b"from REST")
@@ -4290,7 +4286,7 @@ class ApiCountTests(unittest.TestCase):
 
     def test_contents_rejects_an_oversize_git_blob_before_reading_it(self):
         from unittest import mock
-        self.b.GIT_TREES["o/r", HEAD] = ("bare", {"docs/a.md": ("100644", "a" * 40)})
+        self.b.GIT_READS.commits["o/r", HEAD] = self.b.GitCommit("bare", {"docs/a.md": ("100644", "a" * 40)})
         size = subprocess.CompletedProcess([], 0, str(self.b.MAX_READ + 1).encode(), b"")
         with mock.patch.object(self.b, "bare_git", return_value=size) as git, mock.patch.object(self.b, "gh_api") as rest:
             with self.assertRaisesRegex(OSError, str(self.b.MAX_READ)):

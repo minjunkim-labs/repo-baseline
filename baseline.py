@@ -5,6 +5,7 @@ runs from the pinned copy `.baseline/baseline.py`.
 """
 import argparse
 import ast
+from collections import namedtuple
 import copy
 from datetime import datetime, timedelta, timezone
 import difflib
@@ -949,8 +950,9 @@ MANIFESTS = {
     "pubspec.yaml", "pubspec.lock", "mix.exs", "mix.lock", "packages.lock.json", "Directory.Packages.props",
 }
 GRADES = AUTO, OWNER = "자동 병합", "소유자 병합"
-PR_KINDS = {"docs": (AUTO, "없음(필수 CI만)"), "light": (AUTO, "code-review"), "code": (AUTO, "code-review(지금 head)"),
-            "owner": (OWNER, "code-review와 보안 리뷰")}
+PrKind = namedtuple("PrKind", "grade review")
+PR_KINDS = {"docs": PrKind(AUTO, "없음(필수 CI만)"), "light": PrKind(AUTO, "code-review"),
+            "code": PrKind(AUTO, "code-review(지금 head)"), "owner": PrKind(OWNER, "code-review와 보안 리뷰")}
 CODE_STANDING = "- 상시 지시(자동 병합):"
 CODE_LINES, CODE_FILES = 300, 15
 STANDING = "- 상시 지시:"
@@ -1811,30 +1813,30 @@ def pages(path, key=None, page=1):
 
 
 def contents(repo, rel, ref):
-    if (repo, ref) in GIT_TREES:
-        git_dir, tree = GIT_TREES[repo, ref]
-        if rel not in tree:
+    commit = GIT_READS.commits.get((repo, ref))
+    if commit:
+        if rel not in commit.tree:
             return None
-        mode, oid = tree[rel]
+        mode, oid = commit.tree[rel]
         if mode in ("100644", "100755"):  # REST follows a symlink, so a link (or a folder) still goes there
-            sizes = GIT_SIZES.get((repo, ref), {})
+            sizes = commit.sizes
             if oid in sizes:
                 if sizes[oid] is None:
                     parent = rel.rpartition("/")[0]
-                    sizes.update(tree_blob_sizes(repo, tree[parent][1] if parent else ref))
+                    sizes.update(tree_blob_sizes(repo, commit.tree[parent][1] if parent else ref))
                     if sizes[oid] is None:
                         raise OSError(f"{rel}: 크기를 확인하지 못했다")
                 if sizes[oid] > MAX_READ:
                     raise OSError(f"{rel}: {MAX_READ}바이트를 넘는다")
             try:
-                size = bare_git(git_dir, "cat-file", "-s", oid, repo=repo)
+                size = bare_git(commit.git_dir, "cat-file", "-s", oid, repo=repo)
             except OSError:
                 size = None
             if size is not None:
                 if int(size.stdout) > MAX_READ:
                     raise OSError(f"{rel}: {MAX_READ}바이트를 넘는다")
                 try:
-                    return bare_git(git_dir, "cat-file", "blob", oid, repo=repo).stdout
+                    return bare_git(commit.git_dir, "cat-file", "blob", oid, repo=repo).stdout
                 except OSError:
                     pass
     return gh_api(f"repos/{repo}/contents/{quote(rel)}?ref={quote(ref)}", raw=True)
@@ -1997,9 +1999,21 @@ def replace_block(data, inner):
     return b"".join(lines[:start + 1]) + inner + b"".join(lines[end:])
 
 
-GIT_TREES = {}
-GIT_DIRS = {}
-GIT_SIZES = {}
+class GitCommit:
+    """A commit read over git: the bare repo that holds it, {path: (mode, object SHA)} and {blob SHA: size, None if unknown}."""
+
+    def __init__(self, git_dir, tree):
+        self.git_dir, self.tree, self.sizes = git_dir, tree, {}
+
+
+class GitReads:
+    """What this run fetched over git: the bare repo per (GIT_HOST, repo) and the GitCommit per (repo, SHA)."""
+
+    def __init__(self):
+        self.dirs, self.commits = {}, {}
+
+
+GIT_READS = GitReads()
 
 
 def bare_git(git_dir, *args, check=True, stdin=None, repo=BASELINE_REPO, config=()):
@@ -2030,14 +2044,14 @@ def git_tree(git_dir, sha, repo):
 
 def repo_git_dir(repo):
     """The bare repo git_files and git_changes fetch repo into, made on first use."""
-    if (GIT_HOST, repo) not in GIT_DIRS:
+    if (GIT_HOST, repo) not in GIT_READS.dirs:
         import atexit
         git_dir = tempfile.mkdtemp(prefix="baseline-read-")
         atexit.register(shutil.rmtree, git_dir, True)
         bare_git(git_dir, "init", "-q", "--bare", repo=repo)
         bare_git(git_dir, "remote", "add", "origin", f"{GIT_HOST}/{repo}.git", repo=repo)
-        GIT_DIRS[GIT_HOST, repo] = git_dir
-    return GIT_DIRS[GIT_HOST, repo]
+        GIT_READS.dirs[GIT_HOST, repo] = git_dir
+    return GIT_READS.dirs[GIT_HOST, repo]
 
 
 def git_changes(repo, base, head):
@@ -2084,23 +2098,24 @@ def git_files(repo, sha, paths=None, limit=False):
     if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):  # a branch name stays on REST; also never read as an option
         return
     try:
-        if (repo, sha) not in GIT_TREES:
+        if (repo, sha) not in GIT_READS.commits:
             git_dir = repo_git_dir(repo)
             if bare_git(git_dir, "cat-file", "-e", f"{sha}^{{commit}}", check=False, repo=repo).returncode:
                 bare_git(git_dir, "fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", sha, repo=repo)
-            GIT_TREES[repo, sha] = git_dir, git_tree(git_dir, sha, repo)
-        git_dir, tree = GIT_TREES[repo, sha]
+            GIT_READS.commits[repo, sha] = GitCommit(git_dir, git_tree(git_dir, sha, repo))
+        commit = GIT_READS.commits[repo, sha]
+        git_dir, tree = commit.git_dir, commit.tree
         if paths == ():
             return
         if limit:
-            GIT_SIZES[repo, sha] = dict.fromkeys(oid for mode, oid in tree.values() if mode in ("100644", "100755"))
+            commit.sizes = dict.fromkeys(oid for mode, oid in tree.values() if mode in ("100644", "100755"))
         # --missing=print lists the blobs not here without fetching them
         listed = bare_git(git_dir, "rev-list", "--objects", "--no-object-names", "--no-walk", "--missing=print",
                           sha, repo=repo).stdout.decode("ascii")
         missing = {line[1:].strip() for line in listed.splitlines() if line.startswith("?")}
         want = sorted({oid for path, (mode, oid) in tree.items() if oid in missing and (paths is None or path in paths)})
         if limit:
-            sizes = GIT_SIZES[repo, sha] = dict.fromkeys(missing)
+            sizes = commit.sizes = dict.fromkeys(missing)
             if missing:
                 sizes.update(tree_blob_sizes(repo, sha, recursive=True))
                 want = [oid for oid in want if sizes.get(oid) is not None and sizes[oid] <= MAX_READ]
@@ -2134,7 +2149,7 @@ def git_tag(tag):
         raise OSError(f"태그 {tag}: ls-remote의 커밋 {want}과 받은 커밋 {sha}가 다르다")
     if bare_git(git_dir, "merge-base", "--is-ancestor", sha, "refs/heads/main", check=False).returncode:
         raise OSError(f"태그 {tag}가 {BASELINE_REPO} main에 없는 커밋이다")
-    GIT_TREES[BASELINE_REPO, sha] = git_dir, git_tree(git_dir, sha, BASELINE_REPO)
+    GIT_READS.commits[BASELINE_REPO, sha] = GitCommit(git_dir, git_tree(git_dir, sha, BASELINE_REPO))
     return sha
 
 
@@ -2295,7 +2310,9 @@ def upgrade(root, tag_name, worktree=False):
     Skill files and unedited agent copies that left the managed list are deleted.
     With the ops profile, docs/agents/ops.md takes the tag's wording and keeps its `뺀 도구:` lines.
     worktree: repo-baseline's own release PR, before the tag exists. The source files come from root itself,
-    whose baseline.py already holds the tag's VERSION; release-tag tags that PR's merge commit."""
+    whose baseline.py already holds the tag's VERSION; release-tag tags that PR's merge commit.
+    Write order: before_tool, .baseline/baseline.py, after_tool, baseline.json. A retry after a failure runs the new
+    baseline.py, which no longer knows the old bytes of the before_tool files; baseline.json records a finished run."""
     match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag_name or "")
     if not match:
         raise ValueError(f"태그는 vX.Y.Z 형태여야 한다: {tag_name!r}")
@@ -2368,14 +2385,14 @@ def upgrade(root, tag_name, worktree=False):
         if digest(data, kind) != want:
             raise OSError(f"{repo_rel(rel)}: 태그 {tag}의 기록과 다르다")
         files[rel] = data
-    writes = {".baseline/baseline.py": source}
+    before_tool, after_tool = {}, {}
     for rel, data in files.items():
         (kind, _), = managed[rel].items()
         if kind == "sha256":
-            writes[rel] = data
+            after_tool[rel] = data
             continue
         if not (root / rel).exists() and not linked(root, rel):
-            writes[rel] = data
+            after_tool[rel] = data
             continue
         local = read_file(root, rel)
         if kind == "prefix_sha256":
@@ -2386,11 +2403,11 @@ def upgrade(root, tag_name, worktree=False):
             rest = min(rests, key=len) if rests else None
             if rest is None:
                 raise OSError(f"{rel}: 맨 앞 줄이 판 {recorded.get('version')}의 코어 줄과 다르다. check를 통과하게 고친 뒤 다시 upgrade한다")
-            writes[rel] = data + rest
+            after_tool[rel] = data + rest
             continue
         if block(local) is None:
             raise OSError(f"{rel}: 관리 블록 표시가 하나씩 있어야 한다")
-        writes[rel] = replace_block(local, block(data))
+        after_tool[rel] = replace_block(local, block(data))
     profiles = recorded.get("profiles")
     if isinstance(profiles, list) and "ops" in profiles:
         try:
@@ -2399,7 +2416,7 @@ def upgrade(root, tag_name, worktree=False):
             raise OSError(f"{OPS_PATH}: {error}") from error
         data = upgraded_ops(local, source)
         if data != local:
-            writes = {OPS_PATH: data, **writes}
+            before_tool[OPS_PATH] = data
     old_flows = embedded_assign(read_file(root, ".baseline/baseline.py"), "WORKFLOWS") or {}
     new_flows = embedded_assign(source, "WORKFLOWS") or {}
     for rel, want in sorted(new_flows.items()):
@@ -2424,7 +2441,8 @@ def upgrade(root, tag_name, worktree=False):
         data = fetch("github/" + rel.rsplit("/", 1)[1])
         if data is None or sha256(data) != want:
             raise OSError(f"github/{rel.rsplit('/', 1)[1]}: 태그 {tag}의 기록과 다르다")
-        writes = {rel: data, **writes}
+        before_tool[rel] = data
+    writes = {**before_tool, ".baseline/baseline.py": source, **after_tool}
     settings = ".claude/settings.json"
     touch_settings = (root / settings).exists() or linked(root, settings)
     skill_names = sorted({rel[len(SKILLS):].split("/")[0]
@@ -2675,7 +2693,8 @@ class PRReads:
 
     def tree(self, repo, sha):
         """{path: (mode, object SHA)} of a commit git has read, else None."""
-        return GIT_TREES[repo, sha][1] if (repo, sha) in GIT_TREES else None
+        commit = GIT_READS.commits.get((repo, sha))
+        return commit.tree if commit else None
 
     def file(self, repo, rel, ref):
         return contents(repo, rel, ref)
@@ -2684,7 +2703,7 @@ class PRReads:
         """{SHA: (parents, [{"filename": path}])} of the commits base..head, as REST's commit reads give them, from the
         repo git_changes fetched. {} when git cannot read them, so the caller reads each commit over REST.
         --raw -z puts each path after a `:` record, so a path is never read as a commit line."""
-        git_dir = GIT_DIRS.get((GIT_HOST, repo))
+        git_dir = GIT_READS.dirs.get((GIT_HOST, repo))
         if not (git_dir and SHA_RE.fullmatch(base or "") and SHA_RE.fullmatch(head)):  # never read as an option
             return {}
         try:
@@ -2982,7 +3001,7 @@ def preflight(snap, remote):
                     reasons += [f"자동 병합 아님: {why}" for why in bigger]
             reasons += [f"{name} 예외 아님: {problem}" for name, problem in exceptions]
         report["reasons"] = reasons
-        report["kind"], report["grade"] = kind, PR_KINDS[kind][0]
+        report["kind"], report["grade"] = kind, PR_KINDS[kind].grade
         report["fetch_argv"] = ["git", "fetch", "--no-tags", remote, base,
                                 f"+refs/pull/{number}/head:refs/review-preflight/{remote}/pr/{number}"]
         report["diff_argv"] = ["git", "diff", f"{base}...{head}", "--", ".", ":!.env*", ":!**/.env*"]
@@ -3011,7 +3030,7 @@ def cmd_review_preflight(args):
         print("리뷰 미완(비밀값 파일): " + show(report["env_file_hits"]))
         return code
     print(f"등급: {report['grade']}")
-    print(f"필요한 리뷰: {PR_KINDS[report['kind']][1]}")
+    print(f"필요한 리뷰: {PR_KINDS[report['kind']].review}")
     for reason in report["reasons"]:
         print(f"이유: {show([reason])}")
     print("fetch: " + shlex.join(report["fetch_argv"]))
@@ -3369,7 +3388,7 @@ def cmd_review_status(args):
         left.append("draft PR이다. 리뷰를 맡길 준비가 되면 ready로 바꾼다")
     if blocked:
         left.append("사람의 변경 요청이 남아 있다: " + ", ".join(blocked))
-    print(f"review-status: {repo}#{number} head {head} 등급 {PR_KINDS[kind][0]}")
+    print(f"review-status: {repo}#{number} head {head} 등급 {PR_KINDS[kind].grade}")
     print(f"열린 리뷰 스레드: {len(threads)}개")
     for cid, path, line, login, url in threads:
         print(f"  댓글 {cid} {show(path)}:{line} {show(login)} {url}".rstrip())
