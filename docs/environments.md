@@ -17,7 +17,7 @@
 
 `?`는 공식 문서에서 찾지 못한 것이다. 되는 것으로 보지 않는다. 「로컬」 줄은 원격 연결을 포함한다.
 
-도구는 지금의 공식 제품 이름으로 부른다. Cursor는 2026-11-30에 Grok Build가 됐다. Cursor 데스크톱 앱이 Grok Build 앱(문서의 Agents Window)이고, 옛 Grok CLI와 Cursor CLI(`agent`)를 합친 것이 Grok Build TUI(`grok`, 2.0부터)다. 설정 폴더 이름은 `.cursor/` 그대로다. Gemini CLI는 Antigravity CLI(`agy`)로 바뀌는 중이다.
+도구는 지금의 공식 제품 이름으로 부른다. Cursor는 2026-11-30에 Grok Build가 됐다. Cursor 데스크톱 앱이 Grok Build 앱(주 화면이 Agents Window)이고, 옛 Grok CLI와 Cursor CLI(`agent`)를 합친 것이 Grok Build TUI(`grok`, 2.0부터)다. 앱의 설정 폴더는 `.cursor/` 그대로고, TUI의 설정 폴더는 `.grok/`이다. Gemini CLI는 Antigravity CLI(`agy`)로 바뀌는 중이다.
 
 | 도구·위치 | 지침 파일 | 저장소 스킬 폴더 | 저장소 deny·훅 | GitHub | 비밀값 |
 | --- | --- | --- | --- | --- | --- |
@@ -29,7 +29,7 @@
 | Grok Build 앱 로컬(옛 Cursor) | `AGENTS.md`, `.cursor/rules/` | `.agents/`·`.cursor/`·`.claude/`·`.codex/`의 `skills/` | `.cursor/hooks.json`과 `.claude/settings.json`의 훅(기본 켜짐), `.cursor/sandbox.json`, deny ? | 로컬 | 내 기기 |
 | Grok Build 자체 워커(내 기기) | 로컬과 같음 | `.cursor/`·`.agents/`의 `skills/` | 프로젝트 훅 실행 | 로컬 | 기기 인증 |
 | Grok Build 클라우드 | `AGENTS.md` | `.cursor/skills/`(`.agents/`·`.claude/`는 ?), 내 기기의 `~/.agents/skills/`·동기화하지 않은 스킬은 안 감 | `.cursor/hooks.json`의 command 훅만, deny ? | push·PR·`gh` 됨(좁은 토큰, workflow 실행 불가), GraphQL ? | 대시보드 Secrets. Environment Variable은 에이전트에 보임 |
-| Grok Build TUI 로컬(`grok`) | `AGENTS.md`·`CLAUDE.md`, `.grok/rules/`·`.claude/rules/`·`.cursor/rules/` | `.grok/`·`.claude/`·`.cursor/`의 `skills/`(저장소 `.agents/skills/`는 ?) | `.grok/hooks/`·`.claude/settings.json`·`.cursor/hooks.json`의 훅(신뢰한 프로젝트만), `.claude/settings.json` deny ? | 로컬 | 내 기기. `.envrc` 변수를 bash에 넣는 것이 기본 |
+| Grok Build TUI 로컬(`grok`) | `AGENTS.md`·`CLAUDE.md`, `.grok/rules/`·`.claude/rules/`·`.cursor/rules/` | `.grok/`·`.claude/`·`.cursor/`의 `skills/`(저장소 `.agents/skills/`는 ?, 개명 전 Grok CLI는 실측으로 읽음) | `.grok/hooks/`·`.claude/settings.json`·`.cursor/hooks.json`의 훅(신뢰한 프로젝트만), `.grok/config.toml`의 `[permission]` deny, `.claude/settings.json` deny ? | 로컬 | 내 기기. `.envrc` 변수를 bash에 넣는 것이 기본 |
 | Grok Bot 클라우드 | ? | 계정 스킬 라이브러리, 저장소 폴더 ? | 저장소 설정 없음(앱 설정의 규칙) | GitHub 연결 앱, push·PR ?(코딩은 Grok Build 클라우드에 넘김) | Vault·secret 카드, 모델에 안 보임 |
 | Antigravity 로컬(앱·CLI·IDE) | `AGENTS.md`, `GEMINI.md`, `.agents/rules/`. 찾은 규칙은 모두 합친다(누적) | `.agents/skills/` | `.agents/hooks.json`, deny는 전역 설정만 | 로컬 | 내 기기. 터미널 샌드박스를 켜면 `~/.ssh`·`.env`를 막는다 |
 | Gemini CLI 로컬(무료·개인 요금제는 2026-06-18에 Antigravity CLI로 대체) | `GEMINI.md`(`context.fileName`으로 `AGENTS.md`) | `.gemini/`·`.agents/`의 `skills/` | `.gemini/settings.json`·훅(신뢰 폴더) | ? | `.env`는 신뢰 폴더만 |
