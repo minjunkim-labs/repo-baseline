@@ -19,6 +19,12 @@ Matt Pocock 스킬이 뼈대이고, pstack은 Matt가 비우는 칸에만 쓴다
 | PR 본문 | 칸은 PR 템플릿이 정한다. Matt `pr`은 글쓰기 지침으로만 쓴다 | pstack `ketchup`·`show-me-your-work` |
 | 회고 | 세션 하나는 `/retro`. 같은 지적이나 되돌림이 여러 PR에 쌓였으면 `/retro`에 `prompts/retro.md`를 함께 준다. pstack `correct`는 소유자가 원할 때 쓴다 | |
 
+Claude Code에서 검증 절차를 프로젝트 스킬로 남길 때는 이름을 보고 고른다([문서](https://code.claude.com/docs/en/skills#run-and-verify-your-app), 2026-12-26 확인).
+
+- 실행 절차만 남기려면 기본 스킬 `/run-skill-generator`를 쓴다. 빌드하고 띄우는 법을 `.claude/skills/run-<name>/`에 남기고, `/verify`가 그 절차를 따른다. 커밋마다 돌리라는 지시는 붙지 않지만, Claude가 필요하다고 보면 스스로 부를 수 있다. 커밋하면 이것도 소유자 병합이다(POLICY §4).
+- 이름이 `verify`인 스킬(`.claude/skills/verify/`)은 커밋할 때마다 검증을 돌리려는 저장소만 둔다. 세션을 시작할 때 이 스킬이 있으면 Claude Code(v2.1.286 이상)가 커밋 직전마다 돌리라고 지시한다. 문서나 테스트만 바꾼 커밋은 뺀다. `code-review` 전마다 커밋하므로 리뷰 라운드마다 앱을 다시 띄울 수 있다. 저장소 루트에 두면 기본 `/verify`를 대신한다.
+- `verify` 스킬을 두되 자동 실행을 끄려면 그 `SKILL.md`의 frontmatter에 `disable-model-invocation: true`를 쓴다.
+
 pstack 스킬에 적힌 Cursor 경로는 다른 도구에서 바꿔 읽는다. `create-verification-skill`이 만드는 `.cursor/skills/verify-<app>/`는 `.claude/skills/verify-<app>/`에 두고, 그 `SKILL.md` 경로를 프로젝트 `AGENTS.md` 길잡이 표에 한 줄로 적는다(`.agents/skills/`만 읽는 도구도 찾게). 이 스킬은 프로젝트만의 스킬이다. `arena`가 읽는 `~/.cursor/rules/pstack-models.mdc`가 없으면 스킬에 적힌 기본값을 쓴다.
 
 Matt 스킬은 트래커·라벨·도메인 문서 설정을 `docs/agents/`에서 읽는다. `/setup-matt-pocock-skills`가 만드는 파일(`issue-tracker.md`는 GitHub, `triage-labels.md`는 아래 상태 라벨 5개, `domain.md`는 루트 `GLOSSARY.md`와 `docs/adr/`)을 고정한 판의 seed로 둔 시작 파일이다. `init`·`migrate`가 없을 때만 쓰고, 그 뒤로는 저장소가 고친다(용어는 [GLOSSARY.md](GLOSSARY.md)).

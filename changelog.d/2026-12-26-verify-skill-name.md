@@ -1,0 +1,1 @@
+- `WORKFLOW.md` 「단계별 스킬」에 이름이 `verify`인 프로젝트 스킬은 Claude Code가 커밋 직전마다 돌린다는 것과, 실행 절차만 남길 때 쓰는 `/run-skill-generator`를 적는다. 소비 레포에서 옮길 일은 없다.
