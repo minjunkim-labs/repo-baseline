@@ -916,7 +916,7 @@ MANAGED = {
 }
 WORKFLOWS = {
     ".github/workflows/ci.yml": "e452e3d01cea2e3aa0d1b43c2230fabb4ec994c8ed5181ae79dff6bf0b3b2078",
-    ".github/workflows/enqueue.yml": "62e8efd4193d3a0ac8620f2ea87ea611ec7f259b03f34cc303da4bb5b095038b",
+    ".github/workflows/enqueue.yml": "12537e07f3b6aa0266a957637c984151514ac406542716d385f278df2cfff4c9",
     ".github/workflows/main-ci-alert.yml": "9dc7c386a5a45e1a37a7d2f308baff55e01c77f0ee00e21614df7caacb736602",
     ".github/workflows/merge-queue-dequeued.yml": "d4319d4babe39df8934d74b5efc968755b60209b0cbddd84ef5988eb69593adc",
     ".github/workflows/rerun-unacquired.yml": "3ce39bccfdf7f7c5799d9ef83031e18ba4aa51617a51a4b75a16ed896855c474",
@@ -955,6 +955,8 @@ BOT = "dependabot[bot]"
 INSTRUCTIONS = {"AGENTS.MD", "CLAUDE.MD", "REVIEW.MD"}
 DOC_SUFFIXES = (".md", ".rst", ".adoc")  # not .mdx (a build runs it as JSX), not .txt (build and dependency lists)
 AGENT_DIRS = {".claude", ".agents", ".codex", ".cursor"}
+# shortcut: common manifest and lockfile names only; add a name when a repo's Dependabot touches another. is_sensitive
+# reads this list too.
 MANIFESTS = {
     "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock",
     "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock", "setup.py", "setup.cfg",
@@ -1563,6 +1565,7 @@ def cmd_migrate(args):
     if not args.apply:
         print("migrate: 계획을 받아들이려면 --apply를 붙여 다시 돌린다")
         return 0
+    # CLAUDE.md last: its text is in the new AGENTS.md only once that write has landed.
     for rel in sorted(writes, key=lambda rel: rel == "CLAUDE.md"):
         (target / rel).parent.mkdir(parents=True, exist_ok=True)
         replace_file(target / rel, writes[rel])

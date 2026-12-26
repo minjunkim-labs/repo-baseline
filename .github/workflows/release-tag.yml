@@ -1,6 +1,7 @@
 name: release-tag
 
 # A cloud session cannot push tags (its proxy only allows the working branch), so the tag comes from here.
+# Limit: if one push brings two releases at once, only the last VERSION is tagged.
 on:
   push:
     branches: [main]
@@ -17,6 +18,7 @@ concurrency:
 jobs:
   release-tag:
     name: release-tag
+    # A dispatch from another branch would tag that branch's history.
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

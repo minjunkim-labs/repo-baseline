@@ -49,5 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASELINE_QUEUE_TOKEN: ${{ steps.queue-token.outputs.token }}
+          # baseline.py before v2.13.3 stops only on this value, not on an empty token. Without a token it would queue
+          # the PR with GITHUB_TOKEN.
           QUEUE_TOKEN_OUTCOME: ${{ steps.queue-token.outputs.token == '' && 'failure' || steps.queue-token.outcome }}
         run: python3 -I .baseline/baseline.py enqueue-comment
