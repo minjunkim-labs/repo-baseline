@@ -1,24 +1,7 @@
-# repo-baseline v2 rerun-unacquired workflow (github/README.md). Copy to .github/workflows/rerun-unacquired.yml.
-# GitHub sometimes finds no hosted runner for a job (macOS above all). The job then ends without one step having run, and the
-# aggregate job that needs it fails. This workflow waits, then re-runs the failed jobs of such a run. It re-runs nothing when
-# any job failed for another reason, and it never changes a check result: the re-run jobs report their own.
-# It checks out nothing and runs no PR code. A workflow_run job has a write token, so event values reach the shell only
-# through env, and the head branch name (the PR author picks it) only as a gh field.
-# This file changes workflow permissions, so the PR that adds it is merged by the owner (POLICY §3).
 # Docs checked 2026-12-24:
 # - https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
 #   (runs only when this file is on the default branch; can hold write tokens even if the first workflow could not; "You can't
 #   use workflow_run to chain together more than three levels of workflows"; whether re-runs count as levels is not said)
-# - https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run ("Re-run all of the failed jobs
-#   and their dependent jobs")
-# - https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs (same commit SHA and ref; up to 30
-#   days after the first run and 50 re-runs; other jobs keep their outputs from the previous attempt)
-# - https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt (total_count, steps, runner_id,
-#   runner_name, check_run_url)
-# - https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps (re-run: Actions write; runs and jobs:
-#   Actions read; annotations: Checks read; list pull requests: Pull requests read; list commits: Contents read)
-# - https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax (the default shell is `bash -e`, without
-#   pipefail)
 # Not documented:
 # - The two annotation messages below. Both were read from real check runs (2026-12-24). If GitHub rewords them, nothing re-runs.
 # - Whether a run that GITHUB_TOKEN re-ran starts workflow_run again when it completes. The GITHUB_TOKEN page says events the
@@ -29,7 +12,6 @@
 #   created 18:48:15Z); the two are matched by time. That repository re-runs whole runs (POST .../rerun). With
 #   rerun-failed-jobs it comes too: https://github.com/minjunkim-labs/repo-baseline/actions/runs/51593537945 got attempts 2
 #   and 3 from this workflow (2026-12-24). A 4th attempt by the bot was not seen. If the event does not come, the re-runs just stop.
-# WAIT_SECONDS is a choice, not a value derived from data.
 name: rerun-unacquired
 
 on:
@@ -42,7 +24,7 @@ permissions: {}
 
 jobs:
   rerun:
-    # No merge_group: a PR that left the queue does not come back when its run is re-run. No forks.
+    # No merge_group: a PR that left the queue does not come back when its run is re-run.
     if: >-
       ${{ github.event.workflow_run.conclusion != 'success'
       && (github.event.workflow_run.event == 'pull_request'
@@ -50,18 +32,17 @@ jobs:
       && github.event.workflow_run.head_branch == github.event.repository.default_branch))
       && github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20   # must stay above WAIT_SECONDS
+    timeout-minutes: 20
     permissions:
-      actions: write         # read runs and jobs, re-run the failed jobs
-      checks: read           # read the annotation that says no runner took the job
-      contents: read         # read the head commit of the default branch
-      pull-requests: read    # see whether the commit is still the head of an open PR
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
     steps:
       - name: Re-run jobs that got no runner
         env:
           # Jobs that fail only because a job they need did not succeed: a JSON array of job names.
           AGGREGATE_JOBS: '["ci"]'
-          # No re-run once the run has had this many attempts, the first one included.
           MAX_ATTEMPTS: 6
           WAIT_SECONDS: 600
           GH_TOKEN: ${{ github.token }}
@@ -84,12 +65,11 @@ jobs:
           fail() { echo "::error::$1"; report "오류라서 다시 돌리지 않는다: $1"; exit 1; }
 
           # Every answer goes to a file and is checked before use: an exit inside $(...) or a pipe would not end this script.
-          read_api() { # <file> <gh api arguments>
+          read_api() {
             file=$1; shift
             gh api --method GET "$@" > "$work/$file" < /dev/null || fail "GitHub API를 읽지 못했다($file)"
           }
-          # The jq program gets the pages as one array. It prints `ok` or the reason to stop; a malformed answer is an error.
-          judge() { # <file> <jq arguments>
+          judge() {
             file=$1; shift
             verdict=$(jq -rs "$@" "$work/$file") || fail "GitHub API 응답을 해석하지 못했다($file)"
             [ -n "$verdict" ] || fail "GitHub API 응답을 해석하지 못했다($file)"
@@ -111,8 +91,6 @@ jobs:
                 elif .run_attempt >= $max then "시도 \(.run_attempt)번으로 한도(\($max)번)에 닿았다"
                 else "ok" end'
 
-            # One row for each job that is neither success nor skipped: <kind> <check run id> <conclusion> <name>.
-            # `none` and `none-aggregate` never had a runner or a step; only their annotation says why.
             read_api jobs "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" -f per_page=100 --paginate
             jq -rs --argjson aggregates "$AGGREGATE_JOBS" '
               if length > 0 and all(.[]; (.total_count | type) == "number" and (.jobs | type) == "array")
@@ -157,7 +135,6 @@ jobs:
             done < "$work/rows"
             [ "$lost" -gt 0 ] || stop "서버를 못 받은 job이 없다"
 
-            # A re-run of an old commit helps nobody.
             if [ "$EVENT" = pull_request ]; then
               read_api pulls "repos/$REPO/pulls" -f state=open -f head="${REPO%%/*}:$HEAD_BRANCH" -f per_page=100 --paginate
               judge pulls --arg repo "$REPO" --arg branch "$HEAD_BRANCH" --arg sha "$HEAD_SHA" '
@@ -174,8 +151,6 @@ jobs:
                 | if . == $sha then "ok" else "이 커밋은 기본 브랜치의 head가 아니다" end'
             fi
 
-            # A newer run of the same commit makes this one useless. A push after this check is not seen here: github/ci.yml's
-            # concurrency lets no re-run cancel the newer commit's running run.
             read_api runs "repos/$REPO/actions/runs" -f head_sha="$HEAD_SHA" -f event="$EVENT" -f per_page=100 --paginate
             judge runs --argjson id "$RUN_ID" --slurpfile run "$work/run" '
               if length > 0 and all(.[]; (.total_count | type) == "number" and (.workflow_runs | type) == "array")

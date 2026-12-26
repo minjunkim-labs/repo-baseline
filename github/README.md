@@ -31,7 +31,7 @@ Claude Code 클라우드의 프록시는 GitHub GraphQL을 막아서 `enqueue`�
 - 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다. 권한은 `contents: read`(체크아웃, 파일 읽기, 협업자 권한 조회), `pull-requests: write`(답 댓글), `issues: read`, `checks: read`, `statuses: read`다. 큐 호출은 아래 「큐 토큰」의 App 토큰으로 한다.
 - 소비 레포는 이 workflow를 설치하기 전에 `upgrade`로 App 토큰을 지원하는 [v2.6.0](../docs/releases/v2.6.0.md) 이상을 받아야 한다.
 - 에이전트가 쓰기 권한자의 계정으로 `/enqueue` 댓글을 직접 달아도 같은 검사를 거친다. `main`·큐·필수 CI는 그대로 막는다.
-- 소유자 병합 PR, fork PR은 이 길로도 넣어지지 않는다.
+- 소유자 병합 PR, fork PR은 이 방법으로도 큐에 들어가지 않는다.
 - 100초 안에 답이 없으면 `enqueue`는 2로 끝난다. 요청 댓글은 이미 달렸으므로 다시 부르지 말고 PR의 답 댓글을 본다. 같은 PR에 요청이 겹치면 나란히 돈다. PR은 큐에 한 번만 들어가므로 이미 큐에 있는 PR의 뒤 요청은 오류를 받거나 첫 요청과 같은 결과를 받는다. 어느 쪽인지는 처음 쓸 때 확인한다.
 
 ### 큐 토큰
@@ -77,7 +77,13 @@ python3 -I .baseline/baseline.py github apply
 - `actions.allowed_actions`가 `selected`가 아니면 `allowed_actions` 목록은 쓰지도 보지도 않는다(GitHub이 그 정책에서는 목록을 두지 않는다). CodeQL 고급 설정 workflow는 `codeql_workflow.path`(`.github/workflows/<이름>.yml`)의 파일 이름으로 읽는다.
 - 상태 라벨 5개(`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`, 뜻은 [WORKFLOW.md](../WORKFLOW.md)), 이력서·포트폴리오 근거가 될 PR에 붙이는 `career-evidence`, wayfinder 스킬이 쓰는 라벨 5개(`wayfinder:map`, `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling`, `wayfinder:task`)는 없으면 만들고, 색이나 설명이 다르면 고친다. 대소문자만 다른 같은 이름은 기준 이름으로 바꾼다. 다른 라벨은 건드리지 않는다.
 
-새 저장소 순서: 조직 아래 공개 저장소를 만든다 → `init`과 [ci.yml](ci.yml)을 PR 하나로 연다(소유자가 화면에서 병합) → 위 설정 파일을 PR로 더한다 → 소유자가 `plan`을 읽고 `apply`를 돌린다 → `plan`이 `차이 없음`을 출력한다.
+새 저장소는 이 순서로 한다.
+
+1. 조직 아래 공개 저장소를 만든다.
+2. `init`과 [ci.yml](ci.yml)을 PR 하나로 연다(소유자가 화면에서 병합).
+3. 위 설정 파일을 PR로 더한다.
+4. 소유자가 `plan`을 읽고 `apply`를 돌린다.
+5. `plan`이 `차이 없음`을 출력한다.
 
 ## 선택: Claude GitHub 앱과 PR auto-fix
 
@@ -91,7 +97,7 @@ python3 -I .baseline/baseline.py github apply
 
 ## 큐에서 빠진 이유
 
-PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge queue」만 보여 준다. [merge-queue-dequeued.yml](merge-queue-dequeued.yml)은 `pull_request`의 `dequeued`에서 돌아 PR에 이유 댓글 하나(`<!-- merge-queue-dequeued:v1 -->`)를 단다. 이유(GitHub이 준 `reason`), 그 PR의 마지막 merge group 실행에서 실패·취소·시간 초과한 job의 이름과 링크, 각 job의 오류 줄, 실행 링크, 다음 할 일이다. job 이름은 100자가 넘으면 100자에서 자르고 「…」를 붙인다. 오류 줄은 그 job의 check run annotation 가운데 `failure` 수준 메시지를 앞에서 3개까지 job 줄 아래에 붙인다. 내용이 없는 「Process completed with exit code N.」은 뺀다. 메시지는 PR 작성자가 바꿀 수 있으므로 한 줄로 합치고 백틱과 제어 문자를 지운 뒤 200자에서 자르고 코드 스팬에 넣는다. 그래서 Markdown·HTML·링크·멘션(`@`)이 동작하지 않는다. 체크아웃도 PR 코드 실행도 없고 이벤트 값은 `env:`로만 셸에 넘긴다. `pull_request_target`은 쓰지 않는다.
+PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge queue」만 보여 준다. [merge-queue-dequeued.yml](merge-queue-dequeued.yml)은 `pull_request`의 `dequeued`에서 돌아 PR에 이유 댓글 하나(`<!-- merge-queue-dequeued:v1 -->`)를 단다. 댓글에 담는 것은 이유(GitHub이 준 `reason`), 그 PR의 마지막 merge group 실행에서 실패·취소·시간 초과한 job의 이름과 링크, 각 job의 오류 줄, 실행 링크, 다음 할 일이다. job 이름은 100자가 넘으면 100자에서 자르고 「…」를 붙인다. 오류 줄은 그 job의 check run annotation 가운데 `failure` 수준 메시지를 앞에서 3개까지 job 줄 아래에 붙인다. 내용이 없는 「Process completed with exit code N.」은 뺀다. 메시지는 PR 작성자가 바꿀 수 있으므로 한 줄로 합치고 백틱과 제어 문자를 지운 뒤 200자에서 자르고 코드 스팬에 넣는다. 그래서 Markdown·HTML·링크·멘션(`@`)이 동작하지 않는다. 체크아웃도 PR 코드 실행도 없고 이벤트 값은 `env:`로만 셸에 넘긴다. `pull_request_target`은 쓰지 않는다.
 
 - 소비 레포는 `.github/workflows/merge-queue-dequeued.yml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/merge-queue-dequeued.yml .github/workflows/merge-queue-dequeued.yml`이 아무것도 출력하지 않아야 한다. 이 workflow를 더하는 PR은 `.github/workflows/**`라 소유자 병합이다.
 - 권한은 `actions: read`(실행·job 조회), `checks: read`(job의 annotation 조회), `pull-requests: write`(댓글)다. PR에 댓글을 달려면 Pull requests 쓰기가 있어야 한다. 문서는 Issues 쓰기로도 된다고 하지만 `enqueue.yml`에서 `issues: write`만으로는 실패했다. `contents`는 체크아웃이 없어 쓰지 않는다. 실행 조회가 실패해도 이유는 댓글로 단다. annotation 조회가 실패하면 그 job 줄만 단다.
@@ -104,7 +110,7 @@ PR이 머지 큐에서 빠져도 GitHub은 타임라인에 「removed from merge
 
 ## 서버를 못 받은 job 다시 돌리기
 
-GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job은 step을 하나도 돌리지 못하고 `cancelled`나 `failure`로 끝나고, 결과를 모으는 `ci` job도 실패한다. [rerun-unacquired.yml](rerun-unacquired.yml)은 CI 실행이 끝날 때 `workflow_run`으로 돌아, 실패한 까닭이 이것뿐이면 10분 뒤 실패한 job과 그 job에 기대는 job만 다시 돌린다. 성공한 job은 결과를 유지한다. 검사 결과를 바꾸지 않으므로 필수 체크 `ci`는 다시 돈 job이 성공해야 통과한다.
+GitHub이 job에 맞는 서버(GitHub-hosted runner)를 찾지 못하면 그 job은 step을 하나도 돌리지 못하고 `cancelled`나 `failure`로 끝난다. 그러면 결과를 모으는 `ci` job도 실패한다. [rerun-unacquired.yml](rerun-unacquired.yml)은 CI 실행이 끝날 때 `workflow_run`으로 돌아, 실패한 까닭이 이것뿐이면 10분 뒤 실패한 job과 그 job에 기대는 job만 다시 돌린다. 성공한 job은 결과를 유지한다. 검사 결과를 바꾸지 않으므로 필수 체크 `ci`는 다시 돈 job이 성공해야 통과한다.
 
 아래가 모두 맞을 때만 다시 돌린다. 기다리기 전과 뒤에 두 번 처음부터 확인한다.
 
@@ -161,7 +167,7 @@ PR과 머지 큐는 macOS를 건너뛰므로 macOS에서만 나는 오류는 병
 
 ## CodeRabbit 설정
 
-[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고, 자동 리뷰와 PR 본문 검사를 끈다(`reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`). 리뷰를 요청할 때는 Review 칸이 아직 비어 있어 본문 검사가 늘 그 칸을 지적한다. 별이 10개 미만인 공개 저장소는 켜 두어도 자동 리뷰를 받지 못하므로, PR을 연 세션이 POLICY §3이 빼는 PR 말고는 PR마다 한 번 댓글 `@coderabbitai review`로 요청한다. 이 리뷰는 선택이다. 요청·판정 규칙은 POLICY §3의 「외부 리뷰」다. 근거 문서와 확인일은 파일 주석에 있다. `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다.
+[.coderabbit.yaml](.coderabbit.yaml)은 리뷰 언어를 한국어(`ko-KR`)로 정하고, 자동 리뷰와 PR 본문 검사를 끈다(`reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`). 리뷰를 요청할 때는 Review 칸이 아직 비어 있어 본문 검사가 늘 그 칸을 지적한다. 자동 리뷰를 끄므로 PR을 연 세션이 POLICY §3이 빼는 PR 말고는 PR마다 한 번 댓글 `@coderabbitai review`로 요청한다. 이 리뷰는 선택이다. 요청·판정 규칙은 POLICY §3의 「외부 리뷰」다. 근거는 CodeRabbit의 [설정 문서](https://docs.coderabbit.ai/reference/configuration)(`language` 2026-11-16, `path_filters` 2026-11-29, 나머지 2026-12-24 확인)와 [명령 문서](https://docs.coderabbit.ai/reference/review-commands)(2026-12-24 확인)다. 별이 10개 미만인 공개 저장소는 켜 두어도 자동 리뷰를 받지 못한다고 알고 있었지만 확인하지 못했다. 공식 문서에서 찾지 못했고, 근거였던 [댓글](https://github.com/minjunkim-labs/repo-baseline/pull/486#issuecomment-8029110719)에도 그 내용이 없다(2026-12-26 확인). `inheritance: true`라 이 파일에 없는 키는 바로 아래 설정 단계(Central YAML이 없으면 CodeRabbit 웹 설정)를 따른다.
 
 - 저장소 루트에 CodeRabbit 설정 파일이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.coderabbit.yaml .coderabbit.yaml`이 아무것도 출력하지 않아야 한다.
 - `.coderabbit.yaml`이 이미 있으면 `language` 줄, `reviews.auto_review.enabled: false`, `reviews.pre_merge_checks.description.mode: "off"`, `reviews.path_filters`의 세 줄을 합친다. 관리 사본은 저장소가 고칠 수 없어서 지적이 달려도 스레드만 남는다. `check`는 이 파일을 보지 않는다.
@@ -170,7 +176,7 @@ PR과 머지 큐는 macOS를 건너뛰므로 macOS에서만 나는 오류는 병
 
 ## Gemini Code Assist 설정
 
-[.gemini/config.yaml](.gemini/config.yaml)은 Gemini Code Assist(GitHub 앱)가 PR이 열릴 때 리뷰·요약·도움말을 달지 않게 한다(`code_review.pull_request_opened`). 앱은 남겨 둔다. 에이전트는 이 앱에 리뷰를 요청하지 않는다. 소유자는 PR 댓글 `/gemini review`로 부를 수 있다. 자동 리뷰를 끈 뒤에도 이 트리거가 동작하는지는 확인하지 못했다. 근거 문서와 확인일은 파일 주석에 있다.
+[.gemini/config.yaml](.gemini/config.yaml)은 Gemini Code Assist(GitHub 앱)가 PR이 열릴 때 리뷰·요약·도움말을 달지 않게 한다(`code_review.pull_request_opened`). 앱은 남겨 둔다. 에이전트는 이 앱에 리뷰를 요청하지 않는다. 소유자는 PR 댓글 `/gemini review`로 부를 수 있다. 자동 리뷰를 끈 뒤에도 이 트리거가 동작하는지는 확인하지 못했다. 근거는 [Gemini Code Assist 설정 문서](https://docs.cloud.google.com/gemini/docs/code-review/customize-repo-review)(2026-12-01 확인)다.
 
 - `.gemini/config.yaml`이 없으면 그대로 복사한다. `cmp <repo-baseline>/github/.gemini/config.yaml .gemini/config.yaml`이 아무것도 출력하지 않아야 한다.
 - 이미 있으면 `code_review.pull_request_opened`의 세 줄(`help`·`summary`·`code_review`를 `false`)과 `ignore_patterns`의 세 줄을 합친다. `check`는 이 파일을 보지 않는다.

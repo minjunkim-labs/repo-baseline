@@ -4,7 +4,6 @@ on:
   pull_request:
   # The merge queue tests the queued result here; without it a queued PR never merges.
   merge_group:
-  # Pull request and queue runs skip macOS, so this is the only automatic macOS run.
   push:
     branches: [main]
   workflow_dispatch:
@@ -20,24 +19,21 @@ concurrency:
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
-  # The v2 core on both OSes. Each leg records the sha256 of every file init wrote; ci compares them.
   test-core:
     name: test core (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # Pull request and queue runs skip macOS: hosted macOS arm64 runners run short, and jobs that got none were
-        # cancelled. A failure that only macOS shows appears on main after the merge.
         os: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04","macos-26"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15  # about twice the slowest leg (macOS unit tests)
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.9'  # the oldest supported version
+          python-version: '3.9'
       - name: test baseline.py
         run: python3 -m unittest test_baseline test_github
       - name: init an empty repo and run check, budget
@@ -54,7 +50,6 @@ jobs:
           name: init-sha256-${{ matrix.os }}
           path: init-sha256-${{ matrix.os }}.txt
 
-  # This repo runs its own v2 core, like a consumer repo (#189). It needs nothing from test-core, so it runs beside it.
   self:
     name: check self
     runs-on: ubuntu-24.04
@@ -63,10 +58,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-tags: true  # test_distribution.py compares the root copies with the tag they claim
+          fetch-tags: true
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.x'  # latest stable; the scripts use only the standard library
+          python-version: '3.x'
       - name: baseline check
         run: python3 -I .baseline/baseline.py check
       - name: baseline run test
@@ -74,7 +69,6 @@ jobs:
       - name: baseline budget
         run: python3 -I .baseline/baseline.py budget
 
-  # Branch protection requires this job name (.github/repository-settings.json).
   # It is the gate: it runs even when a job fails or the run is cancelled (a skipped required check would count as
   # passed), and fails unless both jobs succeeded.
   ci:
@@ -89,11 +83,11 @@ jobs:
           CORE: ${{ needs.test-core.result }}
           SELF: ${{ needs.self.result }}
         run: test "$CORE" = success && test "$SELF" = success
-      - if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}  # those runs have no macOS result
+      - if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: init-sha256-*
           merge-multiple: true
       - name: compare init output across OSes
-        if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}  # those runs have no macOS result
+        if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
         run: cmp init-sha256-ubuntu-24.04.txt init-sha256-macos-26.txt

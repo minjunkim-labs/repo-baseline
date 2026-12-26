@@ -6,8 +6,8 @@
 ## 시작
 
 - 새 저장소: `python3 -I <repo-baseline 클론>/baseline.py init .`
-- 이미 있는 저장소(v1 소비 레포 포함): `python3 -I <repo-baseline 클론>/baseline.py migrate .`로 충돌과 계획을 보고, 막힘을 푼 뒤 `--apply`.
-- 판 올리기: [릴리스 노트](docs/releases/)에서 판을 올리기 전에 할 일을 먼저 한 뒤 `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`.
+- 이미 있는 저장소(v1 소비 레포 포함): `python3 -I <repo-baseline 클론>/baseline.py migrate .`로 충돌과 계획을 보고, 막힘을 푼 뒤 `--apply`로 쓴다.
+- 판 올리기: [릴리스 노트](docs/releases/)에서 판을 올리기 전에 할 일을 먼저 한 뒤 `python3 -I .baseline/baseline.py upgrade v<X.Y.Z>`를 돌린다.
 
 순서와 확인 명령은 [docs/start.md](docs/start.md)에 있다. 에이전트에게 맡기려면 [prompts/setup.md](prompts/setup.md) 하나를 첨부한다.
 
@@ -19,8 +19,8 @@
 | --- | --- |
 | `init <경로>` | 빈 저장소에 코어를 복사하고 `.gitignore`에 비밀값 줄을 더한다. 코어 파일이 하나라도 있으면 아무것도 쓰지 않고 `migrate`를 가리킨다 |
 | `migrate <경로> [--apply]` | 기존 저장소의 충돌(막힘·확인), 쓸 계획, `commands.json` 초안을 출력한다. 막힘이 없을 때만 `--apply`가 쓴다 |
-| `upgrade <태그>` | 관리 블록·관리 파일·`.gitattributes` 맨 앞 줄·스킬 사본을 그 태그 판으로 바꾼다. `.claude/settings.json`은 `fix-settings`와 같이 고친다. ops 프로필을 켰으면 `docs/agents/ops.md`를 그 태그의 문구로 다시 쓰고 `뺀 도구:` 줄은 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. github 프로필의 workflow 사본은 지금 판의 원본과 같을 때만 그 태그 판으로 바꾸고, 다르면 그대로 두고, 새 판에서 원본이 바뀌었으면 이름을 출력한다. 시작 파일은 건드리지 않는다. 관리 블록을 고쳐 두었으면 diff를 출력하고 멈춘다. `gh`로 태그를 읽는다. `--worktree`는 repo-baseline 자신의 릴리스 PR용이다: 태그 대신 그 클론의 작업 트리 파일로 맞추고, origin이 repo-baseline이고 `baseline.py`의 `VERSION`이 태그 판일 때만 쓴다 |
-| `check` | 관리 파일·블록·`.gitattributes` 맨 앞 줄이 이 판과 같은지, `AGENTS.md` 명령 칸이 `.baseline/commands.json`과 같은지, `.gitignore`가 비밀값 파일을 무시하는지, `.claude/settings.json`에 코어 deny 줄이 다 있고 v1 ask 21줄이 없고 `origin`이 GitHub면 허용 훅에 `--repo`가 있는지, 스킬 사본이 이 판의 해시와 같고 사본 폴더에 없는 파일이 없는지, `.agents/skills`가 `../.claude/skills`를 가리키는 symlink인지, `.github/workflows/ci.yml`이 있으면 `check`를 도는 줄이 있는지(없으면 건너뛴다) 본다. ops 프로필을 켰으면 `docs/agents/ops.md`도 본다 |
+| `upgrade <태그>` | 관리 블록·관리 파일·`.gitattributes` 맨 앞 줄·스킬 사본을 그 태그 판으로 바꾼다. `.claude/settings.json`은 `fix-settings`와 같이 고친다. ops 프로필을 켰으면 `docs/agents/ops.md`를 그 태그의 문구로 다시 쓰고 `뺀 도구:` 줄은 그대로 둔다. 그 파일이 지금 판의 문구와 다르면 쓰기 전에 멈춘다. github 프로필의 workflow 사본은 지금 판의 원본과 같을 때만 그 태그 판으로 바꾼다. 다르면 그대로 두고, 새 판에서 원본이 바뀌었으면 이름을 출력한다. 시작 파일은 건드리지 않는다. 관리 블록을 고쳐 두었으면 diff를 출력하고 멈춘다. `gh`로 태그를 읽는다. `--worktree`는 repo-baseline 자신의 릴리스 PR용이다. 태그 대신 그 클론의 작업 트리 파일로 맞추고, origin이 repo-baseline이고 `baseline.py`의 `VERSION`이 태그 판일 때만 쓴다 |
+| `check` | 관리 파일·블록·`.gitattributes` 맨 앞 줄이 이 판과 같은지, `AGENTS.md` 명령 칸이 `.baseline/commands.json`과 같은지, `.gitignore`가 비밀값 파일을 무시하는지 본다. `.claude/settings.json`에 코어 deny 줄이 다 있고 v1 ask 21줄이 없는지, `origin`이 GitHub면 허용 훅에 `--repo`가 있는지 본다. 스킬 사본이 이 판의 해시와 같은지, 이 판의 사본에 없는 파일이 사본 폴더에 있지 않은지, `.agents/skills`가 `../.claude/skills`를 가리키는 symlink인지 본다. `.github/workflows/ci.yml`이 있으면 `check`를 돌리는 줄이 있는지 본다(파일이 없으면 건너뛴다). ops 프로필을 켰으면 `docs/agents/ops.md`도 본다 |
 | `fix-settings` | `.claude/settings.json`에서 코어 deny가 대신하는 v1의 `gh api` ask 21줄(`baseline.py`의 `OLD_ASK`)을 지우고, 빠진 코어 deny 줄을 더하고, 훅 고정값을 사본의 해시로 바꾸고, `--repo`가 없으면 `origin`의 저장소로 채운다(있으면 그대로 둔다). 21줄은 프로젝트가 일부러 둔 것이어도 지운다(묻게 하려면 21줄과 다른 패턴을 쓴다). 다른 규칙은 그대로 둔다. 무언가 바꾸면 파일을 키 순서로 다시 쓴다 |
 | `run <setup\|check\|test\|build>` | `commands.json`의 명령을 돌린다. `.mise.toml`에 판이 있으면 `mise exec`로 돈다 |
 | `doctor` | 이 기기가 기준과 다른 곳(도구 판, WSL, 같은 이름 개인 스킬, `autoMode.environment`, `.mise.toml` 신뢰 등)과 고치는 명령을 출력한다 |
@@ -62,7 +62,7 @@
 | 기본 | [ops](ops/) | 배포해서 사람이 쓰는 앱이면 켠다. 빼는 도구만 이유와 함께 적는다 |
 | 선택 | [team](team/) | 쓰기 권한이 있는 사람이 둘 이상이면 켠다. CODEOWNERS와 사람 승인 |
 
-구현은 `/implement #<Issue>`(Issue 없이 해도 되는 일은 POLICY §8)로 하고 그 안에서 `code-review`가 돈다. 등급은 `review-preflight`가 정하고 둘이다(POLICY §3). 자동 병합(문서, 에셋, upgrade·Dependabot 예외, `상시 지시(자동 병합)` 줄로 켠 저장소의 작은 코드 PR)은 에이전트가 `enqueue`로 넣는다. 소유자 병합(그 밖의 모두)은 [prompts/review.md](prompts/review.md)로 보안 리뷰를 한 번 더 한 뒤 소유자가 diff를 읽고 넣는다. 같은 지적이 반복되면 [prompts/retro.md](prompts/retro.md)를 실행한다. 병합된 소유자 병합 PR은 매달 [prompts/sampling.md](prompts/sampling.md)로 표본을 다시 리뷰한다. 에이전트가 앱을 직접 띄워 보고 눌러 볼 수 있게 하려면 [prompts/app-drive.md](prompts/app-drive.md)를 첨부한다.
+구현은 `/implement #<Issue>`(Issue 없이 해도 되는 일은 POLICY §8)로 하고 그 안에서 `code-review`가 돈다. 등급은 둘이고 `review-preflight`가 정한다(POLICY §3). 자동 병합(문서, 에셋, upgrade·Dependabot 예외, `상시 지시(자동 병합)` 줄로 켠 저장소의 작은 코드 PR)은 에이전트가 `enqueue`로 넣는다. 소유자 병합(그 밖의 모두)은 [prompts/review.md](prompts/review.md)로 보안 리뷰를 한 번 더 한 뒤 소유자가 diff를 읽고 넣는다. 같은 지적이 반복되면 [prompts/retro.md](prompts/retro.md)를 실행한다. 병합된 소유자 병합 PR은 매달 [prompts/sampling.md](prompts/sampling.md)로 표본을 다시 리뷰한다. 에이전트가 앱을 직접 띄워 보고 눌러 볼 수 있게 하려면 [prompts/app-drive.md](prompts/app-drive.md)를 첨부한다.
 
 ## 적용 중인 프로젝트
 
@@ -78,5 +78,5 @@
 
 ## 그 밖에
 
-- 비밀값은 이 저장소에 두지 않는다. 보안 문제 보고는 [SECURITY.md](SECURITY.md), 에이전트 사고가 났을 때 소유자가 따를 순서는 [docs/incident.md](docs/incident.md).
+- 비밀값은 이 저장소에 두지 않는다. 보안 문제를 보고하는 방법은 [SECURITY.md](SECURITY.md)에, 에이전트 사고가 났을 때 소유자가 따를 순서는 [docs/incident.md](docs/incident.md)에 있다.
 - 변경 기록: 태그마다 [docs/releases/](docs/releases/), 지난 태그 뒤 PR마다 `changelog.d/`(태그를 내면 비운다), 2026-11-17 전은 [CHANGELOG.md](CHANGELOG.md). 재설계 전 기록은 [CHANGELOG-2026.md](https://github.com/minjunkim-labs/repo-baseline/blob/c3f6d569871f51b83c1405dee34db6850a0b30e3/docs/archive/CHANGELOG-2026.md)(지운 보관 문서의 마지막 판).

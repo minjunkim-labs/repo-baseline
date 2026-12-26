@@ -1,16 +1,9 @@
-# repo-baseline v2 CI template (github/README.md). Copy to .github/workflows/ci.yml.
-# mise installs the toolchain .mise.toml pins (nothing when there is none); every step then runs
-# the pinned .baseline/baseline.py, the same commands people, hooks and cloud sessions run.
-# Pin every action to a full commit SHA. Dependabot (github-actions) keeps the pins current, and
-# repository-settings.json lists jdx/mise-action@* in patterns_allowed.
 name: ci
 
 on:
   pull_request:
   # The merge queue tests the queued result here; without it a queued PR never merges.
   merge_group:
-  # main keeps push: pull request and queue runs skip macOS, so this is the only macOS run, and the mise
-  # cache this run saves on main is the one pull request runs can restore.
   push:
     branches: [main]
 
@@ -25,14 +18,11 @@ concurrency:
   cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
-  # Both OSes run the same .mise.toml versions (POLICY: macOS, Linux and WSL2 behave the same).
   test:
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # Only main runs macOS: hosted macOS runners run short, and a pull request waited for one far longer than its
-        # tests took. A failure that only macOS shows appears on main after the merge.
         os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04","macos-26"]') || fromJSON('["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -41,10 +31,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-      # The project's own setup (for example npm ci); "N/A: ..." prints and passes.
       - name: run setup
         run: python3 -I .baseline/baseline.py run setup
-      # baseline check tests the repo-baseline files; run check runs the project's own check.
       - name: baseline check
         run: python3 -I .baseline/baseline.py check
       - name: baseline budget
@@ -53,7 +41,6 @@ jobs:
         run: python3 -I .baseline/baseline.py run check
       - name: run test
         run: python3 -I .baseline/baseline.py run test
-  # This job name is the required check context in repository-settings.json.
   # always(): it runs and fails whenever a test leg did not succeed, a cancelled run included (a skipped required
   # check would count as passed). A head that a newer push replaced may keep a failed ci; the new head gets its own run.
   ci:
