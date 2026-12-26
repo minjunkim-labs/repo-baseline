@@ -25,13 +25,32 @@
 | `run <setup\|check\|test\|build>` | `commands.json`의 명령을 돌린다. `.mise.toml`에 판이 있으면 `mise exec`로 돈다 |
 | `doctor` | 이 기기가 기준과 다른 곳(도구 판, WSL, 같은 이름 개인 스킬, `autoMode.environment`, `.mise.toml` 신뢰 등)과 고치는 명령을 출력한다 |
 | `review-preflight <PR>` | GitHub REST와 `git`으로 PR의 등급(자동 병합·소유자 병합)과 이유, 필요한 리뷰, diff 명령을 출력한다 |
-| `review-report <PR> --file <파일>` | 스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸을 쓴다. 에이전트는 `git rev-parse --git-path baseline-review.md`가 가리키는 파일(git 폴더 안이라 커밋되지 않는다)에 쓰고 그 경로를 준다. 코어 훅은 `--file`로 이 파일만 허용한다. `--file -`이면 stdin에서 읽는다(사람이 쓴다). 「등급」「버린 지적」「남은 지적」만 보이고 나머지는 「리뷰 기록」에 접는다. 소유자 병합 PR만: `--exception <SHA>=<까닭>`은 `재리뷰 예외:` 줄을 더하고(POLICY §5), `--owner-decision`은 남은 P1의 꼬리표를 `[소유자 판단] P1:`로 바꾼다(POLICY §3). 이 둘은 `--file` 대신 쓴다. 보고 전에 고친 커밋은 `--file`의 글에 `재리뷰 예외: <SHA> <까닭>` 줄로 적는다. 어느 도구에서나 이 세션의 하위 에이전트 실행 기록으로 리뷰를 확인해 「리뷰」 줄을 채우고, 기록을 찾지 못하면 쓰지 않는다(POLICY §3). 코드 리뷰는 지시문에 `코드 리뷰: <40자 SHA>` 줄이, 보안 리뷰는 `보안 리뷰: <40자 SHA>` 줄이 있어야 센다. Claude Code의 fork는 기록의 `fork-context-ref` 줄로 구분해 세지 않는다. 문서에 없는 형식이라 Claude Code가 이 줄을 없애면 거르지 못한다(2.1.358의 기록, 2026-12-25 확인). Antigravity, Cursor, Gemini CLI의 기록에서는 fork를 거르지 않는다(구분할 수 있는지 확인하지 않았다). 기록을 읽는 도구는 Claude Code, Codex, Antigravity, Cursor, Gemini CLI, Grok CLI다. Codex는 지시문을 암호화해 남기므로 하위 에이전트 이름을 `review_<40자 SHA>`(뒤에 `_spec`처럼 붙여도 된다), 보안 리뷰는 `security_<40자 SHA>`로 짓고 `fork_turns`를 `none`으로 준다. 주지 않으면 구현 대화를 물려받아 리뷰로 세지 않는다([소스](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs), 2026-12-25 확인). Gemini CLI는 셸에 세션 ID를 주지 않으므로 명령을 돌리는 폴더나 그 위 폴더에서 연 세션의 기록을 모두 본다. 다른 폴더에서 연 세션의 리뷰는 찾지 못한다([소스](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/services/shellExecutionService.ts), 2026-12-25 확인). 기록에 없는 값(Cursor의 모델, Gemini CLI·Grok CLI의 effort 등)은 `확인 못 함`으로 적는다. 그 밖의 도구, 다른 세션의 리뷰, 사람이 쓰는 칸은 `--no-record <까닭>`을 준다(허용 훅 밖이라 권한 확인을 거친다). 클라우드는 GraphQL 대신 프록시의 `pulls/<번호>/ccr/` 경로를 쓰고, 스레드를 해결하지 못하면 답만 달고 알린다 |
+| `review-report <PR> --file <파일>` | 스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸을 쓴다. 규칙은 POLICY §3에, 옵션과 도구별 주의점(Codex의 하위 에이전트 이름 등)은 아래 [review-report](#review-report)에 있다 |
 | `review-status <PR>` | 읽기만 한다. 필수 CI, 열린 리뷰 스레드(첫 댓글 id, 경로·줄, 댓글 주소), Review 칸을 보여 주고 "병합 준비: 예/아니요/소유자 판단 대기"와 큐에 넣는 사람을 낸다. 예가 아니면 종료 코드 1이다. `enqueue`와 같은 판정에 더해 닫힌·병합된·draft PR도 막는다. 클라우드는 스레드를 프록시의 `ccr/` 경로로 읽는다 |
 | `enqueue <PR> <리뷰한 head>` | 저장소 루트에서 `cd`·`&&` 없이 이 한 명령만 부른다(앞뒤에 붙이면 허용 훅이 맞지 않는다). 자동 병합 PR을 다시 확인하고(POLICY §5) 머지 큐에 넣는다. 소유자 병합 PR은 넣지 않는다. 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
 | `unlabel <번호> <라벨>` | Issue·PR에서 라벨 하나를 뗀다. REST `DELETE repos/<저장소>/issues/<번호>/labels/<라벨>` 한 번만 부르고 저장소 라벨은 지우지 않는다. 붙어 있지 않으면 알리고 0으로 끝낸다. deny가 `gh api -X DELETE`를 막고 클라우드는 GraphQL(`gh issue edit --remove-label`)도 막아서, 라벨을 뗄 허용된 길은 이 명령이다 |
 | `budget` | `AGENTS.md`·`REVIEW.md`·`prompts/review.md` 크기를 공식 문서의 상한과 비교한다 |
 | `skills-bump [--check]` | 스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다. lock에 없는 새 스킬도 알린다. repo-baseline 전용 |
 | `github <plan\|apply>` | 저장소 설정과 상태 라벨을 기준과 비교한다. `apply`는 소유자만 한다 |
+
+### review-report
+
+리뷰를 세는 규칙(지시문에 넣는 `코드 리뷰:`·`보안 리뷰:` 줄, `--no-record`를 주는 때)은 POLICY §3에 있다. 여기에는 명령을 쓰는 법과 도구마다 다른 점만 적는다.
+
+- `--file`: 에이전트는 `git rev-parse --git-path baseline-review.md`가 가리키는 파일(git 폴더 안이라 커밋되지 않는다)에 쓰고 그 경로를 준다. 코어 훅은 `--file`로 이 파일만 허용한다. `--file -`이면 stdin에서 읽는다(사람이 쓴다).
+- PR에서는 「등급」「버린 지적」「남은 지적」만 보이고 나머지는 「리뷰 기록」에 접는다.
+- 소유자 병합 PR에서만 `--file` 대신 쓰는 옵션:
+  - `--exception <SHA>=<까닭>`은 `재리뷰 예외:` 줄을 더한다(POLICY §5). 보고 전에 고친 커밋은 이 옵션 대신 `--file`의 글에 `재리뷰 예외: <SHA> <까닭>` 줄로 적는다.
+  - `--owner-decision`은 남은 P1의 꼬리표를 `[소유자 판단] P1:`로 바꾼다(POLICY §3).
+- `--no-record <까닭>`은 허용 훅 밖이라 권한 확인을 거친다.
+- 클라우드는 GraphQL 대신 프록시의 `pulls/<번호>/ccr/` 경로를 쓰고, 스레드를 해결하지 못하면 답만 달고 알린다.
+
+하위 에이전트의 실행 기록을 읽는 도구는 Claude Code, Codex, Antigravity, Cursor, Gemini CLI, Grok CLI다. 기록에 없는 값(Cursor의 모델, Gemini CLI·Grok CLI의 effort 등)은 `확인 못 함`으로 적는다. 도구마다 다른 점:
+
+- Claude Code: fork는 기록의 `fork-context-ref` 줄로 구분해 세지 않는다. 문서에 없는 형식이라 Claude Code가 이 줄을 없애면 거르지 못한다(2.1.358의 기록, 2026-12-25 확인).
+- Codex: 지시문을 암호화해 남기므로 하위 에이전트 이름을 `review_<40자 SHA>`(뒤에 `_spec`처럼 붙여도 된다), 보안 리뷰는 `security_<40자 SHA>`로 짓고 `fork_turns`를 `none`으로 준다. 주지 않으면 구현 대화를 물려받아 리뷰로 세지 않는다([소스](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/tools/handlers/multi_agents_v2/spawn.rs), 2026-12-25 확인).
+- Gemini CLI: 셸에 세션 ID를 주지 않으므로 명령을 돌리는 폴더나 그 위 폴더에서 연 세션의 기록을 모두 본다. 다른 폴더에서 연 세션의 리뷰는 찾지 못한다([소스](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/services/shellExecutionService.ts), 2026-12-25 확인).
+- Antigravity, Cursor, Gemini CLI: 기록에서 fork를 거르지 않는다(구분할 수 있는지 확인하지 않았다).
 
 ## 코어와 프로필
 
