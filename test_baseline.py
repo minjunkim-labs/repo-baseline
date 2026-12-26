@@ -3234,11 +3234,11 @@ OLDEST_READER = "v2.15.2"  # the oldest release whose parser must read the bodie
 
 
 def oldest_reader(test):
-    """OLDEST_READER's baseline.py as a module. Without the tag the test is skipped, but fails in the CI job that fetches tags."""
+    """OLDEST_READER's baseline.py as a module. Without the tag the test is skipped, but fails in CI outside test-core, the job that fetches no tags."""
     import importlib.util
     source = subprocess.run(["git", "show", f"refs/tags/{OLDEST_READER}:baseline.py"], cwd=ROOT, capture_output=True)
     if source.returncode:
-        if os.environ.get("GITHUB_JOB") == "self":  # .github/workflows/check.yml: fetch-tags
+        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("GITHUB_JOB") != "test-core":  # a renamed job fails, not skips
             test.fail(f"{OLDEST_READER} is not fetched")
         test.skipTest(f"{OLDEST_READER} is not fetched")
     old = importlib.util.module_from_spec(importlib.util.spec_from_loader("baseline_old", loader=None))
@@ -3573,8 +3573,8 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertTrue(b.findings_block(REPORT.format(head=HEAD, grade="소유자 병합", left=left), relax=True, owner=True)[0])
 
     def test_which_remaining_findings_block_and_what_lifts_each(self):
-        """POLICY §3·§5: P2 never blocks, a 재리뷰 예외 (relax) lifts P1, an owner-merge PR (owner) lifts [소유자 판단] P1.
-        Nothing lifts the rest, and what the parser does not recognize blocks."""
+        """POLICY §3·§5: a plain P2 does not block here (auto_code_problems asks for its 처리), a 재리뷰 예외 (relax) lifts P1,
+        an owner-merge PR (owner) lifts [소유자 판단] P1. Nothing lifts the rest, and what the parser does not recognize blocks."""
         import itertools
         import baseline as b
         never, always, relax, owner = (lambda r, o: False), (lambda r, o: True), (lambda r, o: not r), (lambda r, o: not o)
@@ -3593,6 +3593,7 @@ class ReviewStatusTests(unittest.TestCase):
             ("\n- [소유자 판단] P1: x\n- [Spec] P2: y", owner),
             ("\n- [소유자 판단] P1: x\n- [Spec] P1: y", lambda r, o: not (r and o)),
             ("\n- [Spec] P0: x", always),
+            ("\n- [Spec] P0: x. [Spec] P2: y와 같은 원인", always),  # only the label at the start counts
             ("\n- [Spec] P3: x", always),
             ("\n- [소유자 판단] P0: x", always),
             ("\n- [소유자 판단] P2: x", always),
@@ -3615,8 +3616,9 @@ class ReviewStatusTests(unittest.TestCase):
             with self.subTest(left=left, relax=relaxed, owner=owned, required=required):
                 body = f"## Review\n\n등급: 소유자 병합\n남은 지적:{left}\n\n## Summary by CodeRabbit\nc\n"
                 self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], blocks(relaxed, owned))
-        for relaxed, owned, required in itertools.product(*[(False, True)] * 3):  # no line, or the template's blank one
-            for body in ("## Review\n\n등급: 소유자 병합\n", "## Review\n\n남은 지적:\n", "## Summary\nx\n"):
+        for relaxed, owned, required in itertools.product(*[(False, True)] * 3):  # no line, the template's blank one, no section
+            for body in ("## Review\n\n등급: 소유자 병합\n", "## Review\n\n남은 지적:\n", "## Summary\nx\n",
+                         "## Review \n\n남은 지적: 있음\n"):  # a heading with a trailing space is no section
                 with self.subTest(body=body, relax=relaxed, owner=owned, required=required):
                     self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], required)
 
