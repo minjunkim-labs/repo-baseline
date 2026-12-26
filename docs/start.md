@@ -27,7 +27,7 @@ python3 -I .baseline/baseline.py check
 
 `init`은 코어 파일이 하나라도 이미 있으면 아무것도 쓰지 않고 멈춘다. 그때는 2절 `migrate`를 쓴다.
 
-복사한 뒤 블록 밖의 칸을 채운다. 관리 블록(`<!-- baseline:start -->`부터 `<!-- baseline:end -->`까지)과 관리 파일은 고치지 않는다. 고치면 `check`가 실패한다. `docs/agents/`의 Matt 스킬 설정 세 파일(`issue-tracker.md`·`domain.md`·`triage-labels.md`)은 시작 파일이라 저장소에 맞게 고쳐도 된다. `.gitattributes`는 맨 앞의 `* text=auto eol=lf` 줄만 관리하니, 저장소의 규칙(binary, LFS)은 그 아래에 더한다. 네 가지 말은 [GLOSSARY.md](../GLOSSARY.md)에 있다.
+복사한 뒤 블록 밖의 칸을 채운다. 관리 블록(`<!-- baseline:start -->`부터 `<!-- baseline:end -->`까지)과 관리 파일은 고치지 않는다. 고치면 `check`가 실패한다. `docs/agents/`의 Matt 스킬 설정 세 파일(`issue-tracker.md`·`domain.md`·`triage-labels.md`)은 시작 파일이라 저장소에 맞게 고쳐도 된다. `.gitattributes`는 맨 앞의 `* text=auto eol=lf` 줄만 관리하니, 저장소의 규칙(binary, LFS)은 그 아래에 더한다. 관리 파일, 관리 블록, 시작 파일, 앞줄 관리 파일의 뜻은 [GLOSSARY.md](../GLOSSARY.md)에 있다.
 
 - `AGENTS.md`: 제목과 한 줄 설명, 길잡이 표. 코드에서 알 수 없는 것만 쓴다. `budget`은 200줄 이상이면 실패한다.
 - 명령 4칸(setup/check/test/build): `.baseline/commands.json`에 argv 배열로 쓴다. 셸 문법이 필요하면 `["sh", "-c", "..."]`로 쓰고, 없는 칸은 `"N/A: <이유>"`다. `AGENTS.md` 「명령」의 줄은 `check`가 출력하는 한 줄과 글자까지 같게 고친다. 각 명령을 `python3 -I .baseline/baseline.py run <이름>`으로 한 번씩 돌려 본다.

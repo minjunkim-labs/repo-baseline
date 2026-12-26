@@ -103,7 +103,7 @@ MANAGED = {
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "728f50e85b8fb6260336bb84bfc493fe201c44728eb5772a8e132b9433e209ac"},
     ".github/pull_request_template.md": {"sha256": "fd063232b278723327546473435568cd531df7622385e1aa6188ef619ca9fa72"},
-    ".claude/hooks/allow_enqueue.py": {"sha256": "8b9edf85413e83db8e8767b98312f523c7e8d4c154b2a7c1f77225d41b61d1f5"},
+    ".claude/hooks/allow_enqueue.py": {"sha256": "a0ebb262585cdfb93a0ce1c324ce825bfc572a4466db7738a117fc9b50c2c272"},
     ".claude/hooks/check.py": {"sha256": "eda952d34813baba1be042fb053e28b00e2eed632d34bb981e61100accd787f1"},
     "docs/agents/issue-tracker.md": {"seed_sha256": "6fdb3e9b00b7b0b115ecac3b1c00e3790f637f190abf598815368722c0a94692"},
     "docs/agents/triage-labels.md": {"seed_sha256": "c628a76f84db7988ac9a98806cb3a8b8da690aa884b20da07a6f2dd3511dab05"},

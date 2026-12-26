@@ -16,6 +16,7 @@ Allowed: `enqueue <PR number> <40-hex SHA>` exactly, and the read, check or PR c
 plain words only. A command with any character outside SAFE (so no `;`, `&`, `|`, `<`, `>`, `$`, backtick,
 backslash, glob or newline), an option outside FLAGS and OPTIONS (no abbreviations, one value each), a PR that
 is not a plain number or `--remote` with any value but `origin` (either could write to another repository) gets nothing.
+Never `run` or `doctor`: they execute what `.baseline/commands.json` or `.mise.toml` names, which is not pinned.
 `review-report` also takes the flag `--owner-decision`; no other subcommand does. `unlabel <number> <label>` takes no
 option, and the label must be one of REMOVABLE_LABELS: a free label could take off one a project gates work on, and
 `ready-for-human` and `wontfix` hold agents back, so taking either off always asks.
