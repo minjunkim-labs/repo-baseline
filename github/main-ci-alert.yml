@@ -5,6 +5,7 @@ name: main-ci-alert
 
 on:
   workflow_run:
+    # The `name:` of each CI workflow to watch. github/ci.yml is called ci.
     workflows: [ci, CI]
     types: [completed]
 
@@ -31,6 +32,7 @@ jobs:
     steps:
       - name: Open, update or close the Issue
         env:
+          # Jobs that fail only because a job they need did not succeed: a JSON array of job names.
           AGGREGATE_JOBS: '["ci"]'
           ALERT_ATTEMPT: 3
           WAIT_TRIES: 40

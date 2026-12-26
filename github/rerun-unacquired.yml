@@ -16,6 +16,7 @@ name: rerun-unacquired
 
 on:
   workflow_run:
+    # The `name:` of each CI workflow to watch. github/ci.yml is called ci.
     workflows: [ci, CI]
     types: [completed]
 
@@ -40,6 +41,7 @@ jobs:
     steps:
       - name: Re-run jobs that got no runner
         env:
+          # Jobs that fail only because a job they need did not succeed: a JSON array of job names.
           AGGREGATE_JOBS: '["ci"]'
           MAX_ATTEMPTS: 6
           WAIT_SECONDS: 600

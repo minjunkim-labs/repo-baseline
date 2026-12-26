@@ -56,6 +56,7 @@ jobs:
               check=${row%% *}
               failed="$failed${row#* }"$'\n'
               case "$check" in ''|*[!0-9]*) continue ;; esac
+              # Not `head`: it closes the pipe early, and if `pipefail` is on, jq's SIGPIPE would drop every line.
               notes=$(gh api "repos/$REPO/check-runs/$check/annotations?per_page=100" --paginate 2>/dev/null \
                 | jq -rn '[inputs[] | select(.annotation_level == "failure") | .message // ""
                           | gsub("[`[:cntrl:]]+"; " ") | gsub("^ +| +$"; "") | gsub("  +"; " ")

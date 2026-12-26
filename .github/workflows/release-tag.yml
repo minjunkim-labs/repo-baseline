@@ -1,5 +1,6 @@
 name: release-tag
 
+# A cloud session cannot push tags (its proxy only allows the working branch), so the tag comes from here.
 on:
   push:
     branches: [main]

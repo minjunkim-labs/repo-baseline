@@ -5,6 +5,7 @@ runs from the pinned copy `.baseline/baseline.py`.
 """
 import argparse
 import ast
+import atexit
 from collections import namedtuple
 import copy
 from datetime import datetime, timedelta, timezone
@@ -903,9 +904,9 @@ MANAGED = {
 WORKFLOWS = {
     ".github/workflows/ci.yml": "e452e3d01cea2e3aa0d1b43c2230fabb4ec994c8ed5181ae79dff6bf0b3b2078",
     ".github/workflows/enqueue.yml": "62e8efd4193d3a0ac8620f2ea87ea611ec7f259b03f34cc303da4bb5b095038b",
-    ".github/workflows/main-ci-alert.yml": "07275ba8d500bfbc7bea01de923f2e2e7f52fa2d213cd3ed211dc343a030188d",
-    ".github/workflows/merge-queue-dequeued.yml": "05d0f78c2314689865e5c0f649c62d3465be106f735fbe2236edca6d1978e474",
-    ".github/workflows/rerun-unacquired.yml": "3b0bf88478ce05e51909c29e9c2abfb13c6ebe9d225a20a201ffd058c0b2390c",
+    ".github/workflows/main-ci-alert.yml": "9dc7c386a5a45e1a37a7d2f308baff55e01c77f0ee00e21614df7caacb736602",
+    ".github/workflows/merge-queue-dequeued.yml": "d4319d4babe39df8934d74b5efc968755b60209b0cbddd84ef5988eb69593adc",
+    ".github/workflows/rerun-unacquired.yml": "3ce39bccfdf7f7c5799d9ef83031e18ba4aa51617a51a4b75a16ed896855c474",
 }
 SKILLS = ".claude/skills/"
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.
@@ -2038,7 +2039,6 @@ def git_tree(git_dir, sha, repo):
 def repo_git_dir(repo):
     """The bare repo git_files and git_changes fetch repo into, made on first use."""
     if (GIT_HOST, repo) not in GIT_READS.dirs:
-        import atexit
         git_dir = tempfile.mkdtemp(prefix="baseline-read-")
         atexit.register(shutil.rmtree, git_dir, True)
         bare_git(git_dir, "init", "-q", "--bare", repo=repo)
@@ -2112,7 +2112,7 @@ def git_files(repo, sha, paths=None, limit=False):
             if missing:
                 sizes.update(tree_blob_sizes(repo, sha, recursive=True))
                 want = [oid for oid in want if sizes.get(oid) is not None and sizes[oid] <= MAX_READ]
-        if want:
+        if want:  # noop: send no commits we have, or GitHub leaves out the blobs the filter left out
             bare_git(git_dir, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin",
                      "--stdin", stdin="".join(f"{oid}\n" for oid in want).encode(), repo=repo,
                      config=("-c", "fetch.negotiationAlgorithm=noop"))
@@ -2124,7 +2124,6 @@ def git_files(repo, sha, paths=None, limit=False):
 def git_tag(tag):
     """tag_commit over anonymous git, for a session whose GitHub API scope leaves out BASELINE_REPO.
     The tag's commit from ls-remote must be the one fetched, and main must hold it (the REST path's checks)."""
-    import atexit
     git_dir = tempfile.mkdtemp(prefix="baseline-tag-")
     atexit.register(shutil.rmtree, git_dir, True)
     bare_git(git_dir, "init", "-q", "--bare")
@@ -4268,7 +4267,7 @@ def cmd_review_report(args):
                 login = (c.get("user") or {}).get("login")
                 if key not in wanted or not login or is_bot(c.get("user")):
                     continue
-                if cloud:
+                if cloud:  # the proxy blocks the permission lookup; this also admits a collaborator without write access
                     may_write = c.get("author_association") in ("OWNER", "MEMBER", "COLLABORATOR")
                 else:
                     if login not in permissions:
@@ -5152,7 +5151,7 @@ def gather_doctor(root=None):
     untrusted = mise_failed = None
     if shutil.which("mise"):
         try:
-            shown = subprocess.run(["mise", "config", "ls"], cwd=root, stdin=subprocess.DEVNULL,
+            shown = subprocess.run(["mise", "config", "ls"], cwd=root, stdin=subprocess.DEVNULL,  # no trust prompt
                                    capture_output=True, text=True, timeout=15)
             untrusted = untrusted_config((shown.stdout or "") + "\n" + (shown.stderr or ""))
             if untrusted is None and shown.returncode:
@@ -5235,6 +5234,7 @@ LABELS = (
     {"name": "ready-for-human", "color": "fbca04", "description": "사람이 해야 한다"},
     {"name": "wontfix", "color": "ffffff", "description": "하지 않는다"},
     {"name": "career-evidence", "color": "1d76db", "description": "이력서·포트폴리오 근거가 될 PR"},
+    # `gh issue create --label` fails on a label that is missing, and the wayfinder skill uses these.
     {"name": "wayfinder:map", "color": "5319e7", "description": "wayfinder 지도(결정과 남은 안개)"},
     {"name": "wayfinder:research", "color": "c5def5", "description": "wayfinder 티켓: 조사"},
     {"name": "wayfinder:prototype", "color": "c5def5", "description": "wayfinder 티켓: 버리는 시제품"},
@@ -5333,6 +5333,7 @@ def merged(project, template=None):
             chain.append(chain[-1].get(part) if isinstance(chain[-1], dict) else None)
         if isinstance(chain[-1], dict):
             chain[-1].pop(parts[-1], None)
+        # An object left empty goes too: GitHub omits an unavailable feature rather than answering {}.
         for depth in range(len(parts) - 1, 0, -1):
             parent, child = chain[depth - 1], chain[depth]
             if isinstance(child, dict) and not child and isinstance(parent, dict):

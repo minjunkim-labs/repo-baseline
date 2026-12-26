@@ -1,7 +1,7 @@
 # repo-baseline 공통 파일. 저장소에서 고치지 않고 repo-baseline의 github/.coderabbit.yaml을 고친다.
 # - inheritance: 없으면 가장 우선하는 설정 하나만 쓴다. 그러면 이 파일에 없는 키가 웹 설정 대신 기본값이 된다.
 #   true면 이 파일에 없는 키를 바로 아래 단계(Central YAML, 없으면 웹 설정)에서 받는다.
-#   그 단계에 inheritance가 없으면 상속은 거기서 멈춘다. https://docs.coderabbit.ai/configuration/configuration-inheritance
+#   그 단계에 inheritance가 없으면 상속은 거기서 멈춘다. https://docs.coderabbit.ai/configuration/configuration-inheritance (2026-11-16 확인)
 language: "ko-KR"
 inheritance: true
 reviews:

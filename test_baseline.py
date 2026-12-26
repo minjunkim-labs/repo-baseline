@@ -5,6 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
 import difflib
 import hashlib
+import importlib.util
 import io
 from io import BytesIO, StringIO, TextIOWrapper
 import itertools
@@ -3169,7 +3170,6 @@ OLDEST_COMPATIBLE_TAG = "v2.15.2"
 
 def oldest_reader(test):
     """OLDEST_COMPATIBLE_TAG's baseline.py as a module. Without the tag the test is skipped, but fails in CI outside test-core, the job that fetches no tags."""
-    import importlib.util
     source = subprocess.run(["git", "show", f"refs/tags/{OLDEST_COMPATIBLE_TAG}:baseline.py"], cwd=ROOT, capture_output=True)
     if source.returncode:
         if os.environ.get("GITHUB_ACTIONS") and os.environ.get("GITHUB_JOB") != "test-core":
@@ -6278,8 +6278,7 @@ class GitReadTests(unittest.TestCase):
     def test_a_remote_that_cannot_be_read_is_an_error(self):
         self.history()
         self.publish()
-        import shutil as sh
-        sh.rmtree(self.remote)
+        shutil.rmtree(self.remote)
         code, out = self.bump("pin")
         self.assertEqual(code, 2, out)
         self.assertIn("git ", out)
@@ -6773,13 +6772,12 @@ class DoctorTests(unittest.TestCase):
 
     def test_the_isolated_recheck_preserves_the_original_paths(self):
         import baseline as b
-        from unittest.mock import patch
 
         repo = Path("/fixture/Sam's repo")
         python = "/fixture/O’Brien tools/python.exe"
         script = str(repo / ".baseline/baseline.py")
-        with patch.object(b, "repo_root", return_value=repo), patch.object(b.sys, "executable", python), \
-                patch.object(b, "__file__", script):
+        with mock.patch.object(b, "repo_root", return_value=repo), mock.patch.object(b.sys, "executable", python), \
+                mock.patch.object(b, "__file__", script):
             text = self.problems(os="win32", want={"mise": "0.9.0"})
         self.assertIn("'0.9.0', '/fixture/Sam''s repo', '/fixture/O’’Brien tools/python.exe', "
                       "'/fixture/Sam''s repo/.baseline/baseline.py'", text)
