@@ -14,10 +14,17 @@ Matt Pocock 스킬이 뼈대이고, pstack은 Matt가 비우는 칸에만 쓴다
 | 접수·설계 | 작은 diff는 설계 없이 바로 구현한다. 크면 Matt `grill-with-docs`(사람), 세션 하나를 넘으면 `wayfinder`(사람). 인터페이스는 `codebase-design` | pstack `architect`(겹침) |
 | 스펙·티켓 | `to-spec` → `to-tickets`(사람). spec이 원본 Issue다. spec Issue에는 상태 라벨을 두지 않고(`to-spec`이 붙이는 `ready-for-agent`는 `baseline.py unlabel <번호> ready-for-agent`로 뗀다), 티켓마다 PR을 열면 PR은 `Closes #<티켓>`으로 자기 티켓을 닫고, 마지막으로 병합하는 티켓 PR만 큐에 넣기 전에 `Closes #<spec>`을 더 적는다(티켓을 나란히 돌리면 마지막 PR은 병합 순서로 정해진다). `implement-spec`이면 PR 하나가 spec과 티켓을 모두 닫는다. 티켓은 GitHub blocked-by 관계와 상태 라벨을 쓴다 | |
 | 구현 | 티켓 하나는 `/implement #<티켓>`(사람), Issue 없이 PR 하나로 끝내는 일(POLICY §8)은 `/implement <할 일>`(사람), spec 전체는 `/implement-spec`(사람). 있는 그대로 쓴다. 모두 `tdd`로 만들고 `code-review`를 부른다. 더하는 규칙은 하나다. `code-review`를 부르기 전에 커밋한다(`code-review`는 커밋된 diff만 본다). 막힘이 없는 티켓은 세션을 나란히 띄운다(세션마다 worktree·PR). 버그면 먼저 `diagnosing-bugs` | pstack `tdd`(겹침), `poteto-mode`(흐름·병합 단계가 뼈대와 부딪힘) |
-| 검증 | 바뀐 동작을 직접 돌려 보고 Evidence 「실행 확인」에 쓴다(POLICY §2). Claude Code에서는 기본 스킬 `/verify`(사람)로 앱을 빌드하고 실행해 확인해도 된다. 이 스킬이 절차를 남긴 `.claude/skills/verify/`를 함께 커밋하면 소유자 병합이다(POLICY §4, [문서](https://code.claude.com/docs/en/skills#run-and-verify-your-app), 2026-12-26 확인). 돌리는 법이 까다로운 앱(화면·게임 등)은 그 절차를 pstack `create-verification-skill`(사람)로 프로젝트 스킬에 남긴다. 검증 절차가 바뀌면 pstack `maintain-verification-skill`(사람)로 그 프로젝트 스킬을 고친다 | |
+| 검증 | 바뀐 동작을 직접 돌려 보고 Evidence 「실행 확인」에 쓴다(POLICY §2). Claude Code에서는 기본 스킬 `/verify`(사람)로 앱을 빌드하고 실행해 확인해도 된다. 이 스킬이 절차를 남긴 `.claude/skills/verify/`를 함께 커밋하면 소유자 병합이다(POLICY §4, [문서](https://code.claude.com/docs/en/skills#run-and-verify-your-app), 2026-12-26 확인). 커밋 직전마다 돌 수 있으니 표 아래 「`verify`」 항목을 먼저 본다. 돌리는 법이 까다로운 앱(화면·게임 등)은 그 절차를 pstack `create-verification-skill`(사람)로 프로젝트 스킬에 남긴다. 검증 절차가 바뀌면 pstack `maintain-verification-skill`(사람)로 그 프로젝트 스킬을 고친다 | |
 | 리뷰 | 구현 세션이 부른 `code-review`가 새 컨텍스트의 하위 에이전트 둘로 Spec과 Standards를 본다. 기준 문서로 `REVIEW.md`를 주고, 지시문마다 `코드 리뷰: <40자 SHA>` 줄을 넣는다. PR을 연 뒤 결과를 `review-report`로 쓰고, 소유자 병합 PR은 새 컨텍스트에서 `prompts/review.md`로 보안 리뷰를 한 번 더 한다(POLICY §3). pstack `blast-radius`(사람, 영향 범위)·`interrogate`(사람, 보안 관점)는 소유자가 원할 때만 | |
 | PR 본문 | 칸은 PR 템플릿이 정한다. Matt `pr`은 글쓰기 지침으로만 쓴다 | pstack `ketchup`·`show-me-your-work` |
 | 회고 | 세션 하나는 `/retro`. 같은 지적이나 되돌림이 여러 PR에 쌓였으면 `/retro`에 `prompts/retro.md`를 함께 준다. pstack `correct`는 소유자가 원할 때 쓴다 | |
+
+Claude Code에서는 검증 절차를 남긴 프로젝트 스킬의 이름에 따라 자동 실행이 달라진다([이름과 만드는 법](https://code.claude.com/docs/en/skills#run-and-verify-your-app), [커밋 직전 실행](https://code.claude.com/docs/en/skills#run-your-checks-before-each-commit), 2026-12-26 확인).
+
+- `verify`: 세션을 시작할 때 `.claude/skills/verify/`가 있으면 Claude Code(v2.1.286 이상)가 Claude에게 커밋 직전마다 이 스킬을 돌리라고 지시한다. 문서나 테스트만 바꾼 커밋은 뺀다. 따를 절차가 없으면 `/verify`가 이 스킬을 스스로 만든다. `code-review` 전마다 커밋하므로 리뷰 라운드마다 앱을 다시 띄울 수 있다. 원하지 않으면 그 `SKILL.md`의 frontmatter에 `disable-model-invocation: true`를 쓴다. 저장소 루트에 두면 기본 `/verify`를 대신한다.
+- `run-<name>`: 기본 스킬 `/run-skill-generator`가 빌드하고 띄우는 법을 `.claude/skills/run-<name>/`에 만들어 커밋하고, `/verify`가 그 절차를 따른다. 이 커밋이 든 PR도 소유자 병합이다(POLICY §4). 띄우는 법만 남기면 될 때 쓴다.
+- `verify-<app>`: pstack `create-verification-skill`이 만든다. 기능별 조작법과 증거까지 남길 때 쓴다.
+- 뒤의 두 이름에는 커밋 직전 지시가 붙지 않는다. Claude가 필요하다고 보면 스스로 부를 수는 있다.
 
 pstack 스킬에 적힌 Cursor 경로는 다른 도구에서 바꿔 읽는다. `create-verification-skill`이 만드는 `.cursor/skills/verify-<app>/`는 `.claude/skills/verify-<app>/`에 두고, 그 `SKILL.md` 경로를 프로젝트 `AGENTS.md` 길잡이 표에 한 줄로 적는다(`.agents/skills/`만 읽는 도구도 찾게). 이 스킬은 프로젝트만의 스킬이다. `arena`가 읽는 `~/.cursor/rules/pstack-models.mdc`가 없으면 스킬에 적힌 기본값을 쓴다.
 
