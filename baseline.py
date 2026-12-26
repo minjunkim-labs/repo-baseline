@@ -47,6 +47,10 @@ CORE_DENY = (
     "Bash(gh api *--input*.env*)", "Bash(gh api *--input*.pem*)", "Bash(gh api *--input*.key*)",
     "Bash(gh api *--input*.p12*)", "Bash(gh api *--input*.ssh/*)",
     "Bash(gh api *--input*.aws/*)",
+    # Repository writes the narrow lines of OLD_ASK asked about: REST paths, then GraphQL mutation names (schema of
+    # 2026-12-23; no v1 line matched enablePullRequestAgentMerge). Broader words (/merge,
+    # Repository, Environment) also match reads such as ?ref=refs/pull/1/merge, "... on Repository" and isCrossRepository.
+    # updateOrganization and updateEnterprise are wider than the v1 lines on purpose: every such name is a settings write.
     "Bash(gh api *actions/variables*)", "Bash(gh api */environments*)",
     "Bash(gh api */invitations*)", "Bash(gh api *actions/permissions*)",
     "Bash(gh api */merges*)", "Bash(gh api */merge-upstream*)", "Bash(gh api *BranchProtectionRule*)",
@@ -75,6 +79,14 @@ CORE_DENY = (
     "Bash(gh api *method*'DELETE'*)", "Bash(gh api *method*'delete'*)",
     'Bash(gh api *method*"DELETE"*)', 'Bash(gh api *method*"delete"*)',
 )
+# The `gh api` lines of the v1 profile's ask list (removed in #256) that core deny replaces. A consumer that merged the
+# v2 fields into its v1 settings.json kept them, and an ask stops unattended work in auto mode. The first five match
+# how a call is written, so ordinary writes too: an issue comment (`-F body=@file`), closing an issue (`-X PATCH`).
+# The other 16 name a path or a GraphQL word and match reads too. upgrade and fix-settings drop them only together with CORE_DENY, which
+# denies the merges, DELETE, secret files and most of the settings writes they asked about. Not denied: a REST PATCH of
+# the repository or organization itself (-X PATCH repos/o/r -f visibility=public), which only the first five matched;
+# disablePullRequestAutoMerge, which can be undone; and a few GraphQL mutations *Repository* and *Environment* also
+# matched (project links, environment order, custom property promotion). A rule sees only the text of the command.
 OLD_ASK = (
     "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *iX*)", "Bash(gh api *=@*)",
     "Bash(gh api *--input*)",

@@ -1,0 +1,1 @@
+- 주석 정리에서 함께 지워진 까닭을 되살린다: `baseline.py`의 코어 deny가 막지 않는 명령과 넓은 단어를 쓰지 않는 까닭, `github/dependabot.yml`의 7일 대기, `skills-bump.yml`이 PR 대신 Issue를 여는 까닭. 동작은 그대로다. 소비 레포에서 옮길 일은 없다.

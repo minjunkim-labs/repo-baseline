@@ -1,5 +1,8 @@
 name: skills-bump
 
+# This only opens or updates an Issue; a local session runs skills-bump and opens the PR. CI on a PR opened with
+# GITHUB_TOKEN waits until someone with write access approves the run.
+# https://docs.github.com/en/actions/concepts/security/github_token (checked 2026-12-26)
 on:
   schedule:
     - cron: '23 4 * * 1'
