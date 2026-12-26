@@ -3230,15 +3230,20 @@ class EnqueueTests(unittest.TestCase):
                                                      "body": "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n여기가 틀렸다"}]
         self.assertRefused(gh, "판정하지 않은 외부 리뷰")
 
-def main_baseline(test):
-    """origin/main's baseline.py as a module, or skip the test when origin/main is not fetched."""
+OLDEST_READER = "v2.15.2"  # the oldest release whose parser must read the bodies review-report writes now (#522)
+
+
+def oldest_reader(test):
+    """OLDEST_READER's baseline.py as a module. Without the tag the test is skipped, but fails in CI outside test-core, the job that fetches no tags."""
     import importlib.util
-    source = subprocess.run(["git", "show", "origin/main:baseline.py"], cwd=ROOT, capture_output=True)
+    source = subprocess.run(["git", "show", f"refs/tags/{OLDEST_READER}:baseline.py"], cwd=ROOT, capture_output=True)
     if source.returncode:
-        test.skipTest("origin/main is not fetched")
-    main = importlib.util.module_from_spec(importlib.util.spec_from_loader("baseline_main", loader=None))
-    exec(compile(source.stdout, "origin/main:baseline.py", "exec"), main.__dict__)
-    return main
+        if os.environ.get("GITHUB_ACTIONS") and os.environ.get("GITHUB_JOB") != "test-core":  # a renamed job fails, not skips
+            test.fail(f"{OLDEST_READER} is not fetched")
+        test.skipTest(f"{OLDEST_READER} is not fetched")
+    old = importlib.util.module_from_spec(importlib.util.spec_from_loader("baseline_old", loader=None))
+    exec(compile(source.stdout, f"{OLDEST_READER}:baseline.py", "exec"), old.__dict__)
+    return old
 
 
 class AutoCodeTests(unittest.TestCase):
@@ -3567,6 +3572,56 @@ class ReviewStatusTests(unittest.TestCase):
                 "\n- [Spec] P3 POLICY.md:27 불확실: 사이트 빌드 안내가 `.md`만 말한다")
         self.assertTrue(b.findings_block(REPORT.format(head=HEAD, grade="소유자 병합", left=left), relax=True, owner=True)[0])
 
+    def test_which_remaining_findings_block_and_what_lifts_each(self):
+        """POLICY §3·§5: a plain P2 does not block here (auto_code_problems asks for its 처리), a 재리뷰 예외 (relax) lifts P1,
+        an owner-merge PR (owner) lifts [소유자 판단] P1. Nothing lifts the rest, and what the parser does not recognize blocks."""
+        import itertools
+        import baseline as b
+        never, always, relax, owner = (lambda r, o: False), (lambda r, o: True), (lambda r, o: not r), (lambda r, o: not o)
+        table = [
+            (" 없음", never),
+            (" `없음`", never),
+            ("\n- [Spec] P2: x", never),
+            ("\n* [Standards] P2: x", never),
+            ("\n- [Spec] P2: x\n\n- [Standards] P2: y", never),
+            ("\n- [Spec] P2: x\n버린 지적: 없음", never),
+            ("\n- [Spec] P2: x\n\n---\n_Generated_", never),
+            ("\n- [Spec] P2: x\n\n🤖 Generated", never),
+            ("\n- [Spec] P1: x", relax),
+            ("\n- [Standards] P1: x\n- [Spec] P2: y", relax),
+            ("\n- [소유자 판단] P1: x", owner),
+            ("\n- [소유자 판단] P1: x\n- [Spec] P2: y", owner),
+            ("\n- [소유자 판단] P1: x\n- [Spec] P1: y", lambda r, o: not (r and o)),
+            ("\n- [Spec] P0: x", always),
+            ("\n- [Spec] P0: x. [Spec] P2: y와 같은 원인", always),  # only the label at the start counts
+            ("\n- [Spec] P3: x", always),
+            ("\n- [소유자 판단] P0: x", always),
+            ("\n- [소유자 판단] P2: x", always),
+            ("\n- [Other] P2: x", always),
+            ("\n- [Spec] P2 x", always),
+            ("\n- x", always),
+            ("\n- [Spec] P2: x\n- y", always),
+            ("\n- [Spec] P2: 보안 지적(비공개 전달)", always),
+            ("\n- [Spec] P1: 외부 리뷰 미판정 댓글 5", always),
+            ("\n- [소유자 판단] P1: 보안 지적(비공개 전달)", always),
+            (" 있음", always),
+            (" 없음(스레드 하나)", always),
+            (" 없음\n- [Spec] P2: x", always),
+            (" 없음\n남은 지적: 없음", always),
+            (" 없음\n이어진 줄", always),
+            ("\n- [Spec] P2: x\n이어진 줄", always),
+            ("\n- [Spec] P2: x\n<!-- 다른 주석 -->", always),
+        ]
+        for (left, blocks), relaxed, owned, required in itertools.product(table, *[(False, True)] * 3):
+            with self.subTest(left=left, relax=relaxed, owner=owned, required=required):
+                body = f"## Review\n\n등급: 소유자 병합\n남은 지적:{left}\n\n## Summary by CodeRabbit\nc\n"
+                self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], blocks(relaxed, owned))
+        for relaxed, owned, required in itertools.product(*[(False, True)] * 3):  # no line, the template's blank one, no section
+            for body in ("## Review\n\n등급: 소유자 병합\n", "## Review\n\n남은 지적:\n", "## Summary\nx\n",
+                         "## Review \n\n남은 지적: 있음\n"):  # a heading with a trailing space is no section
+                with self.subTest(body=body, relax=relaxed, owner=owned, required=required):
+                    self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], required)
+
     def test_a_line_after_없음_is_checked_like_one_after_a_list(self):
         import baseline as b
         head = "## Review\n리뷰한 head: x\n등급: 자동 병합\n남은 지적: 없음\n{}"
@@ -3875,17 +3930,20 @@ class ReviewStatusTests(unittest.TestCase):
             self.assertEqual(b.report_problems("\n\n".join(b.review_parts(body)[1]), HEAD), [])
         self.assertEqual(b.fold_review("\n\n".join(b.review_parts(folded)[1])), b.fold_review("\n\n".join(report)))  # folds once
 
-    def test_origin_main_s_parser_reads_a_folded_body(self):
+    def test_the_oldest_supported_parser_reads_a_folded_body(self):
         """A revert, or an older copy (a cloud /enqueue on an old `.baseline/`), must read new bodies the same way."""
-        main = main_baseline(self)
+        old = oldest_reader(self)
         import baseline as b
-        for left, items in (("없음", []), ("\n- [Spec] P2: 이름", ["[Spec] P2: 이름"])):
-            old = REPORT.format(head=HEAD, grade="자동 병합", left=left)
-            body = b.replace_review(old, b.fold_review("\n\n".join(b.review_parts(old)[1])))
+        for left, blocks, items in (("없음", False, []), ("\n- [Spec] P2: 이름", False, ["[Spec] P2: 이름"]),
+                                    ("\n- [Spec] P1: 틀리다", True, ["[Spec] P1: 틀리다"])):
+            body = REPORT.format(head=HEAD, grade="자동 병합", left=left).replace(
+                "버린 지적: 없음\n", f"보안 리뷰: {HEAD} · 없음\n버린 지적: 없음\n재리뷰 예외: {HEAD[:7]} 문서만 고쳤다\n")
+            body = b.replace_review(body, b.fold_review("\n\n".join(b.review_parts(body)[1])))
             self.assertIn(b.REVIEW_FOLD[0], body)
-            old_fields = main.review_fields(body)  # a newer parser may read more fields
-            self.assertEqual(old_fields, {name: b.review_fields(body)[name] for name in old_fields})
-            self.assertEqual(main.findings_block(body), (False, items), body)
+            self.assertEqual(old.review_fields(body), {"리뷰한 head": HEAD, "보안 리뷰": f"{HEAD} · 없음", "등급": "자동 병합",
+                                                       "남은 지적": " (목록이 이어진다)" if items else "없음"})
+            self.assertEqual(old.findings_block(body), (blocks, items), body)
+            self.assertEqual(old.exception_reasons(old.section(body.encode(), "Review")), {HEAD[:7]: "문서만 고쳤다"})
 
     def test_a_field_with_leading_spaces_stays_visible(self):
         import baseline as b
@@ -5295,6 +5353,14 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual([w[:2] for w in gh.writes], [("POST", "repos/o/r/pulls/7/comments/6/replies"),
                                                      ("RESOLVE", "T2"), ("PATCH", "repos/o/r/pulls/7")])
 
+    def test_a_body_without_exactly_one_review_heading_is_not_written(self):
+        for body, count in (("## Summary\nx\n", 0), (self.BODY + "\n## Review\n\n남은 지적: 없음\n", 2)):
+            gh = self.gh()
+            gh.body = body
+            code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+            self.assertEqual((code, gh.writes, gh.body), (2, [], body), out)
+            self.assertIn(f"제목이 {count}개다", out)
+
     def test_one_thread_twice_is_not_written(self):
         gh = self.gh()
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=a", "--thread", "9=b")
@@ -5309,7 +5375,7 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_trailing_prose_is_dropped_and_bot_markers_stay_after_the_findings(self):  # PR 463's live body, shortened
         import baseline as b
-        main = main_baseline(self)
+        old = oldest_reader(self)
         start = "<!-- This is an auto-generated comment: release notes by coderabbit.ai -->"
         end = "<!-- end of auto-generated comment: release notes by coderabbit.ai -->"
         for left, items in (("없음", []), ("\n- [Spec] P2: 이름", ["[Spec] P2: 이름"])):
@@ -5327,7 +5393,7 @@ class ReviewReportTests(unittest.TestCase):
             self.assertLess(marker, body.index("<!-- coderabbit-ai-generated:v1 -->"))
             self.assertLess(body.index("<!-- coderabbit-ai-generated:v1 -->"), ending)
             self.assertTrue(body.endswith("\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n"), body)
-            for parser in (b, main):
+            for parser in (b, old):
                 self.assertEqual(parser.findings_block(body), (False, items), body)
 
     def test_dismissed_findings_are_shown_and_never_read_as_remaining(self):
