@@ -4188,7 +4188,7 @@ def cmd_review_report(args):
             given[sha.strip()] = reason.strip()
         text = ""
         if args.file:
-            if args.file == "-":
+            if args.file == "-":  # stdin: no temporary file (mktemp fails under the macOS sandbox)
                 text = sys.stdin.buffer.read().decode("utf-8")
             else:
                 text = read_report(args.file)
@@ -5752,7 +5752,7 @@ def settings_plan(profile, read):
 def wait_for_codeql(profile, read, sleep, step=5):
     path = f"repos/{profile['repository']}/{endpoint('codeql', profile['default_branch'])}"
     for _ in range(CODEQL_WAIT // step):
-        current, _ = get(read, path)
+        current, _ = get(read, path)  # may answer 404 while setup is still being created
         if (current or {}).get("state") == profile["expected"]["codeql"]["state"]:
             return
         sleep(step)
