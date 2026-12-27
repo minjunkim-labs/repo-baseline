@@ -4852,6 +4852,23 @@ class QueueAccountTests(unittest.TestCase):
         self.assertIn(self.OWNER, out)
         self.assertRegex(out, r"(?m)^알림: .*쓰기 권한을 확인하지 못했다")
 
+    def test_a_failed_lookup_on_a_named_merge_pr_closes_only_that_route(self):
+        for remote in ("true", "false"):
+            gh = NamedMergeTests().gh()
+            answer = gh.answer
+
+            def failing(path):
+                if "/collaborators/" in path:
+                    raise OSError("403")
+                return answer(path)
+            gh.answer = failing
+            code, out = ReviewStatusTests().status(gh, remote=remote)
+            self.assertEqual(code, 0, out)
+            self.assertIn("병합 준비: 예", out)
+            self.assertIn(self.OWNER, out)
+            self.assertRegex(out, r"(?m)^지목 병합 안 됨: .*쓰기 권한을 확인하지 못했다")
+            self.assertNotIn("지목 병합: 소유자가", out)
+
     # 대조군
     def test_control_cloud_does_not_fail(self):
         for author in ("owner", "reader"):
