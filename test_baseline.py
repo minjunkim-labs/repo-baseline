@@ -3336,22 +3336,22 @@ class NamedMergeTests(unittest.TestCase):
         changes = {rel: data(tree) if callable(data) else data for rel, data in (changes or self.SAVE).items()}
         return EnqueueGitHub(tree, dict(tree, **changes), body=body)
 
-    def enqueue(self, gh, *flags, remote="false"):
+    def enqueue(self, gh, *flags, **env):
         import baseline as b
         out = StringIO()
-        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
+        env = {"CLAUDE_CODE_REMOTE": "false", "GITHUB_ACTIONS": "false", **env}
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, env), \
                 redirect_stdout(out), redirect_stderr(out):
             code = b.main(["enqueue", PR_URL, HEAD, *flags])
         return code, out.getvalue()
 
-    def assertRefused(self, make, reason, status=True):
-        """The named enqueue refuses, and review-status says so before anyone asks the owner."""
+    def assertRefused(self, make, reason):
+        """The named enqueue refuses, and review-status does not offer the command."""
         gh = make()
         code, out = self.enqueue(gh, "--owner-instructed")
         self.assertEqual((code, gh.mutations), (1, []), out)
         self.assertIn(reason, out)
-        if status:
-            self.assertNotIn("지목 병합: 소유자가", ReviewStatusTests.status(self, make())[1])
+        self.assertNotIn("지목 병합: 소유자가", ReviewStatusTests.status(self, make())[1])
 
     def test_the_named_pr_is_queued_at_the_reviewed_head_only_with_the_option(self):
         gh = self.gh()
@@ -3370,6 +3370,14 @@ class NamedMergeTests(unittest.TestCase):
             with self.subTest(**kwargs):
                 self.assertRefused(lambda: self.gh(**kwargs), "줄이 없다")
 
+        def inside_the_managed_block():
+            gh = self.gh(on=False)
+            for tree, sha in ((gh.base, BASE), (gh.head, HEAD)):
+                tree["AGENTS.md"] = gh.raw[("o/r", "AGENTS.md", sha)] = tree["AGENTS.md"].replace(
+                    b"<!-- baseline:end -->", self.LINE + b"<!-- baseline:end -->")
+            return gh
+        self.assertRefused(inside_the_managed_block, "줄이 없다")
+
         def in_the_pr():
             return self.gh({"AGENTS.md": lambda tree: tree["AGENTS.md"] + self.LINE}, on=False)
         self.assertRefused(in_the_pr, "줄이 없다")
@@ -3381,10 +3389,12 @@ class NamedMergeTests(unittest.TestCase):
                 tree["AGENTS.md"] = gh.raw[("o/r", "AGENTS.md", sha)] = b"\n".join(kept)
             return gh
         self.assertRefused(queueing_off, "상시 지시 줄이 없다")
+        self.assertIn("지목 병합 안 됨: base의 AGENTS.md에 상시 지시 줄이 없다", ReviewStatusTests.status(self, queueing_off())[1])
 
     def test_what_guards_the_merge_rules_stays_on_the_screen(self):
         for path in (".github/workflows/x.yml", ".claude/settings.json", "sub/.agents/a.md", ".baseline/baseline.py", ".mcp.json",
-                     "package.json", ".mise.toml", ".gitattributes", "CODEOWNERS"):
+                     "package.json", ".mise.toml", ".gitattributes", "CODEOWNERS", ".gemini/settings.json", ".circleci/config.yml",
+                     ".githooks/pre-push", "save/CLAUDE.md", "prompts/a.txt", "tools/skills/a.py"):
             with self.subTest(path=path):
                 self.assertRefused(lambda: self.gh({path: b"x\n", **self.SAVE}), "GitHub 화면에서만")
         edits = {"AGENTS.md": (lambda tree: tree["AGENTS.md"].replace(b"POLICY.md]", b"POLICY.mdx]"),
@@ -3393,6 +3403,17 @@ class NamedMergeTests(unittest.TestCase):
         for path, changes in edits.items():
             for change in changes:
                 self.assertRefused(lambda: self.gh({path: change, **self.SAVE}), "GitHub 화면에서만")
+
+        def symlink():
+            gh = self.gh()
+            gh.modes["save/a.py"] = "120000"
+            return gh
+        self.assertRefused(symlink, "symlink")
+
+    def test_docs_and_large_code_beside_the_project_s_paths_do_not_close_the_route(self):
+        gh = self.gh({"docs/a.md": b"a\n", "src/big.py": b"x\n" * 400, **self.SAVE})
+        code, out = self.enqueue(gh, "--owner-instructed")
+        self.assertEqual((code, len(gh.mutations)), (0, 1), out)
 
     def test_a_fork_and_a_failed_ci_are_refused(self):
         def fork():
@@ -3423,9 +3444,28 @@ class NamedMergeTests(unittest.TestCase):
                              (lambda: self.gh(left="\n- [소유자 판단] P1: save/a.py:1 깨짐"), "남은 지적"),
                              (lambda: self.gh(left="\n- [Spec] P1: save/a.py:1 깨짐"), "남은 지적")):
             self.assertRefused(make, reason)
+
+        def no_grade():
+            gh = self.gh()
+            gh.body = gh.body.replace("등급: 소유자 병합\n", "")
+            return gh
+        self.assertRefused(no_grade, "「등급」이 없다")
+        code, out = ReviewStatusTests.status(self, self.gh(left="\n- [소유자 판단] P1: save/a.py:1 깨짐"))
+        self.assertIn("지목 병합 안 됨: 리뷰 보고의 「남은 지적」", out)
         code, out = ReviewStatusTests.status(self, excepted(reviewed=old))
         self.assertEqual(code, 0, out)
         self.assertIn("지목 병합 안 됨: 「리뷰한 head」", out)
+
+    def test_a_merge_of_the_base_after_both_reviews_needs_no_new_review(self):
+        old, patch = "9" * 40, "@@ -0,0 +1 @@\n+x = 1"
+        gh = self.gh(reviewed=old, security=old)
+        gh.patches["save/a.py"] = patch
+        gh.extra[f"repos/o/r/compare/{old}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
+        gh.extra[f"repos/o/r/compare/{BASE}...{old}"] = {
+            "status": "ahead", "files": [{"filename": "save/a.py", "status": "added", "patch": patch}], "merge_base_commit": {"sha": BASE}}
+        gh.extra[f"repos/o/r/git/trees/{old}"] = {"truncated": False, "tree": [{"path": "save/a.py", "mode": "100644"}]}
+        code, out = self.enqueue(gh, "--owner-instructed")
+        self.assertEqual((code, len(gh.mutations)), (0, 1), out)
 
     def test_a_late_external_review_is_refused(self):
         def late():
@@ -3440,10 +3480,13 @@ class NamedMergeTests(unittest.TestCase):
         self.assertIn("병합 준비: 예", out)
 
     def test_the_cloud_and_the_comment_route_never_take_it(self):
-        gh = self.gh()
-        code, out = self.enqueue(gh, "--owner-instructed", remote="true")
-        self.assertEqual((code, gh.mutations, gh.writes), (1, [], []), out)
-        self.assertIn("클라우드에서는 지목 병합을 하지 않는다", out)
+        for name in ("CLAUDE_CODE_REMOTE", "GITHUB_ACTIONS"):
+            gh = self.gh()
+            code, out = self.enqueue(gh, "--owner-instructed", **{name: "true"})
+            self.assertEqual((code, gh.mutations, gh.writes), (1, [], []), out)
+            self.assertIn("클라우드에서는 지목 병합을 하지 않는다", out)
+        code, out = ReviewStatusTests.status(self, self.gh(), remote="true")
+        self.assertIn("로컬 `enqueue`가 판정한다", out)
         import baseline as b
         self.assertIsNone(b.ENQUEUE_COMMENT.fullmatch(f"/enqueue {HEAD} --owner-instructed"))
 

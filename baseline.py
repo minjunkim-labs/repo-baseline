@@ -1940,13 +1940,19 @@ def standing_on(agents):
                for line in (agents or b"").decode("utf-8", "replace").splitlines())
 
 
+def is_guidance_or_odd(path):
+    """An instruction, prompt or skill, or a path no reader can take at face value (dot folder, odd characters).
+    path: one outside docs and binary assets."""
+    low = path.casefold()
+    return not is_plain_path(path) or low.endswith(DOC_SUFFIXES) or bool({"prompts", "skills"} & set(low.split("/")[:-1]))
+
+
 def not_auto_code(logic, files):
     """Why code that touches no sensitive file is still 소유자 병합 in a repo that opted in (POLICY §3). Empty: 자동 병합.
 
     logic: its paths outside docs and binary assets. files: the REST file list, whose patches are counted. A file with
     no patch (binary, too large) was not readable in the diff, so it stays the owner's."""
-    why = [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in logic
-           if not is_plain_path(p) or p.casefold().endswith(DOC_SUFFIXES) or {"prompts", "skills"} & set(p.casefold().split("/")[:-1])]
+    why = [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in logic if is_guidance_or_odd(p)]
     listed = {p: f for f in files for p in (f["filename"], f.get("previous_filename")) if p}
     lines = 0
     for path in logic:
@@ -2971,7 +2977,8 @@ def preflight(snap, remote):
         snap.prefetch(read | {"REVIEW.md", "AGENTS.md"})
         old, new = (lambda rel: snap.read(base, rel)), (lambda rel: snap.read(head, rel))
         patterns = sensitive_patterns(old("REVIEW.md"))
-        reasons = [f"민감한 파일: {p}" for p in sorted(paths) if is_sensitive(p, patterns)]
+        sensitive = [p for p in sorted(paths) if is_sensitive(p, patterns)]
+        reasons = [f"민감한 파일: {p}" for p in sensitive]
         reasons += [f"symlink·submodule: {p}" for p in links]
         reasons += [f"출력할 수 없는 문자가 있는 경로: {json.dumps(p)}" for p in sorted(paths) if not p.isprintable()]
         managed = {rel.casefold() for rel in MANAGED}
@@ -2996,9 +3003,11 @@ def preflight(snap, remote):
                 reasons.append(f"상시 지시 줄을 만들거나 바꿨다: {rel}")
         if "REVIEW.md" in paths and set(patterns) - set(sensitive_patterns(new("REVIEW.md"))):
             reasons.append("「민감한 파일」 경로를 지웠다: REVIEW.md")
-        # 지목 병합 takes the paths a project lists itself; what guards the merge rules stays on the owner's screen (POLICY §5).
-        project_paths = {f"민감한 파일: {p}" for p in paths if not is_sensitive(p, ())}
-        report["screen_only"] = [reason for reason in reasons if reason not in project_paths]
+        # 지목 병합 takes a PR that is the owner's only for its size or for paths the project lists itself. Every other
+        # reason stays on the owner's screen (POLICY §5).
+        report["screen_only"] = ([f"민감한 파일: {p}" for p in sensitive if is_sensitive(p, ())] + reasons[len(sensitive):]
+                                 + [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in sorted(paths)
+                                    if not needs_no_review(p) and is_guidance_or_odd(p)])
         exceptions = []
         if reasons and not links and ".baseline/baseline.json" in paths:
             exceptions.append(("upgrade", upgrade_problem(paths, old, new, repo)))
@@ -3401,8 +3410,9 @@ def cmd_review_status(args):
             unready += [problem for problem in [security_problem(snap, fields, body, same)] if problem]
         agents = snap.read(snap.base, "AGENTS.md")
         named_left = None
-        if kind == "owner" and named_merge_on(agents) and standing_on(agents):
-            named_left = ["fork PR이다"] if report["fork"] else named_merge_problems(snap, report, fields, body)
+        if kind == "owner" and named_merge_on(agents):
+            named_left = (["fork PR이다"] if report["fork"] else []) + (
+                [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]) + named_merge_problems(snap, report, fields, body)
         by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
         moved = snap.moved()
         last = snap.pr
@@ -3463,7 +3473,8 @@ def cmd_review_status(args):
     left += body_problems(body, report) + unready
     if kind in ("light", "code") or named_left == []:
         if node is None:
-            notes.append("클라우드는 본문 수정 시각을 읽지 못해 보고 뒤의 외부 리뷰를 판정하지 않는다. enqueue workflow가 판정한다")
+            notes.append("클라우드는 본문 수정 시각을 읽지 못해 보고 뒤의 외부 리뷰를 판정하지 않는다. " +
+                         ("enqueue workflow가 판정한다" if named_left is None else "지목 병합이면 로컬 `enqueue`가 판정한다"))
         else:
             try:
                 late = late_external_reviews(repo, number, node, reviews, (line_comments, issue_comments))
@@ -3485,16 +3496,17 @@ def cmd_review_status(args):
     print("병합 준비: " + ("아니요" if left else "소유자 판단 대기" if owner else "예"))
     if not left and not owner:
         print("큐에 넣는 사람: " + ("소유자(GitHub 화면)" if by_owner else f"에이전트(`enqueue {number} {head}`)"))
-        if named_left == []:
-            print(f"지목 병합: 소유자가 대화에서 이 PR 번호로 병합을 지시했으면 로컬 에이전트가 `enqueue {number} {head} --owner-instructed`로 넣는다(POLICY §5)")
-        for problem in named_left or ():
-            print(f"지목 병합 안 됨: {show(problem)}")
     for item in left:
         print(f"  - {show(item)}")
     if owner and not left:
         print(f"  소유자가 판단할 지적(리뷰한 head {show(reported)}" + (f", 뒤 커밋은 `git diff {show(reported)}..{head}`" if reported != head else "") + "):")
         for item in owner:
             print(f"  - {show(item)}")
+    if named_left == [] and not left:
+        print(f"지목 병합: 소유자가 대화에서 이 PR 번호로 병합을 지시했으면 로컬 에이전트가 `enqueue {number} {head} --owner-instructed`로 넣는다. "
+              "돈, 인증·권한, 복구가 어려운 migration을 바꾸는 PR에는 쓰지 않는다(POLICY §5)")
+    for problem in named_left or ():
+        print(f"지목 병합 안 됨: {show(problem)}")
     return 1 if left or owner else 0
 
 
@@ -3653,11 +3665,12 @@ def cmd_enqueue(args):
         return 2
     try:
         repo, number = pr_target(args.pr, args.remote)
-        if os.environ.get("CLAUDE_CODE_REMOTE") == "true":  # the proxy blocks GraphQL there
-            if args.owner_instructed:
-                print("enqueue: 넣지 않는다: 클라우드에서는 지목 병합을 하지 않는다. `/enqueue` 댓글로는 소유자가 "
-                      "지시했는지 workflow가 알 수 없다. 로컬 세션에서 부르거나 소유자가 GitHub 화면에서 넣는다")
-                return 1
+        remote_agent = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        if args.owner_instructed and (remote_agent or os.environ.get("GITHUB_ACTIONS") == "true"):
+            print("enqueue: 넣지 않는다: 클라우드에서는 지목 병합을 하지 않는다. `/enqueue` 댓글로는 소유자가 "
+                  "지시했는지 workflow가 알 수 없다. 로컬 세션에서 부르거나 소유자가 GitHub 화면에서 넣는다")
+            return 1
+        if remote_agent:  # the proxy blocks GraphQL there
             return enqueue_by_comment(repo, number, args.sha)
         code, lines = enqueue_now(repo, number, args.sha, args.remote, args.owner_instructed)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
