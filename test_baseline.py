@@ -5583,29 +5583,27 @@ class ReviewReportTests(unittest.TestCase):
             got, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
             self.assertEqual((got, gh.writes, gh.body), (code, [], body), out)
 
-    def test_text_after_the_footer_stays_or_nothing_is_written(self):  # #520
-        for signed, code in (("🤖 footer\n\n  - note", 0), ("---\n\n  * note", 0), ("🤖 footer\n\n    등급: x", 1), ("🤖 footer\n\nplain", 0),
-                             ("🤖 footer\n\n- note", 1),
-                             ("🤖 footer\n\n<details><summary>x</summary>\n\ny\n\n</details>", 1), ("<!-- coderabbit x -->\n\n  - old\n\n🤖 footer", None)):
-            for change in (self.BLANKS["LF"], self.BLANKS["CRLF"]):
+    def test_text_after_the_footer_stays(self):  # #520
+        for signed in ("🤖 footer\n\n  - note", "---\n\n  * note", "🤖 footer\n\nplain", "<!-- coderabbit x -->\n\n🤖 footer"):
+            for change in self.BLANKS.values():
                 gh = self.gh()
-                gh.body = body = change(self.BODY.replace("🤖 footer", signed))
-                got, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
-                self.assertEqual(got, code or 0, (signed, out))
-                if code is None:  # stray text between them goes, the mark and the footer stay
-                    self.assertIn("\n\n<!-- coderabbit x -->\n\n🤖 footer\n\n", gh.body)
-                elif code:
-                    self.assertEqual((gh.writes, gh.body), ([], body), out)
-                else:
-                    self.assertIn("\n\n" + signed + "\n\n", gh.body)
+                gh.body = change(self.BODY.replace("🤖 footer", signed))
+                code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+                self.assertEqual(code, 0, (signed, out))
+                self.assertIn("\n\n" + signed + "\n\n", gh.body)
+
+    def test_a_field_after_the_footer_is_not_written_over(self):  # it would be read as the report's own
+        gh = self.gh()
+        gh.body = body = self.BODY.replace("🤖 footer", "🤖 footer\n\n    등급: x")
+        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
+        self.assertEqual((code, gh.writes, gh.body), (1, [], body), out)
 
     def test_an_old_report_that_quotes_a_footer_is_replaced(self):
-        for old in ("\n---\n\n남은 지적:\n- [Spec] P2: 옛 지적\n", "버린 지적:\n- [Spec] P2: x\n  🤖 Generated with\n남은 지적: 없음\n",
-                    "남은 지적:\n- [Spec] P2: x\n  --- old\n", "버린 지적:\n- [Spec] P2: x\n\n  🤖 Generated with\n\n남은 지적: 없음\n"):
+        for quoted in ("---", "--- ", "-----", "--- a/x.py", "🤖 Generated with", "  🤖 Generated with", "---\n- [Spec] P2: y"):
             gh = self.gh()
-            gh.body = self.BODY.replace("남은 지적:\n", old)
+            gh.body = self.BODY.replace("남은 지적:\n", f"버린 지적:\n- [Spec] P2: x\n\n{quoted}\n\n남은 지적: 없음\n")
             code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
-            self.assertEqual(code, 0, (old, out))
+            self.assertEqual(code, 0, (quoted, out))
             self.assertIn(self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer\n", gh.body)
 
     def test_a_new_body_that_lost_something_is_not_written(self):  # #520

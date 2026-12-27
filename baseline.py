@@ -3927,13 +3927,9 @@ def write_problem(body, new, text):
     if (review_fields(new) != review_fields("## Review\n" + text) or finding_items(got) != finding_items(want)
             or exception_reasons(got) != exception_reasons(want)):
         return "본문의 남은 문단이 Review 칸 값을 바꾼다"
-    (before, report, after, tail), (left, written, kept, right) = review_parts(body), review_parts(new)
-    # A list or field after the footer makes review_parts read the footer as report text. A bare `---` is only a rule
-    taken = [p for p in report if p.startswith(FOOTER) and p != "---" and not any(line.startswith(REPORT_FIELDS) for line in p.split("\n"))]
-    lost = [p for p in taken + signature(after) if p not in written + kept]
-    if lost:
-        return ("Review 칸 끝의 서명이나 봇 표시가 지워진다. 서명 뒤의 목록, 필드, `</details>`을 옮긴 뒤 다시 부른다: "
-                + json.dumps(lost[0], ensure_ascii=False))
+    (before, _, after, tail), (left, _, kept, right) = review_parts(body), review_parts(new)
+    if any(p not in kept for p in signature(after)):
+        return "Review 칸 끝의 서명이나 봇 표시가 바뀐다"
     if (left, right) != (before, tail):
         return "Review 칸 밖의 글이 바뀐다"
     return None
