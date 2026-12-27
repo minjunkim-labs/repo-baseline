@@ -920,7 +920,7 @@ WORKFLOWS = {
     ".github/workflows/main-ci-alert.yml": "9dc7c386a5a45e1a37a7d2f308baff55e01c77f0ee00e21614df7caacb736602",
     ".github/workflows/merge-queue-dequeued.yml": "d4319d4babe39df8934d74b5efc968755b60209b0cbddd84ef5988eb69593adc",
     ".github/workflows/rerun-unacquired.yml": "3ce39bccfdf7f7c5799d9ef83031e18ba4aa51617a51a4b75a16ed896855c474",
-    ".github/workflows/auto-upgrade.yml": "40b619d71aa09cd273ee0bc8faa24c860fadcb12a4ea5cb9738c232602521d6a",
+    ".github/workflows/auto-upgrade.yml": "3dcf0e5458594678e20bb7e16e8e86a7c2be38c1f446e73185366fa5098cd6d4",
 }
 SKILLS = ".claude/skills/"
 # Codex, Antigravity and Gemini CLI read skills from .agents/skills/, not .claude/skills/. One link keeps one copy.

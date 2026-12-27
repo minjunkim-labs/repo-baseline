@@ -44,11 +44,11 @@ GitHub은 `GITHUB_TOKEN`이 만든 이벤트로 workflow를 시작하지 않는�
 
 ## 선택 사항인 소비 저장소의 판 올리기
 
-[auto-upgrade.yml](auto-upgrade.yml)을 `.github/workflows/auto-upgrade.yml`로 복사한다. 소유자가 병합하면 매주 월요일 03:23 UTC 또는 기본 브랜치에서 수동으로 실행한다. 저장소 변수 `UPGRADE_APP_CLIENT_ID`와 `UPGRADE_APP_LOGIN`(앱 계정 이름, `[bot]` 포함), 비밀값 `UPGRADE_APP_PRIVATE_KEY`가 필요하다. 전용 GitHub App은 해당 저장소에만 설치한다. Contents와 Pull requests 쓰기, workflow를 바꾸는 판에는 Workflows 쓰기도 필요하다. 이 앱에는 큐 권한을 주지 않는다.
+[auto-upgrade.yml](auto-upgrade.yml)을 `.github/workflows/auto-upgrade.yml`로 복사한다. 소유자가 병합하면 매주 월요일 03:23 UTC 또는 기본 브랜치에서 수동으로 실행한다. 저장소 변수 `UPGRADE_APP_CLIENT_ID`와 `UPGRADE_APP_LOGIN`(앱 계정 이름, `[bot]` 포함), 비밀값 `UPGRADE_APP_PRIVATE_KEY`가 필요하다. 전용 GitHub App은 해당 저장소에만 설치한다. Contents와 Pull requests 쓰기만 허용한다. Workflows 쓰기 권한은 주지 않는다. 이 앱에는 큐 권한을 주지 않는다.
 
 가장 높은 정식 태그가 설치한 판보다 높을 때만 진행한다. 읽기 전용 작업에서 `upgrade`, `check`, `run test`를 실행한다. 프로젝트의 테스트에 필요한 도구와 의존성은 이 작업에 준비한다. 별도 작업에서 같은 기준 커밋으로 업그레이드를 다시 계산한다. Git 트리가 같을 때만 앱 토큰을 발급해 `baseline/upgrade-vX.Y.Z` 브랜치에 올리고 PR을 연다. 같은 브랜치나 PR이 있으면 건너뛴다. push 뒤 PR 열기가 실패하면 기존 브랜치에서 PR을 연다.
 
-workflow 변경은 사람에게 남긴다. 그 밖에는 기본 브랜치에 `agent-worker.yml`(#429)이 있고 `AGENT_WORKER_ENABLED=true`이면 독립 리뷰를 요청한다. 판이 같다는 이유로 리뷰를 생략하지 않는다. 앱이나 커밋 계정의 쓰기 권한을 확인하지 못하는 등 `enqueue`가 거부하면 소유자가 확인한다. 릴리스 노트의 수동 작업과 기존 workflow 사본이 달라 반영되지 않은 파일도 PR에서 확인한다.
+workflow 변경이 있으면 토큰을 발급하거나 브랜치를 올리기 전에 멈춘다. 이때는 별도 PR에서 소유자가 검토한다. 이 파일도 다른 workflow 사본과 같이 설치한 판과 일치할 때만 갱신한다. 그 밖에는 기본 브랜치에 `agent-worker.yml`(#429)이 있고 `AGENT_WORKER_ENABLED=true`이면 독립 리뷰를 요청한다. 판이 같다는 이유로 리뷰를 생략하지 않는다. 앱이나 커밋 계정의 쓰기 권한을 확인하지 못하는 등 `enqueue`가 거부하면 소유자가 확인한다. 릴리스 노트의 수동 작업과 기존 workflow 사본이 달라 반영되지 않은 파일도 PR에서 확인한다.
 
 ## 저장소 설정 파일
 

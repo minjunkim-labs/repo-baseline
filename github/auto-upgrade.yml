@@ -1,5 +1,5 @@
-# Opt-in weekly repo-baseline upgrade PR. Set vars.UPGRADE_APP_CLIENT_ID and secrets.UPGRADE_APP_PRIVATE_KEY
-# (App: contents, pull requests, workflows write). It never merges and never bypasses review.
+# Opt-in weekly repo-baseline upgrade PR. Set vars.UPGRADE_APP_CLIENT_ID, vars.UPGRADE_APP_LOGIN and secrets.UPGRADE_APP_PRIVATE_KEY
+# (App: contents, pull requests write). It never merges and never bypasses review.
 name: baseline auto-upgrade
 on:
   schedule: [{cron: "23 3 * * 1"}]
@@ -8,7 +8,7 @@ permissions: {}
 concurrency: {group: baseline-auto-upgrade, cancel-in-progress: false}
 jobs:
   select:  # runs no repository code
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.repository.private == false && vars.UPGRADE_APP_CLIENT_ID != ''
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event.repository.private == false && vars.UPGRADE_APP_CLIENT_ID != '' && vars.UPGRADE_APP_LOGIN != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {contents: read, pull-requests: read}
@@ -25,9 +25,14 @@ jobs:
                 cur = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", str(installed))
                 if not cur:
                     raise SystemExit("installed baseline version is not X.Y.Z")
-                found = {tuple(map(int, m.groups())): m[0] for m in (re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", n.strip()) for n in names) if m}
-                best = max(found, default=())
-                return found[best] if best > tuple(map(int, cur.groups())) else ""  # never downgrade or reinstall
+                best, tag = tuple(map(int, cur.groups())), ""
+                for index, name in enumerate(names):
+                    if index >= 10000 or len(name) > 1024:
+                        raise SystemExit("tag list limit exceeded")
+                    match = re.fullmatch(r"v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", name.strip())
+                    if match and tuple(map(int, match.groups())) > best:
+                        best, tag = tuple(map(int, match.groups())), match[0]
+                return tag
             if __name__ == "__main__":
                 print(select(sys.stdin, json.load(open(".baseline/baseline.json", encoding="utf-8")).get("version")))
         run: |
@@ -89,7 +94,8 @@ jobs:
           [ "$tree" != "$(git rev-parse "$GITHUB_SHA^{tree}")" ] || { echo "::error::upgrade changed nothing"; exit 1; }
           if git diff --cached --quiet --no-renames "$GITHUB_SHA" -- .github/workflows; then workflows=false; else
             [[ $? == 1 ]] || exit 1
-            workflows=true
+            echo "::error::workflow 변경이 있어 게시하지 않습니다. 소유자가 검토할 별도 PR로 진행합니다."
+            exit 1
           fi
           { echo "commit=$commit"; echo "workflows=$workflows"; } >> "$GITHUB_OUTPUT"
       - id: app  # minted only after both trees matched above
@@ -99,10 +105,11 @@ jobs:
           private-key: ${{ secrets.UPGRADE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-          permission-workflows: ${{ steps.tree.outputs.workflows == 'true' && 'write' || '' }}
       - id: pr
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+          LOGIN: ${{ vars.UPGRADE_APP_LOGIN }}
           TAG: ${{ needs.select.outputs.tag }}
           COMMIT: ${{ steps.tree.outputs.commit }}
           TREE: ${{ needs.validate.outputs.tree }}
@@ -112,10 +119,18 @@ jobs:
           set -euo pipefail
           branch="baseline/upgrade-$TAG"
           [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha) == "$GITHUB_SHA" ]]
-          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$branch" --jq length) == 0 ]]
+          [[ "${SLUG}[bot]" == "$LOGIN" ]]
+          hooks=$(mktemp -d)
+          cat > "$hooks/pre-push" <<'HOOK'
+          #!/usr/bin/env bash
+          set -eu
+          read -r _ _ _ old
+          [[ "$old" =~ ^0{40}$ ]]
+          HOOK
+          chmod +x "$hooks/pre-push"
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
-          GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
+          GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1="$hooks" \
             git push origin "$COMMIT:refs/heads/$branch"
           body=$(printf '%s\n' "## Summary" "" "repo-baseline을 $TAG로 올린다." \
             "완료 기준: 설치한 파일이 $TAG의 관리 기준과 일치한다." "깨지면 안 되는 것: 기존 서비스 동작과 병합 절차를 유지한다." "" \
@@ -135,5 +150,6 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$PR" =~ ^[1-9][0-9]*$ ]]
-          [[ $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/agent-worker.yml" --jq .state) == active ]]
+          workers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" --jq '.workflows[] | select(.path==".github/workflows/agent-worker.yml") | .state')
+          [[ "$workers" == active ]] || { echo "작업자가 없어 리뷰를 넘기지 않습니다."; exit 0; }
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/agent-worker.yml/dispatches" -f ref="$REF" -f "inputs[upgrade_pr]=$PR"

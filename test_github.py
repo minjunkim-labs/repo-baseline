@@ -226,10 +226,21 @@ class UpgradeTemplateTests(unittest.TestCase):
         exec(textwrap.dedent(source), ns)
         tags = ["v2.9.0", "v3.0.0-rc", "v2.10.0", "bad"]
         self.assertEqual(ns["select"](tags, "2.8.2"), "v2.10.0")
+        self.assertEqual(ns["select"]([], "2.8.2"), "")
+        with self.assertRaises(SystemExit):
+            ns["select"](["v2.9.0"]*10001, "2.8.2")
         for current in ("2.10.0", "3.1.0"):
             self.assertEqual(ns["select"](tags, current), "")
         with self.assertRaises(SystemExit):
             ns["select"](tags, "2.9.0-beta")
+
+    def test_push_guard_rejects_existing_branch(self):
+        import textwrap
+        source = (ROOT / "github/auto-upgrade.yml").read_text()
+        hook = textwrap.dedent(source.split("<<'HOOK'\n")[1].split("          HOOK")[0])
+        for old, expected in [("0"*40, 0), ("a"*40, 1), ("", 1)]:
+            result = subprocess.run(["bash", "-c", hook], input=f"HEAD new refs/heads/test {old}\n", text=True)
+            self.assertEqual(result.returncode, expected)
 
     def test_upgrade_body_matches_baseline(self):
         import textwrap
