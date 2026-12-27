@@ -1947,6 +1947,11 @@ def is_guidance_or_odd(path):
     return not is_plain_path(path) or low.endswith(DOC_SUFFIXES) or bool({"prompts", "skills"} & set(low.split("/")[:-1]))
 
 
+def unreadable(item):
+    """True for a file whose change the diff does not show (binary, too large). item: its entry in the REST file list."""
+    return not item.get("patch") and (item.get("status") != "renamed" or item.get("changes") != 0)
+
+
 def not_auto_code(logic, files):
     """Why code that touches no sensitive file is still 소유자 병합 in a repo that opted in (POLICY §3). Empty: 자동 병합.
 
@@ -1961,11 +1966,10 @@ def not_auto_code(logic, files):
             why.append(f"변경 파일 목록에 없다: {path}")
         elif item["filename"] != path:
             continue
-        elif not item.get("patch"):
-            if item.get("status") != "renamed" or item.get("changes") != 0:
-                why.append(f"diff를 읽을 수 없는 파일: {path}")
+        elif unreadable(item):
+            why.append(f"diff를 읽을 수 없는 파일: {path}")
         else:
-            lines += sum(line.startswith(("+", "-")) for line in item["patch"].splitlines())
+            lines += sum(line.startswith(("+", "-")) for line in (item.get("patch") or "").splitlines())
     count = len({listed[p]["filename"] for p in logic if p in listed})
     if lines > CODE_LINES or count > CODE_FILES:
         why.append(f"자동 병합 크기({CODE_LINES}줄·파일 {CODE_FILES}개)를 넘는다: {lines}줄·파일 {count}개")
@@ -2978,8 +2982,7 @@ def preflight(snap, remote):
         old, new = (lambda rel: snap.read(base, rel)), (lambda rel: snap.read(head, rel))
         patterns = sensitive_patterns(old("REVIEW.md"))
         sensitive = [p for p in sorted(paths) if is_sensitive(p, patterns)]
-        reasons = [f"민감한 파일: {p}" for p in sensitive]
-        reasons += [f"symlink·submodule: {p}" for p in links]
+        reasons = [f"symlink·submodule: {p}" for p in links]
         reasons += [f"출력할 수 없는 문자가 있는 경로: {json.dumps(p)}" for p in sorted(paths) if not p.isprintable()]
         managed = {rel.casefold() for rel in MANAGED}
         reasons += [f"관리 파일과 대소문자만 다른 경로: {p}" for p in sorted(paths)
@@ -3003,11 +3006,11 @@ def preflight(snap, remote):
                 reasons.append(f"상시 지시 줄을 만들거나 바꿨다: {rel}")
         if "REVIEW.md" in paths and set(patterns) - set(sensitive_patterns(new("REVIEW.md"))):
             reasons.append("「민감한 파일」 경로를 지웠다: REVIEW.md")
-        # 지목 병합 takes a PR that is the owner's only for its size or for paths the project lists itself. Every other
-        # reason stays on the owner's screen (POLICY §5).
-        report["screen_only"] = ([f"민감한 파일: {p}" for p in sensitive if is_sensitive(p, ())] + reasons[len(sensitive):]
+        # 지목 병합 leaves these on the owner's screen (POLICY §5). A path only the project lists is not one of them.
+        report["screen_only"] = ([f"민감한 파일: {p}" for p in sensitive if is_sensitive(p, ())] + reasons
                                  + [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in sorted(paths)
                                     if not needs_no_review(p) and is_guidance_or_odd(p)])
+        reasons = [f"민감한 파일: {p}" for p in sensitive] + reasons
         exceptions = []
         if reasons and not links and ".baseline/baseline.json" in paths:
             exceptions.append(("upgrade", upgrade_problem(paths, old, new, repo)))
@@ -3348,7 +3351,12 @@ def named_merge_problems(snap, report, fields, body):
     change, no 재리뷰 예외 and no finding left for the owner."""
     if not named_merge_on(snap.read(snap.base, "AGENTS.md")):
         return [f"base의 AGENTS.md에 `{NAMED_STANDING}` 줄이 없다"]
-    why = [f"소유자가 GitHub 화면에서만 넣는 변경이다: {reason}" for reason in report["screen_only"]]
+    listed = {f["filename"]: f for f in snap.files()}
+    listed.update({f["previous_filename"]: f for f in snap.files() if f.get("previous_filename")})
+    unread = [f"diff를 읽을 수 없는 파일: {p}" for p in sorted(snap.changes()[0])
+              if not needs_no_review(p) and (p not in listed or unreadable(listed[p]))]
+    raised = [] if report["kind"] == "owner" else ["리뷰가 등급을 소유자 병합으로 올렸다"]
+    why = [f"소유자가 GitHub 화면에서만 넣는 변경이다: {reason}" for reason in report["screen_only"] + unread + raised]
     if fields["등급"] is None:
         why.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
     security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")

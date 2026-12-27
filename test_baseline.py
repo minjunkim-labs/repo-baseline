@@ -3334,7 +3334,9 @@ class NamedMergeTests(unittest.TestCase):
         if security:
             body = body.replace("등급: 소유자", f"보안 리뷰: {security} · 없음\n등급: 소유자")
         changes = {rel: data(tree) if callable(data) else data for rel, data in (changes or self.SAVE).items()}
-        return EnqueueGitHub(tree, dict(tree, **changes), body=body)
+        gh = EnqueueGitHub(tree, dict(tree, **changes), body=body)
+        gh.patches.update({rel: "@@ -0,0 +1 @@\n+x = 1" for rel in changes})
+        return gh
 
     def enqueue(self, gh, *flags, **env):
         import baseline as b
@@ -3410,6 +3412,13 @@ class NamedMergeTests(unittest.TestCase):
             return gh
         self.assertRefused(symlink, "symlink")
 
+        def unread():
+            gh = self.gh({"save/a.res": b"x\n"})
+            gh.patches["save/a.res"] = ""
+            return gh
+        self.assertRefused(unread, "diff를 읽을 수 없는 파일: save/a.res")
+        self.assertRefused(lambda: self.gh({"docs/a.md": b"a\n"}), "리뷰가 등급을 소유자 병합으로 올렸다")
+
     def test_docs_and_large_code_beside_the_project_s_paths_do_not_close_the_route(self):
         gh = self.gh({"docs/a.md": b"a\n", "src/big.py": b"x\n" * 400, **self.SAVE})
         code, out = self.enqueue(gh, "--owner-instructed")
@@ -3457,9 +3466,9 @@ class NamedMergeTests(unittest.TestCase):
         self.assertIn("지목 병합 안 됨: 「리뷰한 head」", out)
 
     def test_a_merge_of_the_base_after_both_reviews_needs_no_new_review(self):
-        old, patch = "9" * 40, "@@ -0,0 +1 @@\n+x = 1"
+        old = "9" * 40
         gh = self.gh(reviewed=old, security=old)
-        gh.patches["save/a.py"] = patch
+        patch = gh.patches["save/a.py"]
         gh.extra[f"repos/o/r/compare/{old}...{HEAD}"] = {"status": "ahead", "total_commits": 1, "commits": [{"sha": HEAD}]}
         gh.extra[f"repos/o/r/compare/{BASE}...{old}"] = {
             "status": "ahead", "files": [{"filename": "save/a.py", "status": "added", "patch": patch}], "merge_base_commit": {"sha": BASE}}
