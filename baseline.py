@@ -99,7 +99,7 @@ OLD_ASK = (
 )
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "b3f460054b637e9794b180466ce5b3598c34fb78a882f2743a4e93a60c7be224"},
+    "AGENTS.md": {"block_sha256": "30e9decc7173c04307bcd41ffe17017b4bf302b13371c496c8ac6bd488a57ec9"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "728f50e85b8fb6260336bb84bfc493fe201c44728eb5772a8e132b9433e209ac"},
     ".github/pull_request_template.md": {"sha256": "fd063232b278723327546473435568cd531df7622385e1aa6188ef619ca9fa72"},
@@ -973,6 +973,9 @@ CODE_STANDING = "- 상시 지시(자동 병합):"
 CODE_LINES, CODE_FILES = 300, 15
 STANDING = "- 상시 지시:"
 STANDING_COMMAND = "`python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`"
+NAMED_STANDING = "- 상시 지시(지목 병합):"
+NAMED_COMMAND = "`python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`"
+NAMED_PATHS = re.compile(r"여는 경로: *(`[^`]+`(?:, *`[^`]+`)*)$")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 # A cloud session cannot call GraphQL, so it asks the enqueue workflow with a PR comment and reads the reply.
@@ -1886,8 +1889,14 @@ def is_sensitive(path, patterns):
     # .gitattributes can hide a file's diff from review (`-diff`, `binary`), wherever its lines are.
     return (parts[-1] in {".mcp.json", "codeowners", ".gitattributes"} or is_manifest(parts[-1], fold=True)
             or is_mise_config(low) or any(part in AGENT_DIRS or part in {".github", ".baseline"} for part in parts)
-            or any(fnmatch.fnmatchcase(low, p.casefold()) or low.startswith(p.casefold().rstrip("*").rstrip("/") + "/")
-                   for p in patterns))
+            or listed_by(path, patterns))
+
+
+def listed_by(path, patterns):
+    """Does one of the globs a project wrote cover path? A folder covers what is in it."""
+    low = path.casefold()
+    return any(fnmatch.fnmatchcase(low, p.casefold()) or low.startswith(p.casefold().rstrip("*").rstrip("/") + "/")
+               for p in patterns)
 
 
 def is_plain_path(path):
@@ -1916,10 +1925,25 @@ def needs_no_review(path):
     return is_doc(path, anywhere=True) or (is_plain_path(path) and asset_key(path) is not None)
 
 
-def auto_code_on(agents):
-    """Did the repo opt its ordinary code in to 자동 병합? agents: the base AGENTS.md bytes, or None."""
-    return any(line.startswith(CODE_STANDING) and STANDING_COMMAND in line
+def opted_in(agents, start, command):
+    """Does the project's own part of AGENTS.md hold this standing line? agents: the base AGENTS.md bytes, or None."""
+    return any(line.startswith(start) and command in line
                for line in (outside(agents) or b"").decode("utf-8", "replace").splitlines())
+
+
+def auto_code_on(agents):
+    """Did the repo opt its ordinary code in to 자동 병합?"""
+    return opted_in(agents, CODE_STANDING, STANDING_COMMAND)
+
+
+def named_merge_paths(agents):
+    """The 「민감한 파일」 globs a repo opened to 지목 병합 (POLICY §5): those its standing line ends with, after `여는 경로:`.
+    None: it is off. Any other text there opens nothing, so a path the line only talks about stays closed."""
+    if not opted_in(agents, NAMED_STANDING, NAMED_COMMAND):
+        return None
+    lines = [line.strip() for line in (outside(agents) or b"").decode("utf-8", "replace").splitlines()
+             if line.startswith(NAMED_STANDING) and NAMED_COMMAND in line]
+    return [path for line in lines for found in [NAMED_PATHS.search(line)] if found for path in re.findall(r"`([^`]+)`", found[1])]
 
 
 def standing_on(agents):
@@ -1928,13 +1952,24 @@ def standing_on(agents):
                for line in (agents or b"").decode("utf-8", "replace").splitlines())
 
 
+def is_guidance_or_odd(path):
+    """An instruction, prompt or skill, or a path no reader can take at face value (dot folder, odd characters).
+    path: one outside docs and binary assets."""
+    low = path.casefold()
+    return not is_plain_path(path) or low.endswith(DOC_SUFFIXES) or bool({"prompts", "skills"} & set(low.split("/")[:-1]))
+
+
+def unreadable(item):
+    """True for a file whose change the diff does not show (binary, too large). item: its entry in the REST file list."""
+    return not item.get("patch") and (item.get("status") != "renamed" or item.get("changes") != 0)
+
+
 def not_auto_code(logic, files):
     """Why code that touches no sensitive file is still 소유자 병합 in a repo that opted in (POLICY §3). Empty: 자동 병합.
 
     logic: its paths outside docs and binary assets. files: the REST file list, whose patches are counted. A file with
     no patch (binary, too large) was not readable in the diff, so it stays the owner's."""
-    why = [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in logic
-           if not is_plain_path(p) or p.casefold().endswith(DOC_SUFFIXES) or {"prompts", "skills"} & set(p.casefold().split("/")[:-1])]
+    why = [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in logic if is_guidance_or_odd(p)]
     listed = {p: f for f in files for p in (f["filename"], f.get("previous_filename")) if p}
     lines = 0
     for path in logic:
@@ -1943,11 +1978,10 @@ def not_auto_code(logic, files):
             why.append(f"변경 파일 목록에 없다: {path}")
         elif item["filename"] != path:
             continue
-        elif not item.get("patch"):
-            if item.get("status") != "renamed" or item.get("changes") != 0:
-                why.append(f"diff를 읽을 수 없는 파일: {path}")
+        elif unreadable(item):
+            why.append(f"diff를 읽을 수 없는 파일: {path}")
         else:
-            lines += sum(line.startswith(("+", "-")) for line in item["patch"].splitlines())
+            lines += sum(line.startswith(("+", "-")) for line in (item.get("patch") or "").splitlines())
     count = len({listed[p]["filename"] for p in logic if p in listed})
     if lines > CODE_LINES or count > CODE_FILES:
         why.append(f"자동 병합 크기({CODE_LINES}줄·파일 {CODE_FILES}개)를 넘는다: {lines}줄·파일 {count}개")
@@ -2885,6 +2919,10 @@ class PRSnapshot:
             self._read[ref, rel] = self.io.file(self.repo, rel, ref)
         return self._read[ref, rel]
 
+    def on_base_branch(self, rel):
+        """The bytes of rel on the base branch as it is now: a PR's base SHA can stay behind it."""
+        return self.read("refs/heads/" + self.pr["base"]["ref"], rel)
+
     def compare(self, reported):
         """(The SHAs of the PR's own commits from the reviewed head to head, None) or (None, why they cannot stand as POLICY §5
         exceptions). The compare answer stays in compared."""
@@ -2950,7 +2988,7 @@ def preflight(snap, remote):
                     if q in linked})
     report = {"pr": int(number), "fork": fork, "head": head, "base": base, "branch": pr["head"]["ref"],
               "author": pr["user"]["login"], "base_branch": pr["base"]["ref"],
-              "env_file_hits": hits, "unreviewed_examples": examples, "grade": None, "kind": None, "reasons": [],
+              "env_file_hits": hits, "unreviewed_examples": examples, "grade": None, "kind": None, "reasons": [], "screen_only": [],
               "fetch_argv": None, "diff_argv": None}
     if not hits:
         read = paths & (set(MANAGED) | {"AGENTS.md"})
@@ -2959,8 +2997,8 @@ def preflight(snap, remote):
         snap.prefetch(read | {"REVIEW.md", "AGENTS.md"})
         old, new = (lambda rel: snap.read(base, rel)), (lambda rel: snap.read(head, rel))
         patterns = sensitive_patterns(old("REVIEW.md"))
-        reasons = [f"민감한 파일: {p}" for p in sorted(paths) if is_sensitive(p, patterns)]
-        reasons += [f"symlink·submodule: {p}" for p in links]
+        sensitive = [p for p in sorted(paths) if is_sensitive(p, patterns)]
+        reasons = [f"symlink·submodule: {p}" for p in links]
         reasons += [f"출력할 수 없는 문자가 있는 경로: {json.dumps(p)}" for p in sorted(paths) if not p.isprintable()]
         managed = {rel.casefold() for rel in MANAGED}
         reasons += [f"관리 파일과 대소문자만 다른 경로: {p}" for p in sorted(paths)
@@ -2984,6 +3022,11 @@ def preflight(snap, remote):
                 reasons.append(f"상시 지시 줄을 만들거나 바꿨다: {rel}")
         if "REVIEW.md" in paths and set(patterns) - set(sensitive_patterns(new("REVIEW.md"))):
             reasons.append("「민감한 파일」 경로를 지웠다: REVIEW.md")
+        # 지목 병합 always leaves these on the owner's screen (POLICY §5); named_merge_problems adds the project's own paths.
+        report["screen_only"] = ([f"민감한 파일: {p}" for p in sensitive if is_sensitive(p, ())] + reasons
+                                 + [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in sorted(paths)
+                                    if not needs_no_review(p) and is_guidance_or_odd(p)])
+        reasons = [f"민감한 파일: {p}" for p in sensitive] + reasons
         exceptions = []
         if reasons and not links and ".baseline/baseline.json" in paths:
             exceptions.append(("upgrade", upgrade_problem(paths, old, new, repo)))
@@ -3316,6 +3359,39 @@ def auto_code_problems(snap, fields, body):
     return why
 
 
+def named_merge_problems(snap, report, fields, body):
+    """Why an agent may not queue this owner-merge PR even when the owner named it (POLICY §5 지목 병합); enqueue and
+    review-status share it. Whether the owner named it is not here: no program can read that.
+
+    The owner may not open the diff on this route, so nothing rests on 「the owner sees it」: both reviews saw this very
+    change, no 재리뷰 예외 and no finding left for the owner. The switch and the lists come from the base branch as it is
+    now, so removing the line also stops the PRs that are already open."""
+    agents = snap.on_base_branch("AGENTS.md")
+    opened = named_merge_paths(agents)
+    if opened is None:
+        return [f"base 브랜치의 AGENTS.md에 `{NAMED_STANDING}` 줄이 없다"]
+    if not standing_on(agents):
+        return ["base 브랜치의 AGENTS.md에 상시 지시 줄이 없다"]
+    listed = {f["filename"]: f for f in snap.files()}
+    listed.update({f["previous_filename"]: f for f in snap.files() if f.get("previous_filename")})
+    patterns = sensitive_patterns(snap.read(snap.base, "REVIEW.md")) + sensitive_patterns(snap.on_base_branch("REVIEW.md"))
+    closed = [f"지목 병합 줄에 적지 않은 민감한 파일: {p}" for p in sorted(snap.changes()[0])
+              if listed_by(p, [glob for glob in patterns if glob not in opened]) and not is_sensitive(p, ())]
+    unread = [f"diff를 읽을 수 없는 파일: {p}" for p in sorted(snap.changes()[0])
+              if (is_sensitive(p, patterns) or not needs_no_review(p)) and (p not in listed or unreadable(listed[p]))]
+    raised = [] if report["kind"] == "owner" else ["리뷰가 등급을 소유자 병합으로 올렸다"]
+    why = [f"소유자가 GitHub 화면에서만 넣는 변경이다: {reason}" for reason in report["screen_only"] + closed + unread + raised]
+    if fields["등급"] is None:
+        why.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
+    security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")
+    for name, seen in (("리뷰한 head", fields["리뷰한 head"]), ("보안 리뷰", security and security[1])):
+        if seen != snap.head and not (seen and snap.same_change(seen)):
+            why.append(f"「{name}」가 지금 head {snap.head}를 본 것이 아니다(지목 병합은 재리뷰 예외를 받지 않는다)")
+    if findings_block(body, required=True)[0]:
+        why.append("리뷰 보고의 「남은 지적」이 「없음」 한 줄이 아니고 P2뿐인 목록도 아니다(소유자가 정할 P1은 GitHub 화면에서 본다)")
+    return why
+
+
 def security_problem(snap, fields, body, same):
     """Why the 「보안 리뷰」 of an owner-merge PR does not stand at head (POLICY §3), or None. The head it saw counts as the
     reviewed head does (POLICY §5). same: a reviewed head whose own change is already known to equal head's, or None."""
@@ -3364,7 +3440,13 @@ def cmd_review_status(args):
         unready = auto_code_problems(snap, fields, body) if kind == "code" else []
         if kind == "owner":
             unready += [problem for problem in [security_problem(snap, fields, body, same)] if problem]
-        by_owner = kind == "owner" or report["fork"] or not standing_on(snap.read(snap.base, "AGENTS.md"))
+        agents = snap.read(snap.base, "AGENTS.md")
+        named_left = None
+        if kind == "owner" and named_merge_paths(snap.on_base_branch("AGENTS.md")) is not None:
+            named_left = ["fork PR이다"] if report["fork"] else []
+            named_left += [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]
+            named_left += account_problems(repo, report, snap.commits()) + named_merge_problems(snap, report, fields, body)
+        by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
         moved = snap.moved()
         last = snap.pr
         if last["head"]["sha"] != head:
@@ -3422,9 +3504,10 @@ def cmd_review_status(args):
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         left.append(f"Review 칸의 「등급」이 {'·'.join(GRADES)} 중 하나가 아니다" + HAND_WRITTEN)
     left += body_problems(body, report) + unready
-    if kind in ("light", "code"):
+    if kind in ("light", "code") or named_left == []:
         if node is None:
-            notes.append("클라우드는 본문 수정 시각을 읽지 못해 보고 뒤의 외부 리뷰를 판정하지 않는다. enqueue workflow가 판정한다")
+            notes.append("클라우드는 본문 수정 시각을 읽지 못해 보고 뒤의 외부 리뷰를 판정하지 않는다. " +
+                         ("enqueue workflow가 판정한다" if named_left is None else "지목 병합이면 로컬 `enqueue`가 판정한다"))
         else:
             try:
                 late = late_external_reviews(repo, number, node, reviews, (line_comments, issue_comments))
@@ -3432,7 +3515,7 @@ def cmd_review_status(args):
                 print(f"review-status: 실행 실패: {error}", file=sys.stderr)
                 return 2
             if late:
-                left.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
+                (left if named_left is None else named_left).append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
     blocks, soft = (False, []) if kind == "code" else findings_block(body, covered, kind == "light", kind == "owner")
     owner = [] if blocks else [item for item in soft if OWNER_ITEM.match(item)]
     if blocks:
@@ -3452,6 +3535,11 @@ def cmd_review_status(args):
         print(f"  소유자가 판단할 지적(리뷰한 head {show(reported)}" + (f", 뒤 커밋은 `git diff {show(reported)}..{head}`" if reported != head else "") + "):")
         for item in owner:
             print(f"  - {show(item)}")
+    if named_left == [] and not left:
+        print(f"지목 병합: 소유자가 대화에서 이 PR 번호로 병합을 지시했으면 로컬 에이전트가 `enqueue {number} {head} --owner-instructed`로 넣는다. "
+              "돈, 인증·권한, 복구가 어려운 migration을 바꾸는 PR에는 쓰지 않는다(POLICY §5)")
+    for problem in named_left or ():
+        print(f"지목 병합 안 됨: {show(problem)}")
     return 1 if left or owner else 0
 
 
@@ -3489,15 +3577,17 @@ def late_external_reviews(repo, number, pr, reviews, comments=None):
     return external_reviews(repo, number, max(edits, default=pr["createdAt"]), reviews, settled, comments)
 
 
-def enqueue_problems(repo, number, sha, remote):
-    """(PR node id, reasons not to queue). The checks POLICY §5 lists, all recomputed now."""
+def enqueue_problems(repo, number, sha, remote, owner_instructed=False):
+    """(PR node id, reasons not to queue). The checks POLICY §5 lists, all recomputed now.
+
+    owner_instructed: the caller says the owner named this PR. It opens 지목 병합 for an owner-merge PR and lifts no check."""
     first = gh_api(f"repos/{repo}/pulls/{number}")
     written = review_fields(first.get("body") or "")
     hinted = written["등급"] == AUTO and written["리뷰한 head"] == sha
     early = [] if first["head"]["sha"] == sha or hinted else [f"head가 {sha}가 아니라 {first['head']['sha']}다"]
     if (first["head"].get("repo") or {}).get("full_name") != first["base"]["repo"]["full_name"]:
         early.append("fork PR이다")
-    if written["등급"] == OWNER:
+    if written["등급"] == OWNER and not owner_instructed:
         early.append("소유자 병합 등급이다(소유자가 GitHub 화면에서 넣는다)")
     if early:
         return None, early
@@ -3519,7 +3609,7 @@ def enqueue_problems(repo, number, sha, remote):
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         problems.append(f"「등급」이 {'·'.join(GRADES)} 중 하나가 아니다")
     kind = pr_kind(report, fields)
-    if kind == "owner":
+    if kind == "owner" and not owner_instructed:
         problems.append("소유자 병합 등급이다(소유자가 GitHub 화면에서 넣는다)")
     if kind == "light" and fields["등급"] is None:
         problems.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
@@ -3531,6 +3621,8 @@ def enqueue_problems(repo, number, sha, remote):
         problems.append(f"리뷰한 head 뒤 커밋이 문서만 바꿨다. 지금 head {report['head']}로 다시 부른다(POLICY §5)")
     if kind == "code":
         problems += auto_code_problems(snap, fields, pr["body"] or "")
+    elif kind == "owner" and owner_instructed:
+        problems += named_merge_problems(snap, report, fields, pr["body"] or "")
     elif findings_block(pr["body"] or "", required=kind == "light")[0]:
         problems.append("리뷰 보고의 「남은 지적」이 「없음」 한 줄이 아니고 P2뿐인 목록도 아니다")
     threads = pr["reviewThreads"]
@@ -3546,16 +3638,16 @@ def enqueue_problems(repo, number, sha, remote):
     blocked = changes_requested(reviews)
     if blocked:
         problems.append("변경 요청: " + ", ".join(blocked))
-    if kind in ("light", "code"):
+    if kind in ("light", "code") or (kind == "owner" and owner_instructed):
         late = late_external_reviews(repo, number, pr, reviews)
         if late:
             problems.append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
     return pr["id"], problems
 
 
-def enqueue_now(repo, number, sha, remote):
+def enqueue_now(repo, number, sha, remote, owner_instructed=False):
     """(exit code, lines to print): the checks of POLICY §5, then the queue entry. Needs GraphQL."""
-    node, problems = enqueue_problems(repo, number, sha, remote)
+    node, problems = enqueue_problems(repo, number, sha, remote, owner_instructed)
     if problems:
         return 1, [f"enqueue: 넣지 않는다: {problem if problem.isprintable() else json.dumps(problem)}"
                    for problem in problems]
@@ -3563,7 +3655,8 @@ def enqueue_now(repo, number, sha, remote):
     # never gets its `merge_group` run and drops out at the check timeout. The enqueue workflow passes a GitHub App
     # token here for this one call; every other call (and the answer comment) stays the Actions bot's.
     gh_graphql(ENQUEUE, token=os.environ.get("BASELINE_QUEUE_TOKEN"), id=node, sha=sha)
-    return 0, [f"enqueue: {repo}#{number}을 {sha}로 머지 큐에 넣었다"]
+    return 0, [f"enqueue: {repo}#{number}을 {sha}로 머지 큐에 넣었다"] + (
+        ["enqueue: 소유자의 지시는 부른 쪽이 적은 것이고 이 명령이 확인하지 않았다"] if owner_instructed else [])
 
 
 def github_post(path, body):
@@ -3605,9 +3698,14 @@ def cmd_enqueue(args):
         return 2
     try:
         repo, number = pr_target(args.pr, args.remote)
-        if os.environ.get("CLAUDE_CODE_REMOTE") == "true":  # the proxy blocks GraphQL there
+        remote_agent = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        if args.owner_instructed and (remote_agent or os.environ.get("GITHUB_ACTIONS") == "true"):
+            print("enqueue: 넣지 않는다: 클라우드에서는 지목 병합을 하지 않는다. `/enqueue` 댓글로는 소유자가 "
+                  "지시했는지 workflow가 알 수 없다. 로컬 세션에서 부르거나 소유자가 GitHub 화면에서 넣는다")
+            return 1
+        if remote_agent:  # the proxy blocks GraphQL there
             return enqueue_by_comment(repo, number, args.sha)
-        code, lines = enqueue_now(repo, number, args.sha, args.remote)
+        code, lines = enqueue_now(repo, number, args.sha, args.remote, args.owner_instructed)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         print(f"enqueue: 실행 실패: {error}", file=sys.stderr)
         return 2
@@ -5985,6 +6083,9 @@ def main(argv=None):
     enqueue_parser.add_argument("pr", help="PR URL 또는 번호")
     enqueue_parser.add_argument("sha", help="리뷰한 head(40자 SHA)")
     enqueue_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
+    enqueue_parser.add_argument("--owner-instructed", action="store_true",
+                                help="소유자 병합 PR만: 소유자가 대화에서 이 PR 번호로 병합을 지시했을 때 쓴다(POLICY §5 지목 병합, 켠 저장소의 로컬만). "
+                                     "지시가 있었는지는 확인하지 못한다")
     sub.add_parser("enqueue-comment", help="enqueue workflow가 부른다: `/enqueue <SHA>` 댓글 이벤트를 읽고 큐에 넣고 답한다")
     report_parser = sub.add_parser("review-report", help="스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸만 바꾼다")
     report_parser.add_argument("pr", help="PR URL 또는 번호")

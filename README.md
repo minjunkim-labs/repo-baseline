@@ -27,7 +27,7 @@
 | `review-preflight <PR>` | GitHub REST와 `git`으로 PR의 등급(자동 병합·소유자 병합)과 이유, 필요한 리뷰, diff 명령을 출력한다 |
 | `review-report <PR> --file <파일>` | 스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸을 쓴다. 규칙은 POLICY §3에, 옵션과 도구별 주의점(Codex의 하위 에이전트 이름 등)은 아래 [review-report](#review-report)에 있다 |
 | `review-status <PR>` | 읽기만 한다. 필수 CI, 열린 리뷰 스레드(첫 댓글 id, 경로·줄, 댓글 주소), Review 칸을 보여 주고 "병합 준비: 예/아니요/소유자 판단 대기"와 큐에 넣는 사람을 낸다. 예가 아니면 종료 코드 1이다. `enqueue`와 같은 판정에 더해 닫힌·병합된·draft PR도 막는다. 클라우드는 스레드를 프록시의 `ccr/` 경로로 읽는다 |
-| `enqueue <PR> <리뷰한 head>` | 저장소 루트에서 `cd`·`&&` 없이 이 한 명령만 부른다(앞뒤에 붙이면 허용 훅이 맞지 않는다). 자동 병합 PR을 다시 확인하고(POLICY §5) 머지 큐에 넣는다. 소유자 병합 PR은 넣지 않는다. 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
+| `enqueue <PR> <리뷰한 head>` | 저장소 루트에서 `cd`·`&&` 없이 이 한 명령만 부른다(앞뒤에 붙이면 허용 훅이 맞지 않는다). 자동 병합 PR을 다시 확인하고(POLICY §5) 머지 큐에 넣는다. 소유자 병합 PR은 넣지 않는다. 지목 병합을 켠 저장소에서 소유자가 번호로 지시한 PR만 끝에 `--owner-instructed`를 붙여 넣는다(로컬만, POLICY §5). 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
 | `unlabel <번호> <라벨>` | Issue·PR에서 라벨 하나를 뗀다. REST `DELETE repos/<저장소>/issues/<번호>/labels/<라벨>` 한 번만 부르고 저장소 라벨은 지우지 않는다. 붙어 있지 않으면 알리고 0으로 끝낸다. deny가 `gh api -X DELETE`를 막고 클라우드는 GraphQL(`gh issue edit --remove-label`)도 막아서, 라벨을 뗄 허용된 길은 이 명령이다 |
 | `budget` | `AGENTS.md`·`REVIEW.md`·`prompts/review.md` 크기를 공식 문서의 상한과 비교한다 |
 | `skills-bump [--check]` | 스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다. lock에 없는 새 스킬도 알린다. repo-baseline 전용 |
@@ -62,7 +62,7 @@
 | 기본 | [ops](ops/) | 배포해서 사람이 쓰는 앱이면 켠다. 빼는 도구만 이유와 함께 적는다 |
 | 선택 | [team](team/) | 쓰기 권한이 있는 사람이 둘 이상이면 켠다. CODEOWNERS와 사람 승인 |
 
-구현은 `/implement #<Issue>`(Issue 없이 해도 되는 일은 POLICY §8)로 하고 그 안에서 `code-review`가 돈다. 등급은 둘이고 `review-preflight`가 정한다(POLICY §3). 자동 병합(문서, 에셋, upgrade·Dependabot 예외, `상시 지시(자동 병합)` 줄로 켠 저장소의 작은 코드 PR)은 에이전트가 `enqueue`로 넣는다. 소유자 병합(그 밖의 모두)은 [prompts/review.md](prompts/review.md)로 보안 리뷰를 한 번 더 한 뒤 소유자가 diff를 읽고 넣는다. 같은 지적이 반복되면 [prompts/retro.md](prompts/retro.md)를 실행한다. 병합된 소유자 병합 PR은 매달 [prompts/sampling.md](prompts/sampling.md)로 표본을 다시 리뷰한다. 에이전트가 앱을 직접 띄워 보고 눌러 볼 수 있게 하려면 [prompts/app-drive.md](prompts/app-drive.md)를 첨부한다.
+구현은 `/implement #<Issue>`(Issue 없이 해도 되는 일은 POLICY §8)로 하고 그 안에서 `code-review`가 돈다. 등급은 둘이고 `review-preflight`가 정한다(POLICY §3). 자동 병합(문서, 에셋, upgrade·Dependabot 예외, `상시 지시(자동 병합)` 줄로 켠 저장소의 작은 코드 PR)은 에이전트가 `enqueue`로 넣는다. 소유자 병합(그 밖의 모두)은 [prompts/review.md](prompts/review.md)로 보안 리뷰를 한 번 더 한 뒤 소유자가 diff를 읽고 넣는다(켠 저장소의 지목 병합은 POLICY §5). 같은 지적이 반복되면 [prompts/retro.md](prompts/retro.md)를 실행한다. 병합된 소유자 병합 PR은 매달 [prompts/sampling.md](prompts/sampling.md)로 표본을 다시 리뷰한다. 에이전트가 앱을 직접 띄워 보고 눌러 볼 수 있게 하려면 [prompts/app-drive.md](prompts/app-drive.md)를 첨부한다.
 
 ## 적용 중인 프로젝트
 
