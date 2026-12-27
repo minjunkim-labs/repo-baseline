@@ -8,7 +8,7 @@
               "-I",
               "${CLAUDE_PROJECT_DIR}/.claude/hooks/allow_enqueue.py",
               "--sha256",
-              "0f728705f541914cbda1ce6c8ad57a687ec849266e4083c76b5895c93f0dc6d8",
+              "e05faf1e64c11432c3e567020e54f8ba3d1ddf1ff5a8e74bc48045314574ce2d",
               "--repo",
               "minjunkim-labs/repo-baseline"
             ],
@@ -44,6 +44,8 @@
       "Read(**/.env*/**)",
       "Read(~/.ssh/**)",
       "Read(~/.aws/**)",
+      "Read(**/.ssh/**)",
+      "Read(**/.aws/**)",
       "Bash(git push * main)",
       "Bash(git push * main *)",
       "Bash(git push *:main)",
