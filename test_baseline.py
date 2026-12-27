@@ -3404,6 +3404,13 @@ class NamedMergeTests(unittest.TestCase):
             gh = self.gh()
             return self.main(gh, dict(gh.base, **{"AGENTS.md": core_tree()["AGENTS.md"]}))
         self.assertRefused(turned_off_after_the_pr_opened, "줄이 없다")
+        self.assertNotIn("지목 병합", ReviewStatusTests.status(self, turned_off_after_the_pr_opened())[1])
+
+        def queueing_off_after_the_pr_opened():
+            gh = self.gh()
+            kept = [x for x in gh.base["AGENTS.md"].split(b"\n") if not x.startswith("- 상시 지시:".encode())]
+            return self.main(gh, dict(gh.base, **{"AGENTS.md": b"\n".join(kept)}))
+        self.assertRefused(queueing_off_after_the_pr_opened, "상시 지시 줄이 없다")
         self.assertIn("지목 병합 안 됨: base의 AGENTS.md에 상시 지시 줄이 없다", ReviewStatusTests.status(self, queueing_off())[1])
 
     def test_only_the_sensitive_paths_named_in_the_line_are_open(self):
@@ -3414,6 +3421,21 @@ class NamedMergeTests(unittest.TestCase):
             gh = self.gh({"src/pay.py": b"x\n", **self.SAVE})
             return self.main(gh, dict(gh.base, **{"REVIEW.md": gh.base["REVIEW.md"] + b"- `src/pay.py`\n"}))
         self.assertRefused(listed_after_the_pr_opened, "적지 않은 민감한 파일: src/pay.py")
+
+        def listed_only_when_the_pr_opened():
+            gh = self.gh({"auth/login.py": b"x\n", **self.SAVE})
+            return self.main(gh, dict(gh.base, **{"REVIEW.md": gh.base["REVIEW.md"].replace(b"- `auth/**`\n", b"")}))
+        self.assertRefused(listed_only_when_the_pr_opened, "적지 않은 민감한 파일: auth/login.py")
+
+        def narrower_inside_an_open_one():
+            gh = self.gh({"save/keys/a.py": b"x\n", **self.SAVE})
+            return self.main(gh, dict(gh.base, **{"REVIEW.md": gh.base["REVIEW.md"] + b"- `save/keys/**`\n"}))
+        self.assertRefused(narrower_inside_an_open_one, "적지 않은 민감한 파일: save/keys/a.py")
+        for tail in (" (`auth/**`는 열지 않는다)", ". `auth/**`는 열지 않는다", ", auth"):
+            self.assertRefused(lambda: self.gh(line=self.LINE.rstrip() + tail.encode() + b"\n"), "적지 않은 민감한 파일: save/a.py")
+        gh = self.gh({"auth/login.py": b"x\n", **self.SAVE}, line=self.LINE.rstrip() + ", `auth/**`\n".encode())
+        code, out = self.enqueue(gh, "--owner-instructed")
+        self.assertEqual((code, len(gh.mutations)), (0, 1), out)
 
     def test_what_guards_the_merge_rules_stays_on_the_screen(self):
         for path in (".github/workflows/x.yml", ".claude/settings.json", "sub/.agents/a.md", ".baseline/baseline.py", ".mcp.json",

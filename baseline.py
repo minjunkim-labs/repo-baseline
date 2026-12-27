@@ -975,6 +975,7 @@ STANDING = "- 상시 지시:"
 STANDING_COMMAND = "`python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`"
 NAMED_STANDING = "- 상시 지시(지목 병합):"
 NAMED_COMMAND = "`python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`"
+NAMED_PATHS = re.compile(r"여는 경로: *(`[^`]+`(?:, *`[^`]+`)*)$")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 # A cloud session cannot call GraphQL, so it asks the enqueue workflow with a PR comment and reads the reply.
@@ -1936,12 +1937,13 @@ def auto_code_on(agents):
 
 
 def named_merge_paths(agents):
-    """The sensitive paths a repo opened to 지목 병합 (POLICY §5): the other backticked words of its standing line. None: it is off."""
+    """The 「민감한 파일」 globs a repo opened to 지목 병합 (POLICY §5): those its standing line ends with, after `여는 경로:`.
+    None: it is off. Any other text there opens nothing, so a path the line only talks about stays closed."""
     if not opted_in(agents, NAMED_STANDING, NAMED_COMMAND):
         return None
-    return [word for line in (outside(agents) or b"").decode("utf-8", "replace").splitlines()
-            if line.startswith(NAMED_STANDING) and NAMED_COMMAND in line
-            for word in re.findall(r"`([^`]+)`", line.replace(NAMED_COMMAND, ""))]
+    lines = [line.strip() for line in (outside(agents) or b"").decode("utf-8", "replace").splitlines()
+             if line.startswith(NAMED_STANDING) and NAMED_COMMAND in line]
+    return [path for line in lines for found in [NAMED_PATHS.search(line)] if found for path in re.findall(r"`([^`]+)`", found[1])]
 
 
 def standing_on(agents):
@@ -3374,7 +3376,7 @@ def named_merge_problems(snap, report, fields, body):
     listed.update({f["previous_filename"]: f for f in snap.files() if f.get("previous_filename")})
     patterns = sensitive_patterns(snap.read(snap.base, "REVIEW.md")) + sensitive_patterns(snap.on_base_branch("REVIEW.md"))
     closed = [f"지목 병합 줄에 적지 않은 민감한 파일: {p}" for p in sorted(snap.changes()[0])
-              if is_sensitive(p, patterns) and not is_sensitive(p, ()) and not listed_by(p, opened)]
+              if listed_by(p, [glob for glob in patterns if glob not in opened]) and not is_sensitive(p, ())]
     unread = [f"diff를 읽을 수 없는 파일: {p}" for p in sorted(snap.changes()[0])
               if (is_sensitive(p, patterns) or not needs_no_review(p)) and (p not in listed or unreadable(listed[p]))]
     raised = [] if report["kind"] == "owner" else ["리뷰가 등급을 소유자 병합으로 올렸다"]
