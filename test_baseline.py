@@ -5585,16 +5585,28 @@ class ReviewReportTests(unittest.TestCase):
 
     def test_text_after_the_footer_stays_or_nothing_is_written(self):  # #520
         for signed, code in (("🤖 footer\n\n  - note", 0), ("---\n\n  * note", 0), ("🤖 footer\n\n    등급: x", 1), ("🤖 footer\n\nplain", 0),
-                             ("🤖 footer\n\n- note", 1), ("<!-- coderabbit x -->\n🤖 footer", 1)):
+                             ("🤖 footer\n\n- note", 1),
+                             ("🤖 footer\n\n<details><summary>x</summary>\n\ny\n\n</details>", 1), ("<!-- coderabbit x -->\n\n  - old\n\n🤖 footer", None)):
             for change in (self.BLANKS["LF"], self.BLANKS["CRLF"]):
                 gh = self.gh()
                 gh.body = body = change(self.BODY.replace("🤖 footer", signed))
                 got, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
-                self.assertEqual(got, code, (signed, out))
-                if code:
+                self.assertEqual(got, code or 0, (signed, out))
+                if code is None:  # stray text between them goes, the mark and the footer stay
+                    self.assertIn("\n\n<!-- coderabbit x -->\n\n🤖 footer\n\n", gh.body)
+                elif code:
                     self.assertEqual((gh.writes, gh.body), ([], body), out)
                 else:
                     self.assertIn("\n\n" + signed + "\n\n", gh.body)
+
+    def test_an_old_report_that_quotes_a_footer_is_replaced(self):
+        for old in ("\n---\n\n남은 지적:\n- [Spec] P2: 옛 지적\n", "버린 지적:\n- [Spec] P2: x\n  🤖 Generated with\n남은 지적: 없음\n",
+                    "남은 지적:\n- [Spec] P2: x\n  --- old\n", "버린 지적:\n- [Spec] P2: x\n\n  🤖 Generated with\n\n남은 지적: 없음\n"):
+            gh = self.gh()
+            gh.body = self.BODY.replace("남은 지적:\n", old)
+            code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+            self.assertEqual(code, 0, (old, out))
+            self.assertIn(self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer\n", gh.body)
 
     def test_a_new_body_that_lost_something_is_not_written(self):  # #520
         import baseline as b

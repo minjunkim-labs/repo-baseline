@@ -3870,8 +3870,9 @@ def review_parts(body):
 
     footer = next((i for i, p in enumerate(old) if p.lstrip().startswith(FOOTER)), len(old))
     # An indented field is a field, but from the footer on it is the footer's own text: counting it would drop the footer
-    last = max((i for i, p in enumerate(old) if any((line.strip() if i < footer else line).startswith(
-        REPORT_FIELDS + REVIEW_FOLD + ("- ", "* ")) for line in p.split("\n"))), default=-1)
+    last = max((i for i, p in enumerate(old) if any(
+        line.startswith(REPORT_FIELDS + REVIEW_FOLD + ("- ", "* ")) or i < footer and line.strip().startswith(REPORT_FIELDS)
+        for line in p.split("\n"))), default=-1)
     return lines[:at[0]], old[:last + 1], old[last + 1:], [""] + lines[end:] if end < len(lines) else []
 
 
@@ -3905,31 +3906,34 @@ def fold_review(text):
     return "\n\n".join(part for part in parts if part)
 
 
+def signature(after):
+    """The paragraphs after the report that stay when it is replaced: bot marks, and everything from the footer on."""
+    footer = next((i for i, p in enumerate(after) if p.lstrip().startswith(FOOTER)), len(after))
+    return [p for i, p in enumerate(after) if i >= footer or all(BOT_MARK.fullmatch(line.strip()) for line in p.split("\n"))]
+
+
 def replace_review(body, text):
     """The body with its one `## Review` section (heading up to the next `## ` heading) replaced by text."""
-    before, _, keep, tail = review_parts(body)
+    before, _, after, tail = review_parts(body)
     lines = text.strip("\n").split("\n")
-    footer = next((i for i, k in enumerate(keep) if k.lstrip().startswith(FOOTER)), len(keep))
-    keep = [k for i, k in enumerate(keep) if i >= footer or all(BOT_MARK.fullmatch(x.strip()) for x in k.split("\n"))]
-    out = before + ["## Review", ""] + lines + [x for k in keep for x in ("", k)] + tail
+    out = before + ["## Review", ""] + lines + [x for p in signature(after) for x in ("", p)] + tail
     return "\n".join(out) + ("" if tail else "\n")
 
 
 def write_problem(body, new, text):
-    """Why new, replace_review's body for this report text, is not what was meant, or None. It is read back before the write:
-    a wrong split would drop a signature line or change a verdict, and the command would still say it wrote the report."""
+    """Why new, replace_review's body for this report text, is not what was meant, or None. It is read back before the write,
+    or the command could drop a signature or change a verdict and still say it wrote the report."""
     want, got = (section(b.encode("utf-8"), "Review") for b in ("## Review\n" + text, new))
     if (review_fields(new) != review_fields("## Review\n" + text) or finding_items(got) != finding_items(want)
             or exception_reasons(got) != exception_reasons(want)):
         return "본문의 남은 문단이 Review 칸 값을 바꾼다"
-    lines = section(body.encode("utf-8"), "Review")  # not review_parts: its own mistake would be on both sides
-    footer = next((i for i, line in enumerate(lines) if line.startswith(FOOTER)), len(lines))
-    last = max((i for i, line in enumerate(lines[:footer]) if line.startswith(REPORT_FIELDS + ("- ", "* "))), default=-1)
-    lost = [line for i, line in enumerate(lines) if (i >= footer or i > last and BOT_MARK.fullmatch(line)) and line not in got]
+    (before, report, after, tail), (left, written, kept, right) = review_parts(body), review_parts(new)
+    # A list or field after the footer makes review_parts read the footer as report text. A bare `---` is only a rule
+    taken = [p for p in report if p.startswith(FOOTER) and p != "---" and not any(line.startswith(REPORT_FIELDS) for line in p.split("\n"))]
+    lost = [p for p in taken + signature(after) if p not in written + kept]
     if lost:
-        return ("Review 칸 끝의 서명이나 봇 표시가 지워진다. 서명 앞에 빈 줄을 두고 서명 뒤의 목록과 필드를 옮긴 뒤 다시 부른다: "
+        return ("Review 칸 끝의 서명이나 봇 표시가 지워진다. 서명 뒤의 목록, 필드, `</details>`을 옮긴 뒤 다시 부른다: "
                 + json.dumps(lost[0], ensure_ascii=False))
-    (before, _, _, tail), (left, _, _, right) = review_parts(body), review_parts(new)
     if (left, right) != (before, tail):
         return "Review 칸 밖의 글이 바뀐다"
     return None
