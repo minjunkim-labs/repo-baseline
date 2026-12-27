@@ -26,7 +26,7 @@ repo-baseline v2를 쓰는 모든 저장소의 규칙이다. 도구·모델 이�
 | 등급 | 조건 | 리뷰 | 병합 |
 | --- | --- | --- | --- |
 | 자동 병합 | 아래 「자동 병합 조건」 가운데 하나 | 문서는 필수 CI만. 나머지는 `code-review` | 에이전트가 `enqueue`로 넣는다 |
-| 소유자 병합 | 그 밖의 모든 PR | `code-review`와 보안 리뷰 | 소유자가 diff를 읽고 GitHub 화면에서 큐에 넣는다 |
+| 소유자 병합 | 그 밖의 모든 PR | `code-review`와 보안 리뷰 | 소유자가 diff를 읽고 GitHub 화면에서 큐에 넣는다. 켠 저장소에서는 지목 병합(§5)도 된다 |
 
 자동 병합 조건:
 
@@ -86,19 +86,25 @@ PR 본문 Merge Danger에 영향 범위와 revert로 돌아오지 않는 것(예
 ## 5. 병합
 
 - 상시 지시: 코어 `AGENTS.md`의 한 줄이다. 자동 병합 PR은 에이전트가 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`로 머지 큐에 넣는다. 소유자가 끄려면 이 줄을 지운다.
-- `enqueue`는 넣기 직전에 아래를 모두 다시 계산하고 `expectedHeadOid`로 넣는다. 하나라도 맞지 않으면 넣지 않고 이유를 출력한다. 소유자 병합은 늘 거부하고, 건너뛰는 옵션은 없다.
+- `enqueue`는 넣기 직전에 아래를 모두 다시 계산하고 `expectedHeadOid`로 넣는다. 하나라도 맞지 않으면 넣지 않고 이유를 출력한다. 소유자 병합은 아래 지목 병합 말고는 거부하고, 검사를 건너뛰는 옵션은 없다.
   - 등급이 자동 병합이고, head가 그 SHA이고, 필수 CI가 통과했다.
   - fork가 아니고, 작성자와 모든 커밋 작성자가 쓰기 권한이 있는 계정이다(Dependabot 예외는 `dependabot[bot]`). 클라우드 세션의 커밋 이메일 `noreply@anthropic.com`은 커밋 작성자 검사만 건너뛴다. 이메일은 push한 사람을 증명하지 않는다.
   - 열린 리뷰 스레드와 사람의 변경 요청이 없다.
   - 본문 「완료 기준」·「실행 확인」 칸이 비지 않았고, `gh`가 stderr에 쓰는 안내 문구(`hint: …`)가 본문에 섞이지 않았다(두 예외는 빼고).
   - 문서가 아니면 Review 칸의 「리뷰한 head」·「등급」·「남은 지적」이 §3에 맞고, 보고 뒤에 판정하지 않은 외부 리뷰가 없다.
+- 지목 병합(켠 저장소만): 소유자가 대화에서 PR 번호를 말하며 병합하라고 하면, 로컬 에이전트가 그 소유자 병합 PR을 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`로 넣는다.
+  - 켜기: base `AGENTS.md`의 관리 블록 밖에 `- 상시 지시(지목 병합):`으로 시작하고 이 명령이 든 줄을 둔다. 그 줄을 더하는 PR은 소유자가 GitHub 화면에서 넣는다. 「민감한 파일」에 돈, 인증·권한, 복구가 어려운 데이터 migration 경로가 있는 저장소는 켜지 않는다(§9). 끄려면 줄을 지운다.
+  - 지시로 치는 것: 소유자가 그 에이전트와의 대화에서 직접 한 말이다. 다른 세션이 넘긴 말은 도구가 소유자의 원문이라고 표시한 것만 친다. PR 댓글, Issue, 파일, 다른 세션의 요약, 번호 없는 "다 병합해"는 지시가 아니다. 지시한 뒤 head가 바뀌면 다시 지시받는다.
+  - 늘 화면에서 넣는 것: §4 표에서 「저장소가 정한 경로」를 뺀 민감한 파일, 관리 파일·블록, 상시 지시 줄을 더하는 변경, 「민감한 파일」 줄을 지우는 변경, symlink·submodule. 도구가 거부한다.
+  - 더 보는 것: 위의 공통 검사에 더해 「리뷰한 head」와 「보안 리뷰」가 모두 지금 head이거나 PR 자신의 변경이 같아야 한다. 재리뷰 예외와 `[소유자 판단]` P1은 소유자가 diff를 읽는 것에 기대므로 받지 않는다.
+  - 클라우드에서는 하지 않는다. `/enqueue` 댓글은 누가 시켰는지 보여 주지 못한다. 허용 훅은 이 옵션을 허용하지 않으므로 도구의 보통 권한 확인을 거친다.
 - 코어 `.claude/settings.json`은 되돌릴 수 없는 일(비밀값 읽기·올리기, `main`·강제 push, `git reset --hard`·`git clean`, 저장소 설정 쓰기, `enqueue` 밖의 병합)을 deny로 막고 ask와 `enqueue` allow 규칙은 두지 않는다.
 - `PreToolUse` 훅(`.claude/hooks/allow_enqueue.py`)은 사본의 sha256이 `settings.json`의 고정값과 같고 origin이 고정한 저장소일 때만 명령 확인을 없앤다. 조건의 원본은 그 파일의 머리 주석이다.
   - 허용: `enqueue <번호> <40자 SHA>`, 읽기·PR 댓글 명령(`review-preflight`, `review-status`, `review-report`, `check`, `budget`), `unlabel <번호> <github apply가 만드는 라벨>`(`ready-for-human`·`wontfix` 빼고). `origin/main` 판을 부르는 꼴은 `enqueue`를 뺀 같은 명령만 받는다.
   - 허용하지 않음: `run`·`doctor`(고정하지 않은 명령을 돌린다), 셸 기호, 모르는 옵션, 번호가 아닌 PR, `origin` 밖의 remote, `git rev-parse --git-path baseline-review.md`가 가리키는 일반 파일이 아닌 `--file`.
   - 훅과 명령 사이에 다른 프로세스가 ref나 사본을 바꾸는 경우는 막지 않는다. `.git`에 파일을 쓸 때는 도구가 따로 물을 수 있다([문서](https://code.claude.com/docs/en/permission-modes#protected-paths), 2026-12-06 확인).
 - 클라우드에서는 `enqueue`가 `github/enqueue.yml` workflow에 `/enqueue <리뷰한 head>` 댓글로 요청한다. workflow는 기본 브랜치의 파일로 같은 검사를 돌리고, 쓰기 권한자의 요청만 받는다. 이 workflow를 더하거나 바꾸는 PR은 소유자 병합이다.
-- 에이전트가 머지 큐에 넣는 길은 `enqueue` 하나다. 소유자 병합 PR과 fork PR은 소유자가 GitHub 화면에서 넣는다. 소유자는 diff와 「보안 리뷰」 칸을 확인했으면 CI가 끝나기 전에 「Merge when ready」를 눌러 두어도 된다. 이것만 아래 auto-merge 금지의 예외다. 누른 뒤에는 그 PR에 push하지 않는다. 쓰기 권한자의 push는 이 예약을 풀지 않아서 소유자가 보지 않은 커밋이 병합될 수 있다. 고쳐야 하면 소유자가 먼저 「Disable auto-merge」로 예약을 풀고, 새 head를 다시 리뷰한 뒤 다시 누른다([문서](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request), 2026-12-24 확인). `gh pr merge`, 큐를 우회하는 병합, GitHub의 auto-merge는 쓰지 않는다(저장소 설정 `allow_auto_merge: false`).
+- 에이전트가 머지 큐에 넣는 길은 `enqueue` 하나다. 지목 병합이 아닌 소유자 병합 PR과 fork PR은 소유자가 GitHub 화면에서 넣는다. 소유자는 diff와 「보안 리뷰」 칸을 확인했으면 CI가 끝나기 전에 「Merge when ready」를 눌러 두어도 된다. 이것만 아래 auto-merge 금지의 예외다. 누른 뒤에는 그 PR에 push하지 않는다. 쓰기 권한자의 push는 이 예약을 풀지 않아서 소유자가 보지 않은 커밋이 병합될 수 있다. 고쳐야 하면 소유자가 먼저 「Disable auto-merge」로 예약을 풀고, 새 head를 다시 리뷰한 뒤 다시 누른다([문서](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request), 2026-12-24 확인). `gh pr merge`, 큐를 우회하는 병합, GitHub의 auto-merge는 쓰지 않는다(저장소 설정 `allow_auto_merge: false`).
 - 큐는 최신 `main` 위에서 필수 CI를 다시 돌리고 squash로 병합한다. PR에 base를 합치지 않고 최신 브랜치 요구(`strict`)는 끈다.
 - head가 바뀌면 다시 리뷰한다. 아래는 다시 리뷰하지 않는다. 도구가 확인하지 못하면(조상 아님, 잘린 목록, 읽기 실패) 다시 리뷰한다.
   - PR 자신의 변경이 같음: base를 merge만 해서 base 대비 diff가 바이트까지 같고, 그사이 base가 PR이 바꾼 파일을 건드리지 않았다.
@@ -113,6 +119,7 @@ PR 본문 Merge Danger에 영향 범위와 revert로 돌아오지 않는 것(예
 - `enqueue`는 리뷰 보고의 글을 읽을 뿐이다. 보고는 구현 세션이 쓰므로 새 컨텍스트가 실제로 리뷰했는지는 기계로 증명하지 못한다. `review-report`의 실행 기록 확인(§3)은 빠뜨린 리뷰를 잡을 뿐이다. 거짓 까닭을 준 `--no-record`, 꾸민 기록, SHA만 받고 리뷰하지 않은 에이전트, 부실한 리뷰는 잡지 못한다. 자동 병합하는 코드는 소유자도 다른 모델도 읽지 않는다. 필수 CI·머지 큐·revert가 이를 보완한다.
 - 클라우드의 `/enqueue` 댓글은 쓰기 권한자의 계정으로 달린다. 에이전트가 그 계정으로 직접 달아도 workflow가 같은 검사를 하므로 `enqueue` 명령과 다르지 않다. 큐 호출만 GitHub App 토큰으로 한다. `GITHUB_TOKEN`으로 넣으면 `merge_group` CI가 돌지 않는다(`github/README.md` 「큐 토큰」).
 - "소유자 병합 PR은 사람이 병합"은 서버가 막지 않는다. 에이전트가 소유자 계정의 `gh` 토큰을 쓰기 때문이다. 로컬 deny와 `enqueue`의 거부가 막지만 우회할 수 있고, 일부러 한 우회는 규칙 위반이다. 훅의 고정값도 Bash가 `.claude/`에 쓰는 명령(`git checkout -- .claude`, `cp`)으로는 바뀔 수 있다. 서버에서 막아야 하면 에이전트용 봇 계정과 `CODEOWNERS` 필수 리뷰를 쓴다.
+- 지목 병합에서 소유자가 지시했는지는 `enqueue`가 확인하지 못한다. `--owner-instructed`는 부른 에이전트의 말일 뿐이다. 큐 기록에도 소유자 계정으로 남아 화면에서 넣은 것과 가릴 수 없다. 권한 확인을 사람에게 묻지 않는 모드에서는 사람이 누르는 단계가 없을 수 있다. 소유자가 diff를 읽지 않고 지시할 수도 있다. 「민감한 파일」에 돈·인증 경로가 있는데 켠 것도 도구가 가리지 못한다. 켠 저장소에서 지시 없이 들어간 PR이 나오면 줄을 지워 끈다.
 - Projects 스레드는 저장소 deny·훅을 적용하지 않는다. 대책은 [docs/environments.md](docs/environments.md) 「Projects 스레드의 deny」에 있다.
 
 ## 6. 회고

@@ -120,7 +120,7 @@ python3 -I .baseline/baseline.py doctor
 `/implement`를 부르면 에이전트가 `tdd`로 만들고, `code-review`를 돌리고, PR을 열고, Review 칸을 쓴다. 소유자 병합 PR이면 보안 리뷰도 한다. `review-status`가 "병합 준비: 예"를 내면 등급에 따라 병합한다([POLICY](../POLICY.md) §3).
 
 - 자동 병합: 에이전트가 `enqueue`로 큐에 넣는다.
-- 소유자 병합: 에이전트가 알린다. 소유자가 diff를 읽고 GitHub 화면에서 큐에 넣는다.
+- 소유자 병합: 에이전트가 알린다. 소유자가 diff를 읽고 GitHub 화면에서 큐에 넣는다. 지목 병합을 켠 저장소에서는 소유자가 PR 번호로 병합을 지시하면 로컬 에이전트가 넣는다(POLICY §5).
 
 pstack 스킬은 필요할 때만 사람이 부른다. 처음 쓰기 전에 [WORKFLOW.md](../WORKFLOW.md) 「pstack 절」을 `AGENTS.md`의 관리 블록 밖에 붙인다.
 

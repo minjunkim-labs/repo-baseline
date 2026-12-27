@@ -3319,6 +3319,140 @@ class AutoCodeTests(unittest.TestCase):
                 self.assertBoth(lambda: self.gh(grade=grade), "등급")
 
 
+class NamedMergeTests(unittest.TestCase):
+    """POLICY §5 지목 병합: an owner-merge PR the owner named, queued by a local agent in a repo that opted in."""
+
+    LINE = "\n- 상시 지시(지목 병합): `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`\n".encode()
+    SAVE = {"save/a.py": b"x = 1\n"}
+
+    def gh(self, changes=None, on=True, left="없음", reviewed=HEAD, security=HEAD, line=LINE):
+        tree = core_tree()
+        tree["REVIEW.md"] += "\n## 민감한 파일\n\n- `save/**`\n".encode()
+        if on:
+            tree["AGENTS.md"] += line
+        body = REPORT.format(head=reviewed, grade="소유자 병합", left=left)
+        if security:
+            body = body.replace("등급: 소유자", f"보안 리뷰: {security} · 없음\n등급: 소유자")
+        changes = {rel: data(tree) if callable(data) else data for rel, data in (changes or self.SAVE).items()}
+        return EnqueueGitHub(tree, dict(tree, **changes), body=body)
+
+    def enqueue(self, gh, *flags, remote="false"):
+        import baseline as b
+        out = StringIO()
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
+                redirect_stdout(out), redirect_stderr(out):
+            code = b.main(["enqueue", PR_URL, HEAD, *flags])
+        return code, out.getvalue()
+
+    def assertRefused(self, make, reason, status=True):
+        """The named enqueue refuses, and review-status says so before anyone asks the owner."""
+        gh = make()
+        code, out = self.enqueue(gh, "--owner-instructed")
+        self.assertEqual((code, gh.mutations), (1, []), out)
+        self.assertIn(reason, out)
+        if status:
+            self.assertNotIn("지목 병합: 소유자가", ReviewStatusTests.status(self, make())[1])
+
+    def test_the_named_pr_is_queued_at_the_reviewed_head_only_with_the_option(self):
+        gh = self.gh()
+        code, out = self.enqueue(gh)
+        self.assertEqual((code, gh.mutations), (1, []), out)
+        self.assertIn("소유자 병합 등급이다", out)
+        code, out = self.enqueue(gh, "--owner-instructed")
+        self.assertEqual((code, [m["sha"] for m in gh.mutations]), (0, [HEAD]), out)
+        self.assertIn("확인하지 않았다", out)
+        code, out = ReviewStatusTests.status(self, self.gh())
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"`enqueue 7 {HEAD} --owner-instructed`", out)
+
+    def test_a_repo_that_did_not_opt_in_keeps_the_screen(self):
+        for kwargs in ({"on": False}, {"line": "\n- 상시 지시(지목 병합): 켠다\n".encode()}, {"line": AutoCodeTests.LINE}):
+            with self.subTest(**kwargs):
+                self.assertRefused(lambda: self.gh(**kwargs), "줄이 없다")
+
+        def in_the_pr():
+            return self.gh({"AGENTS.md": lambda tree: tree["AGENTS.md"] + self.LINE}, on=False)
+        self.assertRefused(in_the_pr, "줄이 없다")
+
+        def queueing_off():
+            gh = self.gh()
+            kept = [x for x in gh.base["AGENTS.md"].split(b"\n") if not x.startswith("- 상시 지시:".encode())]
+            for tree, sha in ((gh.base, BASE), (gh.head, HEAD)):
+                tree["AGENTS.md"] = gh.raw[("o/r", "AGENTS.md", sha)] = b"\n".join(kept)
+            return gh
+        self.assertRefused(queueing_off, "상시 지시 줄이 없다")
+
+    def test_what_guards_the_merge_rules_stays_on_the_screen(self):
+        for path in (".github/workflows/x.yml", ".claude/settings.json", "sub/.agents/a.md", ".baseline/baseline.py", ".mcp.json",
+                     "package.json", ".mise.toml", ".gitattributes", "CODEOWNERS"):
+            with self.subTest(path=path):
+                self.assertRefused(lambda: self.gh({path: b"x\n", **self.SAVE}), "GitHub 화면에서만")
+        edits = {"AGENTS.md": (lambda tree: tree["AGENTS.md"].replace(b"POLICY.md]", b"POLICY.mdx]"),
+                               lambda tree: tree["AGENTS.md"] + AutoCodeTests.LINE),
+                 "REVIEW.md": (lambda tree: tree["REVIEW.md"].replace(b"- `save/**`\n", b""),)}
+        for path, changes in edits.items():
+            for change in changes:
+                self.assertRefused(lambda: self.gh({path: change, **self.SAVE}), "GitHub 화면에서만")
+
+    def test_a_fork_and_a_failed_ci_are_refused(self):
+        def fork():
+            gh = self.gh()
+            gh.fork = True
+            return gh
+
+        def red():
+            gh = self.gh()
+            gh.checks[0]["conclusion"] = "failure"
+            return gh
+        self.assertRefused(fork, "fork PR이다")
+        self.assertRefused(red, "필수 CI ci")
+
+    def test_both_reviews_must_have_seen_this_head_and_leave_nothing_to_the_owner(self):
+        old = "b" * 40
+
+        def excepted(**kwargs):
+            gh = self.gh(**kwargs)
+            gh.body = gh.body.replace("등급: 소유자", f"재리뷰 예외: {HEAD} 지적을 고쳤다\n등급: 소유자")
+            files = [{"filename": "save/a.py", "patch": "@@ -1 +1 @@\n-x\n+y"}]
+            gh.extra[f"repos/o/r/compare/{old}...{HEAD}"] = {"status": "ahead", "total_commits": 1,
+                                                             "commits": [{"sha": HEAD}], "files": files}
+            return gh
+        for make, reason in ((lambda: excepted(reviewed=old), "「리뷰한 head」가 지금 head"),
+                             (lambda: excepted(security=old), "「보안 리뷰」가 지금 head"),
+                             (lambda: self.gh(security=None), "「보안 리뷰」가 지금 head"),
+                             (lambda: self.gh(left="\n- [소유자 판단] P1: save/a.py:1 깨짐"), "남은 지적"),
+                             (lambda: self.gh(left="\n- [Spec] P1: save/a.py:1 깨짐"), "남은 지적")):
+            self.assertRefused(make, reason)
+        code, out = ReviewStatusTests.status(self, excepted(reviewed=old))
+        self.assertEqual(code, 0, out)
+        self.assertIn("지목 병합 안 됨: 「리뷰한 head」", out)
+
+    def test_a_late_external_review_is_refused(self):
+        def late():
+            gh = self.gh()
+            gh.extra["repos/o/r/issues/7/comments"] = [
+                {"id": 8, "user": {"login": "coderabbitai[bot]", "type": "Bot"}, "created_at": "2026-01-01T00:20:00Z",
+                 "updated_at": "2026-01-01T00:20:00Z", "body": "새 지적"}]
+            return gh
+        self.assertRefused(late, "판정하지 않은 외부 리뷰")
+        code, out = ReviewStatusTests.status(self, late())
+        self.assertEqual(code, 0, out)
+        self.assertIn("병합 준비: 예", out)
+
+    def test_the_cloud_and_the_comment_route_never_take_it(self):
+        gh = self.gh()
+        code, out = self.enqueue(gh, "--owner-instructed", remote="true")
+        self.assertEqual((code, gh.mutations, gh.writes), (1, [], []), out)
+        self.assertIn("클라우드에서는 지목 병합을 하지 않는다", out)
+        import baseline as b
+        self.assertIsNone(b.ENQUEUE_COMMENT.fullmatch(f"/enqueue {HEAD} --owner-instructed"))
+
+    def test_the_option_lifts_nothing_from_an_auto_merge_pr(self):
+        gh = EnqueueTests().gh(reviewed="d" * 40)
+        code, out = self.enqueue(gh, "--owner-instructed")
+        self.assertEqual((code, gh.mutations), (1, []), out)
+
+
 class ReviewStatusTests(unittest.TestCase):
     def gh(self, reviewed=HEAD, changes=None, grade="자동 병합", left="없음"):
         tree = core_tree()
@@ -5664,7 +5798,7 @@ class AllowEnqueueHookTests(unittest.TestCase):
                         + HEAD, f"python3 -I .baseline/baseline.py enqueue {PR_URL} {HEAD}",
                         "python3 -I .baseline/baseline.py enqueue 7 " + HEAD[:39], "python3 -I .baseline/baseline.py enqueue 7",
                         " " + self.COMMAND, "python3 -I .baseline/baseline.py enqueue 07 " + HEAD,
-                        self.COMMAND + " --remote origin"):
+                        self.COMMAND + " --remote origin", self.COMMAND + " --owner-instructed"):
             self.assertIsNone(self.hook(command), command)
         self.assertIsNone(self.hook(tool="Monitor"))
 
