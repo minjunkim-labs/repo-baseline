@@ -3912,6 +3912,11 @@ def signature(after):
     return [p for i, p in enumerate(after) if i >= footer or all(BOT_MARK.fullmatch(line.strip()) for line in p.split("\n"))]
 
 
+def strays(after):
+    """The paragraphs between the report and what signature() keeps. One right after 「남은 지적」 blocks the merge (findings_block)."""
+    return [p for p in after if p not in signature(after)]
+
+
 def replace_review(body, text):
     """The body with its one `## Review` section (heading up to the next `## ` heading) replaced by text."""
     before, _, after, tail = review_parts(body)
@@ -4349,11 +4354,14 @@ def cmd_review_report(args):
                 raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
             if checked["env_file_hits"]:
                 raise OSError("비밀값 파일 이름이 있어 쓰지 않는다")
-            _, report, _, _ = review_parts(snap.pr.get("body") or "")
+            _, report, after, _ = review_parts(snap.pr.get("body") or "")
             text = "\n\n".join(report)
             fields = review_fields("## Review\n" + text)
             kind = pr_kind(checked, fields)
             problems, resolved = exception_problems(snap, text, given, kind) if given else ([], {})
+            # The report stays as written here, so nobody judged this text: dropping it could unblock the merge
+            problems += [f"보고 뒤에 필드도 목록도 서명도 아닌 글이 있다. 판정해 목록에 넣거나 지운 뒤 다시 부른다: {json.dumps(p, ensure_ascii=False)}"
+                         for p in strays(after)]
             if args.owner_decision:
                 text, moved = owner_decision(text)
                 problems += (["소유자 판단은 소유자 병합 PR만 쓴다(자동 병합 PR은 소유자가 diff를 읽지 않는다, POLICY §3)"] if kind != "owner"
@@ -4468,9 +4476,11 @@ def cmd_review_report(args):
         if moved:
             print(f"review-report: 쓰지 않는다: 실행 중에 head가 {pr['head']['sha']}로 바뀌었다")
             return 1
-        if report is not None and review_parts(pr["body"] or "")[1] != report:
-            print("review-report: 쓰지 않는다: 실행 중에 Review 칸이 바뀌었다. 다시 실행한다")
-            return 1
+        if report is not None:
+            _, now, after, _ = review_parts(pr["body"] or "")
+            if now != report or strays(after):
+                print("review-report: 쓰지 않는다: 실행 중에 Review 칸이 바뀌었다. 다시 실행한다")
+                return 1
         new_body = replace_review(pr["body"] or "", text)
         why = write_problem(pr["body"] or "", new_body, text)
         if why:

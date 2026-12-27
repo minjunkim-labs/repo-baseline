@@ -5583,6 +5583,19 @@ class ReviewReportTests(unittest.TestCase):
             got, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
             self.assertEqual((got, gh.writes, gh.body), (code, [], body), out)
 
+    def test_text_that_blocks_the_merge_is_not_dropped_by_an_exception_or_owner_decision(self):
+        stray = "보안 지적(비공개 전달)"
+        for blank, change in (("", str), ("", self.BLANKS["CRLF"]), (" ", str)):
+            for args in (("--exception", f"{HEAD[:7]}=문서만 고쳤다"), ("--owner-decision",)):
+                with self.subTest(blank=blank, change=change, args=args):
+                    gh = self.hard()
+                    left = "남은 지적:\n- [Spec] P1: assets/app.png.import:1 x\n"
+                    gh.body = body = change(gh.body.replace("남은 지적: 없음\n", f"{left}{blank}\n{stray}\n"))
+                    self.assertIn(stray, body)
+                    code, out = self.exception(gh, *args, "--thread", "5=판정")
+                    self.assertEqual((code, gh.writes, gh.body), (1, [], body), out)
+                    self.assertIn(stray, out)
+
     def test_text_after_the_footer_stays(self):  # #520
         for signed in ("🤖 footer\n\n  - note", "---\n\n  * note", "🤖 footer\n\nplain", "<!-- coderabbit x -->\n\n🤖 footer"):
             for change in self.BLANKS.values():
