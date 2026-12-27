@@ -4763,6 +4763,135 @@ class UnlabelTests(unittest.TestCase):
             self.assertIn("적용 여부를 모른다", out.getvalue())
 
 
+class QueueAccountTests(unittest.TestCase):
+    """review-status names the agent only for a PR whose accounts enqueue accepts (#518)."""
+    AGENT, OWNER, CLOUD_EMAIL = "큐에 넣는 사람: 에이전트", "큐에 넣는 사람: 소유자", "noreply@anthropic.com"
+
+    def gh(self, author="owner", commit="owner", email="someone@example.com", kind="light"):
+        """계정 말고는 모두 통과하는 자동 병합 PR. commit: 커밋 작성자의 login, None이면 GitHub 계정이 없다."""
+        status = ReviewStatusTests()
+        gh = (status.resolved(status.gh()) if kind == "light" else AutoCodeTests().gh() if kind == "code"
+              else EnqueueTests().gh({"docs/a.md": b"a\n"}, grade=None))
+        gh.author, gh.commit_email = author, email
+        gh.commit_author = {"login": commit} if commit else None
+        return gh
+
+    def assertOwnerQueues(self, reason, **pr):
+        gh = self.gh(**pr)
+        code, said = EnqueueTests().enqueue(gh)
+        refusals = [line for line in said.splitlines() if line.startswith("enqueue: ")]
+        self.assertEqual((code, refusals, gh.mutations), (1, [f"enqueue: 넣지 않는다: {reason}"], []))  # 까닭은 계정 하나뿐이다
+        code, out = ReviewStatusTests().status(self.gh(**pr))
+        self.assertEqual(code, 0, out)
+        self.assertIn("병합 준비: 예", out)  # 「병합 준비」의 뜻은 그대로다
+        self.assertNotIn(self.AGENT, out)  # 증상
+        self.assertIn(self.OWNER, out)
+        self.assertIn(reason, out)
+
+    def assertAgentQueues(self, **pr):
+        gh = self.gh(**pr)
+        code, said = EnqueueTests().enqueue(gh)
+        self.assertEqual((code, len(gh.mutations)), (0, 1), said)
+        code, out = ReviewStatusTests().status(self.gh(**pr))
+        self.assertEqual(code, 0, out)
+        self.assertIn(self.AGENT, out)
+
+    # 증상
+    def test_pr_author_without_write(self):
+        self.assertOwnerQueues("작성자 reader에게 쓰기 권한이 없다", author="reader")
+
+    def test_commit_author_without_write(self):
+        self.assertOwnerQueues("커밋 ccccccc의 작성자 reader에게 쓰기 권한이 없다", commit="reader")
+
+    def test_docs_and_code_prs_too(self):
+        for kind in ("docs", "code"):
+            with self.subTest(kind=kind):
+                self.assertOwnerQueues("작성자 reader에게 쓰기 권한이 없다", author="reader", kind=kind)
+
+    # 같은 계정 검사의 다른 갈래
+    def test_commit_author_without_a_github_account(self):
+        self.assertOwnerQueues("커밋 ccccccc의 작성자를 GitHub 계정으로 알 수 없다", commit=None)
+
+    def test_another_bot_as_pr_author(self):
+        self.assertOwnerQueues("작성자 renovate[bot]에게 쓰기 권한이 없다", author="renovate[bot]")
+
+    def test_dependabot_pr_with_someone_elses_commit(self):
+        for email in ("someone@example.com", self.CLOUD_EMAIL):  # Dependabot PR에서는 클라우드 이메일도 건너뛰지 않는다
+            with self.subTest(email=email):
+                self.assertOwnerQueues("커밋 ccccccc의 작성자 helper에게 쓰기 권한이 없다", author=BOT, commit="helper", email=email)
+
+    # 클라우드: 권한 조회가 막힌 것을 흉내 낸다
+    def cloud(self, **pr):
+        gh = self.gh(**pr)
+        answer = gh.answer
+
+        def blocked(path):
+            if "/collaborators/" in path:
+                raise KeyError(path)
+            return answer(path)
+        gh.answer = blocked
+        return ReviewStatusTests().status(gh, remote="true")
+
+    def test_cloud_says_the_permission_was_not_checked(self):
+        code, out = self.cloud(author="reader")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"(?m)^알림: .*권한")
+
+    def test_a_failed_lookup_outside_the_cloud_does_not_name_the_agent(self):
+        gh = self.gh(author="renovate[bot]")
+        answer = gh.answer
+
+        def failing(path):
+            if "/collaborators/" in path:
+                raise OSError("404")
+            return answer(path)
+        gh.answer = failing
+        code, out = ReviewStatusTests().status(gh)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn(self.AGENT, out)
+        self.assertIn(self.OWNER, out)
+        self.assertRegex(out, r"(?m)^알림: .*쓰기 권한을 확인하지 못했다")
+
+    # 대조군
+    def test_control_cloud_does_not_fail(self):
+        for author in ("owner", "reader"):
+            code, out = self.cloud(author=author)
+            self.assertEqual(code, 0, out)
+            self.assertIn("병합 준비: 예", out)
+
+    def test_control_accounts_that_pass(self):
+        for pr in ({}, {"author": "helper", "commit": "helper"}, {"commit": "stranger", "email": self.CLOUD_EMAIL},
+                   {"commit": None, "email": self.CLOUD_EMAIL}, {"author": BOT, "commit": BOT}, {"kind": "docs"}, {"kind": "code"}):
+            with self.subTest(**pr):
+                self.assertAgentQueues(**pr)
+
+
+class BotReviewNoticeTests(unittest.TestCase):
+    """review-status points at bot reviews that hold text outside a thread, and prints none of it (#516)."""
+
+    def test_reviews_with_a_body_are_counted_with_their_address_at_any_grade_and_time(self):
+        bot, url = {"login": "coderabbitai[bot]", "type": "Bot"}, "https://github.com/o/r/pull/7#pullrequestreview-"
+        status = ReviewStatusTests()
+        notice = "<!-- This is an auto-generated comment: skip review by coderabbit.ai -->"
+        for grade in ("자동 병합", "소유자 병합"):
+            gh = status.resolved(status.gh(grade=grade))
+            plain = status.status(gh)
+            gh.extra["repos/o/r/pulls/7/reviews"] = [
+                {"id": i, "user": user, "state": "COMMENTED", "submitted_at": at, "body": body, "html_url": f"{url}{i}"}
+                for i, user, at, body in ((1, bot, "2026-01-01T00:05:00Z", "비밀 지시"), (2, bot, "2026-01-01T00:06:00Z", "비밀 지시"),
+                                          (3, bot, "2026-01-01T00:05:00Z", " "), (4, bot, "2026-01-01T00:05:00Z", notice),
+                                          (5, {"login": "owner"}, "2026-01-01T00:05:00Z", "사람 글"))]
+            code, out = status.status(gh)
+            self.assertEqual(code, plain[0], out)
+            line = [x for x in out.splitlines() if "봇 리뷰" in x]
+            self.assertEqual(len(line), 1, out)
+            self.assertIn("2개", line[0])
+            self.assertTrue(line[0].endswith(f"{url}1, {url}2"), line)
+            self.assertNotIn("비밀 지시", out)
+            self.assertEqual([x for x in out.splitlines() if x != line[0]], plain[1].splitlines())
+            self.assertNotIn("봇 리뷰", plain[1])
+
+
 class ReviewReportTests(unittest.TestCase):
     SECTION = "리뷰: 도구 · 모델 · 보통\n리뷰한 head: {head}\n검토 범위: 1/1\n등급: 자동 병합\n버린 지적: 없음\n남은 지적: {left}\n"
     FOLDED = ("등급: 자동 병합\n\n<details><summary>리뷰 기록</summary>\n\n리뷰: 도구 · 모델 · 보통 (실행 기록 없음: 시험)\n"
