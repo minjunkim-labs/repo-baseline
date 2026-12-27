@@ -218,6 +218,30 @@ class FakeGitHub:
             self.state[rel] = copy.deepcopy(body)
 
 
+class UpgradeTemplateTests(unittest.TestCase):
+    def test_tag_selection(self):
+        import textwrap
+        source = (ROOT / "github/auto-upgrade.yml").read_text().split("SELECT: |\n")[1].split("        run: |")[0]
+        ns = {"__name__": "test"}
+        exec(textwrap.dedent(source), ns)
+        tags = ["v2.9.0", "v3.0.0-rc", "v2.10.0", "bad"]
+        self.assertEqual(ns["select"](tags, "2.8.2"), "v2.10.0")
+        for current in ("2.10.0", "3.1.0"):
+            self.assertEqual(ns["select"](tags, current), "")
+        with self.assertRaises(SystemExit):
+            ns["select"](tags, "2.9.0-beta")
+
+    def test_upgrade_body_matches_baseline(self):
+        import textwrap
+        source = (ROOT / "github/auto-upgrade.yml").read_text()
+        body = source[source.index("          body=$(printf"):source.index("          number=$(gh api")]
+        result = subprocess.run(["bash", "-eu", "-c", textwrap.dedent(body) + 'echo "$body"'],
+                                env=dict(TAG="v2.1.1", GITHUB_SHA="a"*40, TREE="b"*40, WORKFLOWS="true"),
+                                text=True, capture_output=True, check=True)
+        for field in ("완료 기준:", "깨지면 안 되는 것:", "실행 확인:", "확인하지 않은 것:", "## Merge Danger", "## Review"):
+            self.assertIn(field, result.stdout)
+
+
 class SettingsAuditTests(unittest.TestCase):
     """v1 tools/test_github_settings.py: the read-only comparison (now github plan and the audit after apply)."""
 
