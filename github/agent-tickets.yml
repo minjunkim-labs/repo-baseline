@@ -101,11 +101,13 @@ jobs:
               assert label in (READY, CLAIMED)
               return gh("DELETE", f"/issues/{n}/labels/{label}")
 
-          def handover(n):
+          def handover(n, *, dispatched=False):
               # Do not write after a redirect, a closed issue or a lost claim. Retry a read, never a dispatch.
               current = gh("GET", f"/issues/{n}")
               if current is None:
                   current = gh("GET", f"/issues/{n}")
+              if dispatched and not ok(current, n, CLAIMED, CONFLICT | {READY}):
+                  sys.exit(f"#{n}: 배정이 바뀌었거나 확인할 수 없어 상태를 바꾸지 않습니다.")
               if not any(ok(current, n, label, CONFLICT) for label in (READY, CLAIMED)):
                   sys.exit(f"#{n}: 인계 대상 확인 실패. Issue와 Actions를 확인합니다.")
               if gh("POST", f"/issues/{n}/labels", {"labels": [HUMAN]}) is None:
@@ -157,7 +159,7 @@ jobs:
                                  {"ref": branch, "inputs": {"ticket": str(n)}}) is not None)
                   if not sent:
                       errors += 1
-                      handover(n)
+                      handover(n, dispatched=True)
                   print(f"#{n}: " + ("워커에 전달함" if sent else "전달 실패, 인계 상태 확인 필요"))
 
               if errors:

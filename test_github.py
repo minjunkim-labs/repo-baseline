@@ -1976,6 +1976,18 @@ class TicketDispatchTests(unittest.TestCase):
                 self.assertEqual(self.labels[1], {"ready-for-human"})
                 self.assertFalse(self.sent)
 
+    def test_failed_dispatch_preserves_a_ticket_requeued_by_maintainer(self):
+        self.labels = {1: {"ready-for-agent"}}
+        def requeue(method, path, body=None):
+            if path.endswith("/dispatches"):
+                self.labels[1] = {"ready-for-agent"}
+                return None
+            return self.api(method, path, body)
+        self.ns["gh"] = requeue
+        with self.assertRaises(SystemExit):
+            self.dispatch()
+        self.assertEqual(self.labels[1], {"ready-for-agent"})
+
     def test_blocked_unknown_or_dispatch_error(self):
         for self.blockers in ([{"state": "open"}], None, [{}]):
             self.dispatch()
