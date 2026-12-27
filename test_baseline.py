@@ -3414,11 +3414,15 @@ class NamedMergeTests(unittest.TestCase):
             return gh
         self.assertRefused(symlink, "symlink")
 
-        def unread():
-            gh = self.gh({"save/a.res": b"x\n"})
-            gh.patches["save/a.res"] = ""
+        def unread(path):
+            gh = self.gh({path: b"x\n", **self.SAVE})
+            gh.patches[path] = ""
             return gh
-        self.assertRefused(unread, "diff를 읽을 수 없는 파일: save/a.res")
+        for path in ("src/a.res", "save/a.png"):
+            self.assertRefused(lambda: unread(path), f"diff를 읽을 수 없는 파일: {path}")
+        gh = unread("art/a.png")
+        code, out = self.enqueue(gh, "--owner-instructed")
+        self.assertEqual((code, len(gh.mutations)), (0, 1), out)
         self.assertRefused(lambda: self.gh({"docs/a.md": b"a\n"}), "리뷰가 등급을 소유자 병합으로 올렸다")
 
     def test_docs_and_large_code_beside_the_project_s_paths_do_not_close_the_route(self):

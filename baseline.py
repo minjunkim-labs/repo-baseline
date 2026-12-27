@@ -3353,8 +3353,9 @@ def named_merge_problems(snap, report, fields, body):
         return [f"base의 AGENTS.md에 `{NAMED_STANDING}` 줄이 없다"]
     listed = {f["filename"]: f for f in snap.files()}
     listed.update({f["previous_filename"]: f for f in snap.files() if f.get("previous_filename")})
+    patterns = sensitive_patterns(snap.read(snap.base, "REVIEW.md"))
     unread = [f"diff를 읽을 수 없는 파일: {p}" for p in sorted(snap.changes()[0])
-              if not needs_no_review(p) and (p not in listed or unreadable(listed[p]))]
+              if (is_sensitive(p, patterns) or not needs_no_review(p)) and (p not in listed or unreadable(listed[p]))]
     raised = [] if report["kind"] == "owner" else ["리뷰가 등급을 소유자 병합으로 올렸다"]
     why = [f"소유자가 GitHub 화면에서만 넣는 변경이다: {reason}" for reason in report["screen_only"] + unread + raised]
     if fields["등급"] is None:
