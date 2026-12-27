@@ -13,7 +13,7 @@ jobs:
   worker:
     # Only GITHUB_TOKEN dispatches from the default branch; no manual/App dispatch, no reruns.
     if: >-
-      vars.AGENT_WORKER_ENABLED == 'true' && github.actor == 'github-actions[bot]' &&
+      github.event.repository.private == false && vars.AGENT_WORKER_ENABLED == 'true' && github.actor == 'github-actions[bot]' &&
       github.triggering_actor == 'github-actions[bot]' && github.run_attempt == 1 &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     concurrency:
@@ -51,13 +51,15 @@ jobs:
           [[ $(gh api "repos/$REPO/git/ref/heads/$DEFAULT_BRANCH" --jq .object.sha) == "$GITHUB_SHA" ]]
 
           if [[ $kind == ticket ]]; then
-            j=$(gh api "repos/$REPO/issues/$num")
-            jq -e --arg l "$CLAIM_LABEL" '.state=="open" and (has("pull_request")|not)
-              and ([.labels[].name] | (index($l)!=null and (map(select(.=="ready-for-human" or .=="ready-for-agent" or .=="needs-info" or .=="needs-triage" or .=="wontfix"))|length)==0))' <<<"$j" >/dev/null
+            j=$(gh api "repos/$REPO/issues/$num" | head -c 8388609)
+            (( ${#j} <= 8388608 ))
+            jq -e --arg l "$CLAIM_LABEL" --arg r "$REPO" --arg n "$num" '(.number|tostring)==$n and .repository_url==("https://api.github.com/repos/"+$r) and .state=="open" and (has("pull_request")|not)
+              and ([.labels[].name|ascii_downcase] | (index($l)!=null and (map(select(.=="ready-for-human" or .=="ready-for-agent" or .=="needs-info" or .=="needs-triage" or .=="wontfix"))|length)==0))' <<<"$j" >/dev/null
             blockers=$(gh api "repos/$REPO/issues/$num/dependencies/blocked_by" --paginate --jq '.[]|select(.state!="closed")|.number')
             [[ -z $blockers ]]
           else
-            j=$(gh api "repos/$REPO/pulls/$num")
+            j=$(gh api "repos/$REPO/pulls/$num" | head -c 8388609)
+            (( ${#j} <= 8388608 ))
             jq -e --arg r "$REPO" --arg b "$DEFAULT_BRANCH" --arg login "$UPGRADE_LOGIN" '.state=="open"
               and .head.repo.full_name==$r and .base.ref==$b and $login!="" and .user.login==$login and (.head.ref|test("^baseline/upgrade-v[0-9]+[.][0-9]+[.][0-9]+$"))' <<<"$j" >/dev/null
           fi
@@ -109,12 +111,18 @@ jobs:
             (.state=="open" or .merged==true) and .head.repo.full_name==$r and .base.ref==$b and
             ($k!="ticket" or ((.body // "") | test("(^|\\s)Closes #" + $n + "(\\s|$)")))' >/dev/null
       - name: Hand claimed ticket to a human on failure
-        if: ${{ (failure() || cancelled()) && steps.pre.outcome == 'success' && steps.pre.outputs.kind == 'ticket' }}
+        if: ${{ (failure() || cancelled()) && inputs.ticket != '' && inputs.upgrade_pr == '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          NUM: ${{ steps.pre.outputs.num }}
+          NUM: ${{ inputs.ticket }}
+          PHASE: ${{ steps.pre.outcome == 'success' && '구현 또는 PR 확인' || '사전 검사' }}
         run: |
-          gh api -X POST "repos/$REPO/issues/$NUM/labels" -f 'labels[]=ready-for-human' >/dev/null
+          set -euo pipefail
+          [[ $NUM =~ ^[1-9][0-9]{0,9}$ ]]
+          gh api "repos/$REPO/issues/$NUM" | jq -e --arg n "$NUM" --arg r "$REPO" '
+            (.number|tostring)==$n and .repository_url==("https://api.github.com/repos/"+$r) and
+            .state=="open" and (has("pull_request")|not) and
+            ([.labels[].name|ascii_downcase]|index("agent-claimed")!=null)' >/dev/null
+          gh api -X POST "repos/$REPO/issues/$NUM/labels" -f 'labels[]=ready-for-human' --silent
+          gh api -X POST "repos/$REPO/issues/$NUM/comments" -f body="agent-worker: $PHASE 실패. Actions 실행 $GITHUB_RUN_ID 확인이 필요합니다." --silent
           gh api -X DELETE "repos/$REPO/issues/$NUM/labels/agent-claimed" --silent
-          gh api -X POST "repos/$REPO/issues/$NUM/comments" \
-            -f body='agent-worker: 자동 처리에 실패했습니다. 사람의 확인이 필요합니다 (ready-for-human).' >/dev/null

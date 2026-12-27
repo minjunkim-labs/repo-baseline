@@ -7506,15 +7506,15 @@ class CloudCommandTests(unittest.TestCase):
 
     def test_issue_projection_and_cross_repo(self):
         issue = dict(number=5, state="open", title="private", repository_url=self.URL,
-                     labels=[{"name": "ready-for-agent"}, {"name": "private"}])
+                     labels=[{"name": "Agent-Claimed"}, {"name": "private"}])
         blockers = [dict(number=i, state=state, repository_url=self.URL)
                     for i, state in [(2, "open"), (1, "closed")]]
         code, out, _, _ = self.run_main(["issue-view", "5"], gh=self.issue_api(issue, blockers))
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), dict(number=5, state="open", labels=["ready-for-agent"], blocked_by=[2]))
+        self.assertEqual(json.loads(out), dict(number=5, state="open", labels=["agent-claimed"], blocked_by=[2]))
         blockers[0]["repository_url"] = self.URL + "private"
-        for bad in (issue, dict(issue, pull_request={}), dict(issue, labels=[{}])):
-            code, out, err, _ = self.run_main(["issue-view", "5"], gh=self.issue_api(bad, blockers))
+        for bad, deps in [(issue, blockers), (dict(issue, pull_request={}), []), (dict(issue, labels=[{}]), [])]:
+            code, out, err, _ = self.run_main(["issue-view", "5"], gh=self.issue_api(bad, deps))
             self.assertEqual(code, 2)
             self.assertNotIn("private", out + err)
 
@@ -7524,6 +7524,9 @@ class CloudCommandTests(unittest.TestCase):
             home = Path(tmp)
             settings = home / ".claude/settings.json"
             settings.parent.mkdir()
+            self.assertEqual(self.run_main(["deny-check"], home=home)[0], 2)
+            settings.write_text("{")
+            self.assertEqual(self.run_main(["deny-check"], home=home)[0], 2)
             for rules, expected in [(list(b.CORE_DENY), 0), ([], 1), ([{}], 2)]:
                 settings.write_text(json.dumps({"permissions": {"deny": rules + ["private"]}}))
                 code, out, err, _ = self.run_main(["deny-check"], home=home)

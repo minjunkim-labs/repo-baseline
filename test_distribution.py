@@ -38,6 +38,13 @@ def fragment_problem(path):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_parallel_runner_keeps_every_class_once(self):
+        from scripts.ci_tests import partition
+        pairs = [(name, str(i)) for name, size in (("A", 5), ("B", 3), ("C", 2)) for i in range(size)]
+        workers = partition(pairs, 2)
+        self.assertCountEqual([key for worker in workers for key in worker], ["A", "B", "C"])
+        self.assertEqual([sum(key in worker for key, _ in pairs) for worker in workers], [5, 5])
+
     def test_clone_tag_in_docs_is_current_version(self):
         version = re.search(r'^VERSION = "([^"]+)"', (ROOT / "baseline.py").read_text(encoding="utf-8"), re.M).group(1)
         for rel in ("docs/start.md", "prompts/setup.md"):

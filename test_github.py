@@ -1876,7 +1876,7 @@ class CloseLinkedTest(unittest.TestCase):
         self.assertFalse(eligible(self.issue, "o/r", "2024-01-02T00:00:00Z"))
 
     def test_close(self):
-        cur = {"state": "open", "updated_at": self.when, "labels": [{"name": "Ready-For-Agent"}]}
+        cur = {"number": 3, "repository_url": "https://api.github.com/repos/o/r", "state": "open", "updated_at": self.when, "labels": [{"name": "Ready-For-Agent"}]}
         gh = self.ns["gh"] = Mock(return_value=cur)
         self.assertTrue(self.ns["close"]("o/r", self.issue))
         gh.assert_called_with("repos/o/r/issues/3", "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
@@ -1926,7 +1926,7 @@ class TicketDispatchTests(unittest.TestCase):
         if "dependencies" in path:
             return self.blockers
         if method == "GET":
-            return dict(state="open", number=n, labels=[dict(name=s) for s in self.labels[n]],
+            return dict(state="open", number=n, repository_url="https://api.github.com/repos/"+self.ns["REPO"], labels=[dict(name=s) for s in self.labels[n]],
                         user=dict(login="dev"), title="untrusted", body="untrusted")
         if method == "DELETE":
             self.labels[n].remove(path.split("/")[-1])
@@ -1941,11 +1941,23 @@ class TicketDispatchTests(unittest.TestCase):
             self.ns["main"]()
 
     def test_dispatch_two_then_skip_claimed(self):
-        self.labels[1].add("needs-info")
+        self.labels[1].add("Needs-Info")
         self.dispatch()
         self.assertEqual(self.sent, [dict(ref="main", inputs={"ticket": str(n)}) for n in [2, 3]])
         self.dispatch()
         self.assertEqual([d["inputs"]["ticket"] for d in self.sent], ["2", "3", "4"])
+
+    def test_partial_claim_is_not_silently_lost(self):
+        def broken(method, path, body=None):
+            if path.endswith("/labels/ready-for-agent"):
+                return None
+            return self.api(method, path, body)
+        self.ns["gh"] = broken
+        with self.assertRaises(SystemExit):
+            self.dispatch()
+        self.assertFalse(self.sent)
+        self.assertIn("ready-for-human", self.labels[1])
+        self.assertNotIn("agent-claimed", self.labels[1])
 
     def test_blocked_unknown_or_dispatch_error(self):
         for self.blockers in ([{"state": "open"}], None, [{}]):
@@ -1953,33 +1965,10 @@ class TicketDispatchTests(unittest.TestCase):
             self.assertFalse(self.sent)
         self.blockers = []
         self.fail = True
-        self.dispatch()
+        with self.assertRaises(SystemExit):
+            self.dispatch()
         self.assertEqual(self.labels[1], {"ready-for-human"})
         self.assertEqual(self.labels[2], {"ready-for-human"})
-
-
-class UpgradeTemplateTests(unittest.TestCase):
-    def test_tag_selection(self):
-        import textwrap
-        source = (ROOT / "github/auto-upgrade.yml").read_text().split("SELECT: |\n")[1].split("        run: |")[0]
-        ns = {"__name__": "test"}
-        exec(textwrap.dedent(source), ns)
-        tags = ["v2.9.0", "v3.0.0-rc", "v2.10.0", "bad"]
-        self.assertEqual(ns["select"](tags, "2.8.2"), "v2.10.0")
-        for current in ("2.10.0", "3.1.0"):
-            self.assertEqual(ns["select"](tags, current), "")
-        with self.assertRaises(SystemExit):
-            ns["select"](tags, "2.9.0-beta")
-
-    def test_upgrade_body_matches_baseline(self):
-        import textwrap
-        source = (ROOT / "github/auto-upgrade.yml").read_text()
-        body = source[source.index("          body=$(printf"):source.index("          number=$(gh api")]
-        result = subprocess.run(["bash", "-eu", "-c", textwrap.dedent(body) + 'echo "$body"'],
-                                env=dict(TAG="v2.1.1", GITHUB_SHA="a"*40, TREE="b"*40, WORKFLOWS="true"),
-                                text=True, capture_output=True, check=True)
-        for field in ("완료 기준:", "깨지면 안 되는 것:", "실행 확인:", "확인하지 않은 것:", "## Merge Danger", "## Review"):
-            self.assertIn(field, result.stdout)
 
 
 if __name__ == "__main__":

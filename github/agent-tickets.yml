@@ -41,11 +41,19 @@ jobs:
           def gh(method, path, body=None):
               cmd = ["gh", "api", "-X", method, "-H", "Accept: application/vnd.github+json", f"repos/{REPO}{path}"]
               data = None if body is None else json.dumps(body)
-              p = subprocess.run(cmd + ([] if body is None else ["--input", "-"]), input=data, capture_output=True, text=True)
-              if p.returncode != 0:
-                  return None
+              with subprocess.Popen(cmd + ([] if body is None else ["--input", "-"]), stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                  if data:
+                      proc.stdin.write(data.encode())
+                  proc.stdin.close()
+                  out = proc.stdout.read(8388609)
+                  if len(out) > 8388608:
+                      proc.kill()
+                      return None
+                  if proc.wait() != 0:
+                      return None
               try:
-                  return json.loads(p.stdout) if p.stdout.strip() else {}
+                  return json.loads(out) if out.strip() else {}
               except ValueError:
                   return None
 
@@ -64,10 +72,11 @@ jobs:
               raw = i.get("labels") if isinstance(i, dict) else None
               if not isinstance(raw, list) or any(not isinstance(l, dict) or not isinstance(l.get("name"), str) for l in raw):
                   return set()
-              return {l["name"] for l in raw}
+              return {l["name"].lower() for l in raw}
 
           def ok(i, n, want, deny):
               return (isinstance(i, dict) and i.get("number") == n and i.get("state") == "open"
+                      and i.get("repository_url") == f"https://api.github.com/repos/{REPO}"
                       and "pull_request" not in i and want in labels(i) and not labels(i) & deny)
 
           def writer(i):
@@ -79,7 +88,8 @@ jobs:
 
           def blocked(n):
               r = pages(f"/issues/{n}/dependencies/blocked_by")
-              return r is None or any(b.get("state") != "closed" for b in r)
+              return r is None or any(b.get("state") != "closed" or
+                                      b.get("repository_url") != f"https://api.github.com/repos/{REPO}" for b in r)
 
           def unlabel(n, label):
               assert label in (READY, CLAIMED)
@@ -88,8 +98,9 @@ jobs:
           def handover(n):
               if gh("POST", f"/issues/{n}/labels", {"labels": [HUMAN]}) is None:
                   sys.exit(f"#{n}: 담당자 인계 실패. agent-claimed를 확인합니다.")
-              gh("POST", f"/issues/{n}/comments", {"body": FAIL})
-              unlabel(n, CLAIMED)
+              noted = gh("POST", f"/issues/{n}/comments", {"body": FAIL})
+              if unlabel(n, CLAIMED) is None or noted is None:
+                  sys.exit(f"#{n}: 인계 댓글 또는 배정 라벨 정리에 실패했습니다.")
 
           def main():
               repo = gh("GET", "")
@@ -104,7 +115,7 @@ jobs:
               issues = pages(f"/issues?state=open&labels={READY}&sort=created&direction=asc")
               if issues is None:
                   sys.exit("티켓 목록을 확인하지 못했습니다.")
-              picked = 0
+              picked = errors = 0
               for i in issues:
                   if picked >= LIMIT:
                       break
@@ -122,6 +133,10 @@ jobs:
                       continue
                   picked += 1
                   if gh("POST", f"/issues/{n}/labels", {"labels": [CLAIMED]}) is None or unlabel(n, READY) is None:
+                      errors += 1
+                      fresh = gh("GET", f"/issues/{n}")
+                      if ok(fresh, n, CLAIMED, {HUMAN}):
+                          handover(n)
                       print(f"#{n}: 티켓 배정 실패, 전달하지 않음")
                       continue
                   claimed = gh("GET", f"/issues/{n}")
@@ -130,8 +145,13 @@ jobs:
                           and gh("POST", f"/actions/workflows/{WORKER}/dispatches",
                                  {"ref": branch, "inputs": {"ticket": str(n)}}) is not None)
                   if not sent:
-                      handover(n)
-                  print(f"#{n}: " + ("워커에 전달함" if sent else "전달 실패, ready-for-human으로 넘김"))
+                      errors += 1
+                      if ok(claimed, n, CLAIMED, {HUMAN}):
+                          handover(n)
+                  print(f"#{n}: " + ("워커에 전달함" if sent else "전달 실패, 인계 상태 확인 필요"))
+
+              if errors:
+                  sys.exit(f"배정 또는 전달에 실패한 티켓이 {errors}개입니다.")
 
           if __name__ == "__main__":
               main()

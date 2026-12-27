@@ -915,7 +915,10 @@ MANAGED = {
     ".claude/agents/poteto-agent.md": {"sha256": "369065b46c217a5898cb1a400652c3399449252f4d5dbf8937eb8d4922d3cf6b"},
 }
 WORKFLOWS = {
+    ".github/workflows/agent-tickets.yml": "61374ce620f5bd0fd5d37b7ee3d97105228854d124cce853d3adbe1f64f50b7f",
+    ".github/workflows/agent-worker.yml": "15d1fbc299d4833a0f6e106f3f8002eaee14dc0be2faaca1a104bd9f2de54e21",
     ".github/workflows/ci.yml": "e452e3d01cea2e3aa0d1b43c2230fabb4ec994c8ed5181ae79dff6bf0b3b2078",
+    ".github/workflows/close-linked.yml": "b1faf6e58d9eb65b9d987f7628ec7156d57cd5699461a4c3e8ccede817f87d30",
     ".github/workflows/enqueue.yml": "12537e07f3b6aa0266a957637c984151514ac406542716d385f278df2cfff4c9",
     ".github/workflows/main-ci-alert.yml": "9dc7c386a5a45e1a37a7d2f308baff55e01c77f0ee00e21614df7caacb736602",
     ".github/workflows/merge-queue-dequeued.yml": "d4319d4babe39df8934d74b5efc968755b60209b0cbddd84ef5988eb69593adc",
@@ -3412,7 +3415,7 @@ def security_problem(snap, fields, body, same):
             + ". POLICY §5의 재리뷰 예외이면 `review-report <PR> --exception <SHA>=<까닭>`으로 쓰고, 아니면 보안 리뷰를 다시 한다") if missing else None
 
 
-ISSUE_STATUS_LABELS = ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix")
+ISSUE_STATUS_LABELS = ("agent-claimed", "needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix")
 
 
 def _positive_int(value):
@@ -3502,7 +3505,7 @@ def cmd_issue_view(args):
         return fail("이슈 응답이 올바르지 않다")
     if any(not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in labels):
         return fail("상태 라벨을 확인하지 못했다")
-    names = {label["name"] for label in labels}
+    names = {label["name"].lower() for label in labels}
     blocked_by = set()
     for blocker in blockers:
         if (not isinstance(blocker, dict) or not _positive_int(blocker.get("number"))
@@ -3541,7 +3544,7 @@ def cmd_deny_check(args):
         return 0
     try:
         deny = read_user_deny()
-    except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):  # never echo file contents or raw errors
+    except (OSError, ValueError, TypeError, RecursionError):  # never echo file contents or raw errors
         print("~/.claude/settings.json을 읽을 수 없거나 형식이 올바르지 않다", file=sys.stderr)
         return 2
     missing = len(set(CORE_DENY) - set(deny))

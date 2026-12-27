@@ -37,7 +37,13 @@ jobs:
 
           def gh(*args):
               cmd = ["gh", "api"] + list(args)
-              out = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60).stdout
+              with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                  out = proc.stdout.read(8388609)
+                  if len(out) > 8388608:
+                      proc.kill()
+                      raise ValueError("oversized response")
+                  if proc.wait():
+                      raise OSError("GitHub request failed")
               return json.loads(out)
 
           def labels_ok(names):
@@ -64,9 +70,11 @@ jobs:
           def close(repo, i):
               path = "repos/%s/issues/%d" % (repo, i["number"])
               cur = gh(path)  # 경쟁 조건 완화: 닫기 직전에 상태/라벨/갱신 시각을 재확인
-              if (cur["state"] != "open" or "pull_request" in cur or cur["updated_at"] != i["updatedAt"]
+              if (cur.get("repository_url") != f"https://api.github.com/repos/{repo}" or cur.get("number") != i["number"]
+                      or cur["state"] != "open" or "pull_request" in cur or cur["updated_at"] != i["updatedAt"]
                       or not labels_ok(l["name"] for l in cur["labels"])):
                   return False
+              print("연결 확인, 종료 요청: #%d" % i["number"])
               gh(path, "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
               return True
 
