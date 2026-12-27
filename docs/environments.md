@@ -33,7 +33,9 @@
 | Grok Bot 클라우드 | ? | 계정 스킬 라이브러리, 저장소 폴더 ? | 저장소 설정 없음(앱 설정의 규칙) | GitHub 연결 앱, push·PR ?(코딩은 Grok Build 클라우드에 넘김) | Vault·secret 카드, 모델에 안 보임 |
 | Antigravity 로컬(앱·CLI·IDE) | `AGENTS.md`, `GEMINI.md`, `.agents/rules/`. 찾은 규칙은 모두 합친다(누적) | `.agents/skills/` | `.agents/hooks.json`, deny는 전역 설정만 | 로컬 | 내 기기. 터미널 샌드박스를 켜면 `~/.ssh`·`.env`를 막는다 |
 | Gemini CLI 로컬(무료·개인 요금제는 2026-06-18에 Antigravity CLI로 대체) | `GEMINI.md`(`context.fileName`으로 `AGENTS.md`) | `.gemini/`·`.agents/`의 `skills/` | `.gemini/settings.json`·훅(신뢰 폴더) | ? | `.env`는 신뢰 폴더만 |
-| Antigravity 클라우드(Remote Agents) | ? | 내 기기 스킬은 안 감, 저장소 ? | permissions는 원격 설정 | OAuth로 clone, push·PR ? | OAuth 토큰만 |
+| Antigravity 클라우드(Remote Agents) | 연결한 저장소의 `AGENTS.md`·`GEMINI.md` | `.agents/skills` | 원격 권한 설정, 저장소 훅 ? | 개인 계정에서 OAuth로 clone, Review Changes에서 push, GitHub 플러그인으로 PR 생성 | 프로젝트별 네트워크 비밀값·환경 변수 |
+
+[Remote Agents](https://antigravity.google/docs/remote-agents/)(2026-12-28 확인)는 연결한 저장소의 지침을 자동으로 읽는다. 저장소 연결과 플러그인 연결은 별개다. 웹·앱 화면에서 push할 수 있어도 무인 실행이 같은 권한을 가졌다고 보지 않는다. 원격 대화는 `agy --remote-agent --project="<프로젝트>"`로 시작하고 `agy --remote-agent --conversation=<대화 ID>`로 다시 연다. 내 기기의 대화를 원격에서 이어 여는 명령은 아니다.
 
 클라우드 다중은 도구마다 모양이 다르다. Claude는 Projects, Grok Build는 Projects와 클라우드 하위 에이전트, Codex는 한 작업 안의 하위 에이전트, Grok Bot은 주 Bot이 다른 Bot을 조율, Antigravity는 remote project의 대화 목록이다.
 
@@ -46,10 +48,10 @@
 
 ### v2에 주는 뜻
 
-- 지침의 원본은 `AGENTS.md` 하나로 두는 것이 맞다. 표에서 확인된 도구는 모두 읽거나 읽게 설정할 수 있고, Gemini CLI만 `context.fileName` 설정이 필요하다. `?`인 곳(Grok Bot, Antigravity 클라우드)은 저장소 지침이 적용된다고 보지 않고 로컬에서 한다. `AGENTS.md`가 커져 합친 크기가 32 KiB에 닿으면 Codex는 뒤 파일을 더 붙이지 않으므로 지침 파일은 짧게 둔다.
+- 지침의 원본은 `AGENTS.md` 하나로 두는 것이 맞다. 표에서 확인된 도구는 모두 읽거나 읽게 설정할 수 있고, Gemini CLI만 `context.fileName` 설정이 필요하다. `?`인 곳(Grok Bot)은 저장소 지침이 적용된다고 보지 않고 로컬에서 한다. `AGENTS.md`가 커져 합친 크기가 32 KiB에 닿으면 Codex는 뒤 파일을 더 붙이지 않으므로 지침 파일은 짧게 둔다.
 - 스킬 사본은 `.claude/skills/`에 있고 `.agents/skills`가 그 symlink다([skills.md](skills.md) 「스킬 사본」). Codex 클라우드, Antigravity, Gemini CLI가 이 링크를 따라 읽는지는 확인하지 않았다.
 - 저장소 deny·훅은 도구마다 형식이 다르고, 코어는 `.claude/settings.json`만 둔다. 로컬에서 이 파일의 deny와 훅을 모두 적용한다고 문서에 있는 것은 Claude Code와 Grok Build TUI(신뢰한 프로젝트만)다. Grok Build 앱은 이 파일의 훅을 읽는다고 문서에 있지만 이 파일의 deny를 적용한다는 말은 찾지 못했다. Grok Build TUI는 규칙의 `~/`를 홈 폴더로 풀지 않고 글자 그대로 비교한다고 문서에 있다. 그래서 코어는 `Read(~/.ssh/**)`·`Read(~/.aws/**)` 옆에 `Read(**/.ssh/**)`·`Read(**/.aws/**)`를 함께 둔다. Claude Code는 프로젝트 설정의 `**/`를 작업 폴더 아래에서만 맞추므로([Permissions](https://code.claude.com/docs/en/permissions), 2026-12-26 확인) `~/` 꼴도 남긴다. Grok Build TUI를 쓰는 프로젝트가 홈 폴더의 다른 위치를 막을 때도 두 꼴을 함께 적는다. 코어 deny와 훅이 Grok Build에서 도는지는 돌려 보지 않았다. 클라우드는 대부분 적용하지 않거나 문서가 없다. 어느 위치에서나 적용되는 것은 서버(브랜치 보호, 필수 CI, 머지 큐)와 `enqueue` 자신의 검사다. 그래서 check는 CI가 반드시 다시 돌린다.
-- 클라우드에서 브랜치 push와 PR이 된다고 확인된 것은 Claude, Codex, Grok Build다. Grok Bot과 Antigravity 클라우드는 문서가 없으니 로컬에서 한다. Claude 클라우드에서는 GraphQL을 쓰는 `gh pr`·`gh issue`가 실패하고, 다른 도구는 문서가 없다. 그래서 Issue를 만들고 고치는 스펙·티켓 단계는 내 기기에서 한다. 리뷰와 병합은 아래 「클라우드에서 이어 가기」를 본다.
+- 클라우드에서 브랜치 push와 PR이 된다고 확인된 것은 Claude, Codex, Grok Build다. Antigravity는 위 표의 연결과 해당 실행의 권한을 확인한다. Grok Bot은 로컬에서 한다. Claude 클라우드에서는 GraphQL을 쓰는 `gh pr`·`gh issue`가 실패하고, 다른 도구는 문서가 없다. 그래서 Issue를 만들고 고치는 스펙·티켓 단계는 내 기기에서 한다. 리뷰와 병합은 아래 「클라우드에서 이어 가기」를 본다.
 - 브랜치 보호·ruleset·필수 check를 읽을 때는 `gh api .../protection`을 쓰지 않는다(코어 deny가 막는다). 저장소 설정은 소유자 계정으로 `python3 -I .baseline/baseline.py github plan`을 읽는다. 이 명령은 지금 값을 다 출력하지 않고 기준값(공통값과 `.github/repository-settings.json`)과 다른 곳만 `github: 차이: <경로>: <지금 값> -> <기준값>`으로 출력한다. `차이 없음`이면 보호·ruleset·필수 check(`protection.required_status_checks.checks`)가 기준값과 같다. 그러니 필수 check 이름은 기준값에서 읽는다. 선언한 예외(`exceptions`)는 보지 않는다. `.github/repository-settings.json`이 없으면 실패한다. 허용 훅의 목록에 없어 권한 확인을 거친다. PR 하나에서는 `review-status <PR>`가 보호와 `rules/branches`에서 필수 CI를 읽고, 결과가 없거나 통과하지 않은 것만 `필수 CI <이름>: <상태>`로 출력한다(통과한 이름은 출력하지 않는다).
 - 태그 push는 Claude 클라우드가 거부하고 다른 도구는 문서가 없다. 그래서 repo-baseline의 태그는 도구가 내지 않는다. 릴리스 PR이 `main`에 병합되면 `.github/workflows/release-tag.yml`이 `baseline.py`의 `VERSION`으로 주석 태그 `v<판>`을 낸다(그 commit에 릴리스 노트 `docs/releases/v<판>.md`가 없으면 내지 않고 실패한다).
 - 비밀값이 필요한 일은 내 기기에서 한다. 자동 병합 PR은 Claude Code 클라우드에서도 `enqueue`가 workflow에 요청해 된다(지목 병합은 로컬만, POLICY §5). 클라우드에는 병합 권한이 없는 비밀값만 둔다(POLICY §7).
