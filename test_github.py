@@ -227,12 +227,16 @@ class UpgradeTemplateTests(unittest.TestCase):
         tags = ["v2.9.0", "v3.0.0-rc", "v2.10.0", "bad"]
         self.assertEqual(ns["select"](tags, "2.8.2"), "v2.10.0")
         self.assertEqual(ns["select"]([], "2.8.2"), "")
+        self.assertEqual(ns["select"](["v2.18.1000000000"], "2.18.0"), "v2.18.1000000000")
         with self.assertRaises(SystemExit):
             ns["select"](["v2.9.0"]*10001, "2.8.2")
         for current in ("2.10.0", "3.1.0"):
             self.assertEqual(ns["select"](tags, current), "")
         with self.assertRaises(SystemExit):
             ns["select"](tags, "2.9.0-beta")
+
+        with self.assertRaises(SystemExit):
+            ns["select"](["v2.9." + "1"*1020], "2.8.2")
 
     def test_push_guard_rejects_existing_branch(self):
         import textwrap
@@ -247,7 +251,7 @@ class UpgradeTemplateTests(unittest.TestCase):
         source = (ROOT / "github/auto-upgrade.yml").read_text()
         body = source[source.index("          body=$(printf"):source.index("          number=$(gh api")]
         result = subprocess.run(["bash", "-eu", "-c", textwrap.dedent(body) + 'echo "$body"'],
-                                env=dict(TAG="v2.1.1", GITHUB_SHA="a"*40, TREE="b"*40, WORKFLOWS="true"),
+                                env=dict(TAG="v2.1.1", GITHUB_SHA="a"*40, TREE="b"*40),
                                 text=True, capture_output=True, check=True)
         for field in ("완료 기준:", "깨지면 안 되는 것:", "실행 확인:", "확인하지 않은 것:", "## Merge Danger", "## Review"):
             self.assertIn(field, result.stdout)

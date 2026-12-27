@@ -29,7 +29,7 @@ jobs:
                 for index, name in enumerate(names):
                     if index >= 10000 or len(name) > 1024:
                         raise SystemExit("tag list limit exceeded")
-                    match = re.fullmatch(r"v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", name.strip())
+                    match = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", name.strip())
                     if match and tuple(map(int, match.groups())) > best:
                         best, tag = tuple(map(int, match.groups())), match[0]
                 return tag
@@ -73,7 +73,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {contents: read}
-    outputs: {pr: "${{ steps.pr.outputs.number }}", workflows: "${{ steps.tree.outputs.workflows }}"}
+    outputs: {pr: "${{ steps.pr.outputs.number }}"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {ref: "${{ github.sha }}", persist-credentials: false}
@@ -92,12 +92,11 @@ jobs:
           commit=$(git -c user.name="$login" -c user.email="$user_id+$login@users.noreply.github.com" commit-tree "$tree" -p "$GITHUB_SHA" -m "chore: upgrade repo-baseline to $TAG")
           if [ "$tree" != "$VALIDATED" ] || [ "$(git rev-parse "$commit^{tree}")" != "$VALIDATED" ]; then echo "::error::recomputed tree differs from the validated tree"; exit 1; fi
           [ "$tree" != "$(git rev-parse "$GITHUB_SHA^{tree}")" ] || { echo "::error::upgrade changed nothing"; exit 1; }
-          if git diff --cached --quiet --no-renames "$GITHUB_SHA" -- .github/workflows; then workflows=false; else
-            [[ $? == 1 ]] || exit 1
+          if ! git diff --cached --quiet --no-renames "$GITHUB_SHA" -- .github/workflows; then
             echo "::error::workflow 변경이 있어 게시하지 않습니다. 소유자가 검토할 별도 PR로 진행합니다."
             exit 1
           fi
-          { echo "commit=$commit"; echo "workflows=$workflows"; } >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - id: app  # minted only after both trees matched above
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -113,7 +112,6 @@ jobs:
           TAG: ${{ needs.select.outputs.tag }}
           COMMIT: ${{ steps.tree.outputs.commit }}
           TREE: ${{ needs.validate.outputs.tree }}
-          WORKFLOWS: ${{ steps.tree.outputs.workflows }}
           BASE: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -135,13 +133,13 @@ jobs:
           body=$(printf '%s\n' "## Summary" "" "repo-baseline을 $TAG로 올린다." \
             "완료 기준: 설치한 파일이 $TAG의 관리 기준과 일치한다." "깨지면 안 되는 것: 기존 서비스 동작과 병합 절차를 유지한다." "" \
             "## Evidence" "" "실행 확인: $GITHUB_SHA 에서 upgrade, check, run test가 통과했다. 게시할 트리 $TREE 와 검증한 트리가 일치한다." \
-            "확인하지 않은 것: 실제 운영 환경의 동작." "" "## Merge Danger" "" "영향 범위: 관리 파일과 블록. workflow 변경 여부는 $WORKFLOWS." \
+            "확인하지 않은 것: 실제 운영 환경의 동작." "" "## Merge Danger" "" "영향 범위: 관리 파일과 블록. workflow 변경은 없다." \
             "revert로 돌아오지 않는 것: 병합 뒤 이미 실행된 workflow의 결과." "" "## Review")
           number=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="chore: upgrade repo-baseline to $TAG" -f head="$branch" -f base="$BASE" -f body="$body" --jq .number)
           echo "number=$number" >> "$GITHUB_OUTPUT"
   dispatch:  # GITHUB_TOKEN on purpose: agent-worker requires the github-actions[bot] actor; the worker decides on enqueue
     needs: write
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.write.outputs.pr != '' && needs.write.outputs.workflows == 'false' && vars.AGENT_WORKER_ENABLED == 'true'
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.write.outputs.pr != '' && vars.AGENT_WORKER_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {actions: write}
@@ -150,6 +148,6 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$PR" =~ ^[1-9][0-9]*$ ]]
-          workers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows" --jq '.workflows[] | select(.path==".github/workflows/agent-worker.yml") | .state')
-          [[ "$workers" == active ]] || { echo "작업자가 없어 리뷰를 넘기지 않습니다."; exit 0; }
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/agent-worker.yml" --jq .state)
+          [[ "$state" == active ]] || { echo "::error::작업자가 활성 상태가 아닙니다."; exit 1; }
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/agent-worker.yml/dispatches" -f ref="$REF" -f "inputs[upgrade_pr]=$PR"
