@@ -1,0 +1,1 @@
+- repo-baseline 자신의 `AGENTS.md`에서 릴리스 간격 7일을 시각이 아니라 날짜(Asia/Seoul)로 센다. 소비 레포에서 옮길 일은 없다.
