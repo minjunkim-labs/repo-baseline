@@ -3,6 +3,7 @@
 v2 저장소에서 단계마다 쓰는 스킬과 계획 관리다. 규칙은 [POLICY.md](POLICY.md)가 정한다. 나머지는 아래 두 문서에 있다.
 
 - [docs/skills.md](docs/skills.md): 「스킬 사본」, 「갱신하는 법」
+- [클라우드에서 티켓을 이어 가기](prompts/cloud-resume.md): 예약 실행과 중단 뒤 같은 플랫폼에서 작업을 찾는 요청문
 - [docs/environments.md](docs/environments.md): 「실행 위치마다 적용되는 것」, 「v2에 주는 뜻」, 「무엇을 어느 층에 두는가」, 「클라우드 환경 설정」, 「Projects 스레드의 deny」, 「샌드박스 예시」
 
 ## 단계별 스킬
