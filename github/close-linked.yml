@@ -1,0 +1,105 @@
+# 병합된 PR이 열어 둔 연결 이슈를 닫는 선택형(opt-in) 템플릿 (공개 저장소 전용) — github/close-linked.yml
+# 사용법: 저장소 변수 BASELINE_QUEUE_LOGIN 에 병합 주체 로그인(예: github-merge-queue[bot])을 설정해야만 동작합니다.
+# 체크아웃 없음, 신뢰할 수 없는 값의 인라인 보간 없음, 재실행(run attempt > 1) 시 동작하지 않습니다.
+# 조금이라도 의심스러우면 닫지 않습니다. 병합 이후 갱신된 이슈(자동 참조 이벤트 포함)도 닫지 않습니다.
+name: close-linked
+on:
+  pull_request_target:
+    types: [closed]
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+concurrency:
+  group: close-linked-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  close:
+    if: >-
+      github.event.pull_request.merged == true && github.run_attempt == 1 &&
+      vars.BASELINE_QUEUE_LOGIN != '' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 연결된 이슈 닫기
+        shell: python3 {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_QUEUE_LOGIN: ${{ vars.BASELINE_QUEUE_LOGIN }}
+        run: |
+          import json, os, re, subprocess
+
+          BAD = {"ready-for-human", "needs-info", "needs-triage", "wontfix", "duplicate", "invalid", "question", "blocked", "on-hold"}
+          Q = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
+          merged mergedAt lastEditedAt closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{
+          __typename number state stateReason updatedAt repository{nameWithOwner isPrivate}
+          labels(first:100){pageInfo{hasNextPage} nodes{name}}}}}}}"""
+
+          def gh(*args):
+              cmd = ["gh", "api"] + list(args)
+              out = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60).stdout
+              return json.loads(out)
+
+          def labels_ok(names):
+              names = {str(n).lower() for n in names}
+              return bool({"ready-for-agent", "agent-claimed"} & names) and not names & BAD
+
+          def gate(ev, env):  # 이벤트 기반 사전 조건: 동일 저장소, 기본 브랜치, 지정된 병합 주체, 첫 실행
+              pr, repo, queue = ev["pull_request"], ev["repository"], env.get("BASELINE_QUEUE_LOGIN", "")
+              return bool(
+                  env.get("GITHUB_RUN_ATTEMPT") == "1" and ev.get("action") == "closed" and pr.get("merged") is True
+                  and repo.get("private") is False and repo["full_name"] == env.get("GITHUB_REPOSITORY")
+                  and (pr["head"].get("repo") or {}).get("full_name") == repo["full_name"]
+                  and pr["base"]["ref"] == repo["default_branch"]
+                  and queue and (pr.get("merged_by") or {}).get("login") == queue
+                  and re.fullmatch(r"[A-Za-z0-9-]{1,39}", pr["user"]["login"]))
+
+          def eligible(i, repo, merged_at):  # 동일 공개 저장소의 열린 이슈, 재오픈/병합 후 갱신 없음, 라벨 충족
+              return bool(
+                  i.get("__typename") == "Issue" and i["state"] == "OPEN" and i["stateReason"] is None
+                  and i["repository"]["nameWithOwner"] == repo and i["repository"]["isPrivate"] is False
+                  and i["labels"]["pageInfo"]["hasNextPage"] is False and i["updatedAt"] <= merged_at
+                  and labels_ok(n["name"] for n in i["labels"]["nodes"]))
+
+          def close(repo, i):
+              path = "repos/%s/issues/%d" % (repo, i["number"])
+              cur = gh(path)  # 경쟁 조건 완화: 닫기 직전에 상태/라벨/갱신 시각을 재확인
+              if (cur["state"] != "open" or "pull_request" in cur or cur["updated_at"] != i["updatedAt"]
+                      or not labels_ok(l["name"] for l in cur["labels"])):
+                  return False
+              gh(path, "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
+              return True
+
+          def main():
+              env = os.environ
+              with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+                  ev = json.load(f)
+              if not gate(ev, env):
+                  return print("건너뜀: 사전 조건 불충족")
+              repo, pr = env["GITHUB_REPOSITORY"], ev["pull_request"]
+              perm = gh("repos/%s/collaborators/%s/permission" % (repo, pr["user"]["login"]))
+              if perm.get("permission") not in ("admin", "write"):
+                  return print("건너뜀: 작성자에게 쓰기 권한 없음")
+              owner, name = repo.split("/")
+              d = gh("graphql", "-f", "query=" + Q, "-f", "o=" + owner, "-f", "r=" + name, "-F", "n=%d" % pr["number"])
+              d = d["data"]["repository"]["pullRequest"]
+              if d["merged"] is not True or not d["mergedAt"] or (d["lastEditedAt"] or "") > d["mergedAt"]:
+                  return print("건너뜀: 병합 상태 불일치 또는 병합 후 PR 수정됨")
+              refs = d["closingIssuesReferences"]
+              if refs["pageInfo"]["hasNextPage"]:
+                  return print("건너뜀: 연결 이슈가 너무 많음")
+              for i in filter(None, refs["nodes"]):
+                  done = eligible(i, repo, d["mergedAt"]) and close(repo, i)
+                  if done:
+                      print("닫음: #%d" % i["number"])
+
+          def run():
+              try:
+                  main()
+              except Exception as e:  # 민감 정보 노출 방지: 예외 유형만 출력
+                  print("실패: %s (세부 정보 생략)" % type(e).__name__)
+                  return 1
+              return 0
+
+          if __name__ == "__main__":
+              raise SystemExit(run())

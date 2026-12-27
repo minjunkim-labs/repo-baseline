@@ -13,7 +13,7 @@
 
 ## 명령
 
-소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`review-*`·`unlabel`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. 태그와 PR을 읽는 방식은 [docs/start.md](docs/start.md) 첫 문단에 있다.
+소비 레포에서는 고정한 사본 `.baseline/baseline.py`로 부른다: `python3 -I .baseline/baseline.py <명령>`. `init`·`migrate`는 아직 사본이 없으므로 repo-baseline 클론의 `baseline.py`로 부른다. `upgrade`·`issue-view`·`review-*`·`unlabel`·`enqueue`·`github`은 GitHub을 `gh`로 부르므로 로그인된 `gh`도 있어야 한다. 태그와 PR을 읽는 방식은 [docs/start.md](docs/start.md) 첫 문단에 있다.
 
 | 명령 | 하는 일 |
 | --- | --- |
@@ -26,6 +26,9 @@
 | `doctor` | 이 기기가 기준과 다른 곳(도구 판, WSL, 같은 이름 개인 스킬, `autoMode.environment`, `.mise.toml` 신뢰 등)과 고치는 명령을 출력한다 |
 | `review-preflight <PR>` | GitHub REST와 `git`으로 PR의 등급(자동 병합·소유자 병합)과 이유, 필요한 리뷰, diff 명령을 출력한다 |
 | `review-report <PR> --file <파일>` | 스레드 판정에 답하고 해결한 뒤 PR 본문의 Review 칸을 쓴다. 규칙은 POLICY §3에, 옵션과 도구별 주의점(Codex의 하위 에이전트 이름 등)은 아래 [review-report](#review-report)에 있다 |
+| `issue-view <번호>` | GitHub REST로 같은 저장소의 Issue 번호, 상태, 상태 라벨, 열린 차단 Issue 번호만 JSON으로 출력한다. 다른 저장소의 차단 관계나 읽기 실패는 종료 코드 2다. 제목·본문과 계획 필드는 출력하지 않는다 |
+| `deny-check [--print-core]` | 사용자 설정을 바꾸지 않고 `~/.claude/settings.json`의 `permissions.deny`에서 빠진 코어 규칙 수를 본다. 모두 있으면 0, 누락은 1, 읽기·형식 오류는 2다. `--print-core`는 사용자 파일을 읽지 않고 이 판의 필수 규칙만 JSON으로 출력한다. 실제로 차단되는지는 별도로 확인한다 |
+| `review-status --all` | 열린 PR을 draft까지 번호별로 한 번씩 조회한다. 아래 단건 판정을 그대로 쓴다. 단건 종료 코드 중 가장 큰 값을 돌려준다(열린 PR이 없으면 0, 조회 오류는 2). PR 수에 비례해 API 호출이 늘어난다 |
 | `review-status <PR>` | 읽기만 한다. 필수 CI, 열린 리뷰 스레드(첫 댓글 id, 경로·줄, 댓글 주소), Review 칸을 보여 주고 "병합 준비: 예/아니요/소유자 판단 대기"와 큐에 넣는 사람을 낸다. 작성자나 커밋 작성자의 계정을 `enqueue`가 받지 않거나 쓰기 권한을 조회하지 못하면 큐에 넣는 사람은 소유자다(클라우드는 권한을 조회하지 못하므로 확인하지 못했다고만 알리고 workflow가 판정한다). 글이 있는 봇 리뷰는 수와 주소만 알린다. 예가 아니면 종료 코드 1이다. `enqueue`와 같은 판정에 더해 닫힌·병합된·draft PR도 막는다. 클라우드는 스레드를 프록시의 `ccr/` 경로로 읽는다 |
 | `enqueue <PR> <리뷰한 head>` | 저장소 루트에서 `cd`·`&&` 없이 이 한 명령만 부른다(앞뒤에 붙이면 허용 훅이 맞지 않는다). 자동 병합 PR을 다시 확인하고(POLICY §5) 머지 큐에 넣는다. 소유자 병합 PR은 넣지 않는다. 지목 병합을 켠 저장소에서 소유자가 번호로 지시한 PR만 끝에 `--owner-instructed`를 붙여 넣는다(로컬만, POLICY §5). 클라우드에서는 GraphQL이 막혀 [github/enqueue.yml](github/enqueue.yml) workflow에 `/enqueue` 댓글로 요청하고 그 답을 기다린다 |
 | `unlabel <번호> <라벨>` | Issue·PR에서 라벨 하나를 뗀다. REST `DELETE repos/<저장소>/issues/<번호>/labels/<라벨>` 한 번만 부르고 저장소 라벨은 지우지 않는다. 붙어 있지 않으면 알리고 0으로 끝낸다. deny가 `gh api -X DELETE`를 막고 클라우드는 GraphQL(`gh issue edit --remove-label`)도 막아서, 라벨을 뗄 허용된 길은 이 명령이다 |

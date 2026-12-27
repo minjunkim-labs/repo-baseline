@@ -1,0 +1,137 @@
+# Opt-in weekly repo-baseline upgrade PR. Set vars.UPGRADE_APP_CLIENT_ID and secrets.UPGRADE_APP_PRIVATE_KEY
+# (App: contents, pull requests, workflows write). It never merges and never bypasses review.
+name: baseline auto-upgrade
+on:
+  schedule: [{cron: "23 3 * * 1"}]
+  workflow_dispatch:
+permissions: {}
+concurrency: {group: baseline-auto-upgrade, cancel-in-progress: false}
+jobs:
+  select:  # runs no repository code
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.UPGRADE_APP_CLIENT_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {contents: read, pull-requests: read}
+    outputs: {tag: "${{ steps.select.outputs.tag }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECT: |
+            import json, re, sys
+            def select(names, installed):
+                cur = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", str(installed))
+                if not cur:
+                    raise SystemExit("installed baseline version is not X.Y.Z")
+                found = {tuple(map(int, m.groups())): m[0] for m in (re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", n.strip()) for n in names) if m}
+                best = max(found, default=())
+                return found[best] if best > tuple(map(int, cur.groups())) else ""  # never downgrade or reinstall
+            if __name__ == "__main__":
+                print(select(sys.stdin, json.load(open(".baseline/baseline.json", encoding="utf-8")).get("version")))
+        run: |
+          set -euo pipefail
+          tag=$(gh api --paginate "repos/minjunkim-labs/repo-baseline/tags?per_page=100" --jq '.[].name' | python3 -I -c "$SELECT")
+          [ -n "$tag" ] || { echo "already at the latest stable version"; exit 0; }
+          branch="baseline/upgrade-$tag"
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$branch" --jq "[.[] | select(.ref == \"refs/heads/$branch\")] | length")
+          prs=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$branch" --jq length)
+          if [ "$refs" != 0 ] || [ "$prs" != 0 ]; then echo "$branch or its PR already exists; skip"; exit 0; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  validate:  # read-only: the only job that runs upgraded code and tests; no write token exists here
+    needs: select
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.select.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {contents: read}
+    outputs: {tree: "${{ steps.upgrade.outputs.tree }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - id: upgrade
+        env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ needs.select.outputs.tag }}"}
+        run: |
+          set -euo pipefail
+          python3 -I .baseline/baseline.py upgrade "$TAG"
+          git add -A; tree=$(git write-tree)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - name: check and test
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -euo pipefail
+          python3 -I .baseline/baseline.py check
+          python3 -I .baseline/baseline.py run test
+  write:  # fresh checkout of the trusted default SHA; tag comes from select, validate supplies only a tree id to compare
+    needs: [select, validate]
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.validate.outputs.tree != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {contents: read}
+    outputs: {pr: "${{ steps.pr.outputs.number }}", workflows: "${{ steps.tree.outputs.workflows }}"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {ref: "${{ github.sha }}", persist-credentials: false}
+      - id: tree  # installed baseline.py recomputes the upgrade; nothing from the upgraded tree runs after this
+        env: {GH_TOKEN: "${{ github.token }}", TAG: "${{ needs.select.outputs.tag }}", UPGRADE_LOGIN: "${{ vars.UPGRADE_APP_LOGIN }}", VALIDATED: "${{ needs.validate.outputs.tree }}"}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$VALIDATED" =~ ^[0-9a-f]{40,64}$ ]]
+          python3 -I .baseline/baseline.py upgrade "$TAG"
+          git add -A; tree=$(git write-tree)
+          login="${UPGRADE_LOGIN:?UPGRADE_APP_LOGIN is required}"
+          [[ "$login" =~ ^[a-zA-Z0-9-]+\[bot\]$ ]]
+          user_id=$(gh api "users/$login" --jq .id)
+          [[ "$user_id" =~ ^[0-9]+$ ]]
+          commit=$(git -c user.name="$login" -c user.email="$user_id+$login@users.noreply.github.com" commit-tree "$tree" -p "$GITHUB_SHA" -m "chore: upgrade repo-baseline to $TAG")
+          if [ "$tree" != "$VALIDATED" ] || [ "$(git rev-parse "$commit^{tree}")" != "$VALIDATED" ]; then echo "::error::recomputed tree differs from the validated tree"; exit 1; fi
+          [ "$tree" != "$(git rev-parse "$GITHUB_SHA^{tree}")" ] || { echo "::error::upgrade changed nothing"; exit 1; }
+          if git diff --cached --quiet --no-renames "$GITHUB_SHA" -- .github/workflows; then workflows=false; else
+            [[ $? == 1 ]] || exit 1
+            workflows=true
+          fi
+          { echo "commit=$commit"; echo "workflows=$workflows"; } >> "$GITHUB_OUTPUT"
+      - id: app  # minted only after both trees matched above
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.UPGRADE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: ${{ steps.tree.outputs.workflows == 'true' && 'write' || '' }}
+      - id: pr
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ needs.select.outputs.tag }}
+          COMMIT: ${{ steps.tree.outputs.commit }}
+          TREE: ${{ needs.validate.outputs.tree }}
+          WORKFLOWS: ${{ steps.tree.outputs.workflows }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          branch="baseline/upgrade-$TAG"
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha) == "$GITHUB_SHA" ]]
+          [[ $(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$branch" --jq length) == 0 ]]
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \
+            git push origin "$COMMIT:refs/heads/$branch"
+          body=$(printf '%s\n' "## Summary" "" "repo-baseline을 $TAG로 올린다." \
+            "완료 기준: 설치한 파일이 $TAG의 관리 기준과 일치한다." "깨지면 안 되는 것: 기존 서비스 동작과 병합 절차를 유지한다." "" \
+            "## Evidence" "" "실행 확인: $GITHUB_SHA 에서 upgrade, check, run test가 통과했다. 게시할 트리 $TREE 와 검증한 트리가 일치한다." \
+            "확인하지 않은 것: 실제 운영 환경의 동작." "" "## Merge Danger" "" "영향 범위: 관리 파일과 블록. workflow 변경 여부는 $WORKFLOWS." \
+            "revert로 돌아오지 않는 것: 병합 뒤 이미 실행된 workflow의 결과." "" "## Review")
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="chore: upgrade repo-baseline to $TAG" -f head="$branch" -f base="$BASE" -f body="$body" --jq .number)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+  dispatch:  # GITHUB_TOKEN on purpose: agent-worker requires the github-actions[bot] actor; the worker decides on enqueue
+    needs: write
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.write.outputs.pr != '' && needs.write.outputs.workflows == 'false' && vars.AGENT_WORKER_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {actions: write}
+    steps:
+      - env: {GH_TOKEN: "${{ github.token }}", PR: "${{ needs.write.outputs.pr }}", REF: "${{ github.ref_name }}"}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/agent-worker.yml/dispatches" -f ref="$REF" -f "inputs[upgrade_pr]=$PR"

@@ -193,3 +193,28 @@ PR과 머지 큐는 macOS를 건너뛰므로 macOS에서만 나는 오류는 병
 | Settings → Authentication security | 2FA 필수. 켜기 전에 2FA가 없는 외부 협력자를 본다(조직에서 빠진다) |
 
 개인 계정 저장소는 `gh api --method POST repos/<개인>/<이름>/transfer -f new_owner=<조직>`으로 옮긴다(소유자만). 코어 deny가 에이전트 세션에서 이 명령을 막으므로 소유자가 자기 터미널에서 돌린다. 옮기면 시크릿 스캔, push 보호, CodeQL default setup이 꺼지므로 `github apply`로 다시 켠다.
+
+## 선택형 자동화
+
+아래 네 파일은 소비 저장소에 자동으로 복사하거나 갱신하지 않는다. 공개 시험 저장소에서 필요한 파일만 같은 이름으로 `.github/workflows/`에 복사한다. 변경은 소유자가 검토하고 병합한다. 끄려면 해당 변수를 비우고 진행 중인 실행도 확인한다. 변수와 비밀값은 같은 이름으로 구분해 등록한다. 앱 키는 비밀값에만 둔다.
+
+### 티켓에서 PR까지
+
+1. [agent-worker.yml](agent-worker.yml)을 설치하고 기본 브랜치에 `.github/agent/run`을 둔다. 이 파일은 소비 저장소가 선택한 클라우드 에이전트를 부르는 Bash 스크립트다. 첫 인자는 `ticket` 또는 `upgrade_pr`, 둘째는 번호다. 표준 입력으로 작업 지시를 받는다. 요청마다 새 격리 세션에서 실행한다. 완료하면 표준 출력 마지막 줄에 PR 번호만 쓰고 0으로 끝낸다. 실패는 0 이외의 값이다. 어댑터가 필요로 하는 인증 정보는 선택 사항인 비밀값 `AGENT_SERVICE_TOKEN`으로 전달한다. 세션에는 병합 권한을 주지 않는다.
+2. 어댑터가 코드 리뷰, 소유자 병합의 보안 리뷰와 Review 칸 작성까지 맡는다. 자동 병합 조건에 맞을 때만 기존 [enqueue.yml](enqueue.yml) 경로를 쓴다. 클라우드에서 확인할 수 없으면 로컬에서 이어 간다. 지목 병합은 하지 않는다.
+3. [agent-tickets.yml](agent-tickets.yml)을 설치하려면 `agent-claimed` 라벨도 만든다. 연동을 확인한 뒤 저장소 변수 `AGENT_WORKER_ENABLED`를 `true`로 둔다. 15분마다 또는 기본 브랜치에서 수동으로 실행하면, 쓰기 권한자가 작성한 `ready-for-agent` 중 차단되지 않은 티켓을 오래된 순으로 최대 두 개 고른다. 전달에는 번호만 쓴다. 다른 저장소나 기본 브랜치 밖에서 온 코드를 이 작업에서 실행하지 않는다.
+4. 전달 또는 구현 실패는 `ready-for-human`과 댓글을 확인한다. 중간에 취소됐거나 권한 오류가 나면 `agent-claimed`가 남을 수 있다. Actions 실행, 에이전트 세션과 열린 PR을 먼저 확인한다. 작업이 시작되지 않았거나 중단됐을 때만 해당 라벨과 충돌하는 상태를 정리하고 `ready-for-agent`를 다시 붙인다. 같은 티켓을 작업 중인 세션이 있으면 다시 보내지 않는다.
+
+### 소비 저장소의 판 올리기
+
+[auto-upgrade.yml](auto-upgrade.yml)은 매주 월요일 03:23 UTC 또는 기본 브랜치에서 수동으로 실행한다. 저장소 변수 `UPGRADE_APP_CLIENT_ID`와 `UPGRADE_APP_LOGIN`(앱 계정 이름, `[bot]` 포함), 비밀값 `UPGRADE_APP_PRIVATE_KEY`가 필요하다. 전용 GitHub App은 해당 저장소에만 설치한다. Contents와 Pull requests 쓰기, workflow를 바꾸는 판에는 Workflows 쓰기도 필요하다. 이 앱에는 큐 권한을 주지 않는다.
+
+가장 높은 정식 태그가 설치한 판보다 높을 때만 진행한다. 읽기 전용 작업에서 `upgrade`, `check`, `run test`를 실행한다. 프로젝트의 테스트에 필요한 도구와 의존성은 이 작업에 준비한다. 별도 작업에서 같은 기준 커밋으로 업그레이드를 다시 계산한다. Git 트리가 같을 때만 앱 토큰을 발급해 `baseline/upgrade-vX.Y.Z` 브랜치에 올리고 PR을 연다. 같은 브랜치나 PR이 있으면 건너뛴다. push 뒤 PR 열기가 실패하면 기존 브랜치에서 PR을 연다.
+
+workflow 변경은 사람에게 남긴다. 그 밖에는 에이전트 연동이 켜져 있으면 독립 리뷰를 요청한다. 판이 같다는 이유로 리뷰를 생략하지 않는다. 앱이나 커밋 계정의 쓰기 권한을 확인하지 못하는 등 `enqueue`가 거부하면 소유자가 확인한다. 릴리스 노트의 수동 작업과 기존 workflow 사본이 달라 반영되지 않은 파일도 PR에서 확인한다.
+
+### 병합 뒤 열린 Issue 닫기
+
+[close-linked.yml](close-linked.yml)은 [#345](https://github.com/minjunkim-labs/repo-baseline/pull/345)의 앱 병합 뒤 남은 Issue를 처리한다. 저장소 변수 `BASELINE_QUEUE_LOGIN`에는 시험 병합의 `merged_by.login`에서 확인한 큐 계정을 적는다. PR 본문을 파싱하지 않는다. 같은 공개 저장소의 기본 브랜치로 병합한 PR에서 GitHub가 연결한 열린 Issue만 본다. 쓰기 권한이 있는 PR 작성자와 라벨, 병합 이후 변경 여부를 확인한다. 연결이 불분명하거나 재개한 Issue, 다른 저장소, 상태 라벨이 충돌하는 경우는 사람이 확인한다. 이 workflow는 PR 코드를 내려받지 않는다. 재실행으로 이미 내린 판단을 바꾸지 않는다.
+
+[GitHub의 workflow 실행 조건](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)과 [pull_request_target 주의점](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)을 참고한다(2026-12-28 확인).

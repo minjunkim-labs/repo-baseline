@@ -3412,7 +3412,147 @@ def security_problem(snap, fields, body, same):
             + ". POLICY §5의 재리뷰 예외이면 `review-report <PR> --exception <SHA>=<까닭>`으로 쓰고, 아니면 보안 리뷰를 다시 한다") if missing else None
 
 
+ISSUE_STATUS_LABELS = ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "wontfix")
+
+
+def _positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def review_status_all(args):
+    """review-status for every open PR (drafts included) of the remote. Worst of 0, 1, 2."""
+    repo, _ = remote_repo(args.remote)
+    if not repo:
+        print("remote가 GitHub 저장소가 아니다", file=sys.stderr)  # the URL can hold a token: never print it
+        return 2
+    try:
+        items = pages(f"repos/{repo}/pulls?state=open")
+    except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):  # the raw error is untrusted: fixed message only
+        print("열린 PR 목록을 읽지 못했다", file=sys.stderr)
+        return 2
+    numbers, worst = {}, 0
+    for item in items:
+        number = item.get("number") if isinstance(item, dict) else None
+        if not _positive_int(number):
+            worst = 2
+        else:  # a page boundary can repeat a PR
+            numbers[number] = None
+    if worst:
+        print("PR 목록에 읽을 수 없는 항목이 있다", file=sys.stderr)
+    if not numbers and not worst:
+        print("열린 PR이 없다")
+        return 0
+    for number in numbers:
+        print(f"== PR #{number} ==")  # number only: title and body are untrusted text
+        one = argparse.Namespace(**vars(args))
+        one.pr, one.all = str(number), False
+        try:
+            code = single_review_status(one)
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):  # one PR failing must not hide the others
+            print(f"PR #{number}: 상태를 확인하지 못했다", file=sys.stderr)
+            code = 2
+        if code not in (0, 1, 2):
+            code = 2
+        worst = max(worst, int(code))
+    return worst
+
+
 def cmd_review_status(args):
+    """Read only: one PR (single_review_status) or, with --all, every open PR of the remote."""
+    pr, every = getattr(args, "pr", None), getattr(args, "all", False)
+    if every and pr is not None:
+        print("PR과 --all은 함께 쓸 수 없다", file=sys.stderr)
+        return 2
+    if every:
+        return review_status_all(args)
+    if not pr:
+        print("PR URL이나 번호, 또는 --all이 필요하다", file=sys.stderr)
+        return 2
+    return single_review_status(args)
+
+
+def cmd_issue_view(args):
+    """Read only: JSON with the issue number, state, allowlisted status labels and open blocker numbers.
+    Never prints free text (title, body, other labels). 2 when the answer cannot be trusted."""
+    def fail(message):
+        print(message, file=sys.stderr)
+        return 2
+
+    raw = str(getattr(args, "number", "") or "")
+    if not re.fullmatch(r"[1-9][0-9]{0,17}", raw):
+        return fail("이슈 번호는 양의 정수다")
+    number = int(raw)
+    repo, _ = remote_repo(getattr(args, "remote", "origin"))
+    if not repo:
+        return fail("remote가 GitHub 저장소가 아니다")
+    try:
+        issue = gh_api(f"repos/{repo}/issues/{number}")
+        blockers = pages(f"repos/{repo}/issues/{number}/dependencies/blocked_by")
+    except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):  # the raw error is untrusted: fixed message only
+        return fail("이슈를 읽지 못했다")
+    if not isinstance(issue, dict) or issue.get("number") != number or not _positive_int(issue.get("number")):
+        return fail("이슈 응답이 올바르지 않다")
+    if "pull_request" in issue:
+        return fail("이슈가 아니라 PR이다")
+    state, home, labels = issue.get("state"), issue.get("repository_url"), issue.get("labels")
+    # A transferred issue redirects to another (maybe private) repository: refuse it.
+    if not isinstance(home, str) or home.lower() != f"https://api.github.com/repos/{repo}".lower():
+        return fail("이슈가 이 저장소의 것이 아니다")
+    if state not in ("open", "closed") or not isinstance(labels, list):
+        return fail("이슈 응답이 올바르지 않다")
+    if any(not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in labels):
+        return fail("상태 라벨을 확인하지 못했다")
+    names = {label["name"] for label in labels}
+    blocked_by = set()
+    for blocker in blockers:
+        if (not isinstance(blocker, dict) or not _positive_int(blocker.get("number"))
+                or blocker.get("state") not in ("open", "closed")):
+            return fail("차단 관계 정보가 불완전해 준비 상태를 알 수 없다")
+        if blocker.get("repository_url") != home:  # exact match: a cross-repo blocker is not ours to report
+            return fail("다른 저장소의 차단 이슈가 있어 준비 상태를 알 수 없다")
+        if blocker["state"] == "open":
+            blocked_by.add(blocker["number"])
+    print(json.dumps({"number": number, "state": state,
+                      "labels": [name for name in ISSUE_STATUS_LABELS if name in names],
+                      "blocked_by": sorted(blocked_by)}, sort_keys=True))
+    return 0
+
+
+def read_user_deny():
+    """permissions.deny of ~/.claude/settings.json as a list of strings. Raises when it cannot be trusted.
+    Read only; refuses symlinks and anything that is not a regular file."""
+    data = json.loads(read_file(Path.home(), ".claude/settings.json").decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    permissions = data.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise ValueError("permissions")
+    deny = permissions.get("deny", [])
+    if not isinstance(deny, list) or not all(isinstance(rule, str) for rule in deny):
+        raise ValueError("deny")
+    return deny
+
+
+def cmd_deny_check(args):
+    """Compare the user's permissions.deny with CORE_DENY. Prints only the count of missing rules.
+    0 all present, 1 some missing, 2 unreadable or malformed. --print-core reads nothing."""
+    if args.print_core:
+        print(json.dumps(list(CORE_DENY), ensure_ascii=False, indent=2))
+        return 0
+    try:
+        deny = read_user_deny()
+    except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):  # never echo file contents or raw errors
+        print("~/.claude/settings.json을 읽을 수 없거나 형식이 올바르지 않다", file=sys.stderr)
+        return 2
+    missing = len(set(CORE_DENY) - set(deny))
+    if missing:
+        print(f"필수 deny 규칙 {missing}개가 빠졌다. `deny-check --print-core`로 필요한 규칙을 본다")
+        return 1
+    print("필수 deny 규칙이 모두 있다")
+    return 0
+
+
+def single_review_status(args):
     """Read only: what is left before the PR can be called ready to merge (POLICY §3). 0 when nothing is left."""
     try:
         repo, number = pr_target(args.pr, args.remote)
@@ -6168,8 +6308,14 @@ def main(argv=None):
     unlabel_parser.add_argument("label", help="뗄 라벨")
     unlabel_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
     status_parser = sub.add_parser("review-status", help="PR의 필수 CI, 열린 리뷰 스레드, Review 칸을 한 번에 보여 준다(읽기만 한다)")
-    status_parser.add_argument("pr", help="PR URL 또는 번호")
+    status_parser.add_argument("pr", nargs="?", help="PR URL 또는 번호")
     status_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
+    status_parser.add_argument("--all", action="store_true", help="열린 PR 전부(draft 포함)를 차례로 본다. PR 인자와 함께 쓸 수 없다")
+    issue_parser = sub.add_parser("issue-view", help="이슈의 번호, 상태, 상태 라벨, 열린 blocker 번호만 JSON으로 보여 준다(읽기만 한다)")
+    issue_parser.add_argument("number", help="이슈 번호")
+    issue_parser.add_argument("--remote", default="origin", help="저장소의 remote")
+    deny_parser = sub.add_parser("deny-check", help="~/.claude/settings.json의 permissions.deny에 필수 규칙이 다 있는지 본다(읽기만 한다)")
+    deny_parser.add_argument("--print-core", action="store_true", help="파일을 읽지 않고 필수 규칙만 JSON으로 출력한다")
     bump_parser = sub.add_parser("skills-bump", help="스킬 출처마다 7일 지난 새 판으로 사본을 바꾼다(repo-baseline 전용)")
     bump_parser.add_argument("--check", action="store_true", help="바꾸지 않고 새 판이 있는지만 본다(있으면 1)")
     sub.add_parser("doctor", help="로컬 기기와 기준이 다른 곳을 보고 고치는 명령을 출력한다")
@@ -6178,6 +6324,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     return {"init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade, "fix-settings": cmd_fix_settings,
             "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "unlabel": cmd_unlabel, "review-status": cmd_review_status,
+            "issue-view": cmd_issue_view, "deny-check": cmd_deny_check,
             "skills-bump": cmd_skills_bump, "doctor": cmd_doctor, "github": cmd_github}[args.command](args)
 
 

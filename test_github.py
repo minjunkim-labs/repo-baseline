@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import baseline as b
 
@@ -1840,6 +1840,146 @@ sys.exit(1 if broken else 0)  # "late error": the pages look whole, but gh faile
         self.assertEqual(self.summary.count("`"), 2)
         for text in ("<b>", "[", "z" * 101):
             self.assertNotIn(text, self.summary)
+
+
+class CloseLinkedTest(unittest.TestCase):
+    when = "2024-01-01T00:00:00Z"
+
+    def setUp(self):
+        self.ns = {"__name__": "wf"}
+        import textwrap
+        raw = (ROOT / "github/close-linked.yml").read_text()
+        exec(textwrap.dedent(raw.split("run: |\n", 1)[1]), self.ns)
+        self.env = {"GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": "o/r", "BASELINE_QUEUE_LOGIN": "q[bot]"}
+        pr = {"number": 7, "merged": True, "head": {"repo": {"full_name": "o/r"}}, "base": {"ref": "main"},
+              "merged_by": {"login": "q[bot]"}, "user": {"login": "alice"}}
+        self.ev = {"action": "closed", "pull_request": pr,
+                   "repository": {"private": False, "full_name": "o/r", "default_branch": "main"}}
+        self.issue = {"__typename": "Issue", "number": 3, "state": "OPEN", "stateReason": None, "updatedAt": self.when,
+                      "repository": {"nameWithOwner": "o/r", "isPrivate": False},
+                      "labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": "ready-for-agent"}]}}
+
+    def test_gate(self):
+        gate = self.ns["gate"]
+        self.assertTrue(gate(self.ev, self.env))
+        self.assertFalse(gate(self.ev, dict(self.env, GITHUB_RUN_ATTEMPT="2")))
+        self.assertFalse(gate(self.ev, dict(self.env, BASELINE_QUEUE_LOGIN="")))
+        self.ev["pull_request"]["head"]["repo"] = None
+        self.assertFalse(gate(self.ev, self.env))
+
+    def test_skip_false_positives(self):
+        eligible = self.ns["eligible"]
+        self.assertTrue(eligible(self.issue, "o/r", "2024-01-02T00:00:00Z"))
+        self.assertFalse(eligible(self.issue, "o/r", "2023-12-31T00:00:00Z"))  # 병합 후 갱신됨
+        self.assertFalse(eligible(self.issue, "x/y", "2024-01-02T00:00:00Z"))
+        self.issue["labels"]["nodes"].append({"name": "WontFix"})
+        self.assertFalse(eligible(self.issue, "o/r", "2024-01-02T00:00:00Z"))
+
+    def test_close(self):
+        cur = {"state": "open", "updated_at": self.when, "labels": [{"name": "Ready-For-Agent"}]}
+        gh = self.ns["gh"] = Mock(return_value=cur)
+        self.assertTrue(self.ns["close"]("o/r", self.issue))
+        gh.assert_called_with("repos/o/r/issues/3", "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
+        gh.reset_mock()
+        cur["updated_at"] = "2024-01-03T00:00:00Z"
+        self.assertFalse(self.ns["close"]("o/r", self.issue))
+        gh.assert_called_once_with("repos/o/r/issues/3")
+
+    def test_redaction(self):
+        err = subprocess.CalledProcessError(1, ["gh", "api"], stderr="ghs_secret")
+        self.ns["gh"] = Mock(side_effect=err)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "event.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.ev, f)
+            buf = io.StringIO()
+            with patch.dict(os.environ, dict(self.env, GITHUB_EVENT_PATH=path)), redirect_stdout(buf):
+                self.assertEqual(self.ns["run"](), 1)
+        self.assertIn("CalledProcessError", buf.getvalue())
+        self.assertNotIn("ghs_secret", buf.getvalue())
+
+class TicketDispatchTests(unittest.TestCase):
+    def setUp(self):
+        import textwrap
+        source = (ROOT / "github/agent-tickets.yml").read_text().split("run: |\n", 1)[1]
+        self.ns = {"__name__": "workflow"}
+        exec(textwrap.dedent(source), self.ns)
+        self.ns["gh"] = self.api
+        self.labels = {n: {"ready-for-agent"} for n in range(1, 5)}
+        self.blockers = []
+        self.sent = []
+        self.fail = False
+
+    def api(self, method, path, body=None):
+        if not path:
+            return dict(private=False, visibility="public", default_branch="main")
+        if path == "/actions/workflows/agent-worker.yml":
+            return dict(state="active")
+        if path.startswith("/issues?"):
+            return [dict(number=n, labels=[]) for n in self.labels]
+        if path.startswith("/collaborators/"):
+            return dict(permission="write")
+        if path.endswith("/dispatches"):
+            self.sent.append(body)
+            return None if self.fail else {}
+        n = int(path.split("/")[2])
+        if "dependencies" in path:
+            return self.blockers
+        if method == "GET":
+            return dict(state="open", number=n, labels=[dict(name=s) for s in self.labels[n]],
+                        user=dict(login="dev"), title="untrusted", body="untrusted")
+        if method == "DELETE":
+            self.labels[n].remove(path.split("/")[-1])
+        elif path.endswith("/labels"):
+            self.labels[n].update(body["labels"])
+        else:
+            self.assertTrue(path.endswith("/comments"))
+        return {}
+
+    def dispatch(self):
+        with patch.dict(os.environ, GITHUB_REF_TYPE="branch", GITHUB_REF_NAME="main"), redirect_stdout(io.StringIO()):
+            self.ns["main"]()
+
+    def test_dispatch_two_then_skip_claimed(self):
+        self.labels[1].add("needs-info")
+        self.dispatch()
+        self.assertEqual(self.sent, [dict(ref="main", inputs={"ticket": str(n)}) for n in [2, 3]])
+        self.dispatch()
+        self.assertEqual([d["inputs"]["ticket"] for d in self.sent], ["2", "3", "4"])
+
+    def test_blocked_unknown_or_dispatch_error(self):
+        for self.blockers in ([{"state": "open"}], None, [{}]):
+            self.dispatch()
+            self.assertFalse(self.sent)
+        self.blockers = []
+        self.fail = True
+        self.dispatch()
+        self.assertEqual(self.labels[1], {"ready-for-human"})
+        self.assertEqual(self.labels[2], {"ready-for-human"})
+
+
+class UpgradeTemplateTests(unittest.TestCase):
+    def test_tag_selection(self):
+        import textwrap
+        source = (ROOT / "github/auto-upgrade.yml").read_text().split("SELECT: |\n")[1].split("        run: |")[0]
+        ns = {"__name__": "test"}
+        exec(textwrap.dedent(source), ns)
+        tags = ["v2.9.0", "v3.0.0-rc", "v2.10.0", "bad"]
+        self.assertEqual(ns["select"](tags, "2.8.2"), "v2.10.0")
+        for current in ("2.10.0", "3.1.0"):
+            self.assertEqual(ns["select"](tags, current), "")
+        with self.assertRaises(SystemExit):
+            ns["select"](tags, "2.9.0-beta")
+
+    def test_upgrade_body_matches_baseline(self):
+        import textwrap
+        source = (ROOT / "github/auto-upgrade.yml").read_text()
+        body = source[source.index("          body=$(printf"):source.index("          number=$(gh api")]
+        result = subprocess.run(["bash", "-eu", "-c", textwrap.dedent(body) + 'echo "$body"'],
+                                env=dict(TAG="v2.1.1", GITHUB_SHA="a"*40, TREE="b"*40, WORKFLOWS="true"),
+                                text=True, capture_output=True, check=True)
+        for field in ("완료 기준:", "깨지면 안 되는 것:", "실행 확인:", "확인하지 않은 것:", "## Merge Danger", "## Review"):
+            self.assertIn(field, result.stdout)
 
 
 if __name__ == "__main__":

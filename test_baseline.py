@@ -7430,5 +7430,110 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("너무 크다", result.stderr)
 
 
+class CloudCommandTests(unittest.TestCase):
+    """review-status --all, issue-view, deny-check through the public main()."""
+
+    URL = "https://api.github.com/repos/o/r"
+
+    def run_main(self, argv, gh=None, single=None, home=None):
+        import baseline as b
+        out, err = io.StringIO(), io.StringIO()
+        gh_mock = mock.Mock(side_effect=gh or AssertionError("gh_api must not be called"))
+        single_mock = mock.Mock(side_effect=single or AssertionError("single must not be called"))
+        home_mock = mock.Mock(return_value=home) if home else mock.Mock(side_effect=AssertionError("no home read"))
+        with mock.patch.object(b, "gh_api", gh_mock), \
+                mock.patch.object(b, "remote_repo", return_value=("o/r", "https://github.com/o/r")), \
+                mock.patch.object(b, "single_review_status", single_mock), \
+                mock.patch.object(b.Path, "home", home_mock), \
+                mock.patch.object(b.sys, "stderr", err), redirect_stdout(out):
+            code = b.main(argv)
+        return code, out.getvalue(), err.getvalue(), single_mock
+
+    # review-status
+    def test_all_dedups_includes_drafts_and_returns_worst(self):
+        prs = [{"number": 1, "draft": True, "title": "SECRET"}, {"number": 2, "body": "SECRET"}, {"number": 1}]
+        code, out, err, single = self.run_main(
+            ["review-status", "--all"], gh=lambda path: prs, single=lambda a: {"1": 0, "2": 1}[a.pr])
+        self.assertEqual(code, 1)
+        self.assertEqual([c.args[0].pr for c in single.call_args_list], ["1", "2"])
+        self.assertEqual(single.call_args_list[0].args[0].remote, "origin")
+        self.assertNotIn("SECRET", out + err)
+
+    def test_all_continues_after_error_without_raw_text(self):
+        def single(a):
+            if a.pr == "1":
+                raise OSError("tok3n")
+            return 0
+        code, out, err, mocked = self.run_main(
+            ["review-status", "--all"], gh=lambda path: [{"number": 1}, {"number": 2}], single=single)
+        self.assertEqual(code, 2)
+        self.assertEqual(mocked.call_count, 2)
+        self.assertNotIn("tok3n", out + err)
+
+    def test_all_without_open_prs_succeeds(self):
+        code, _, _, single = self.run_main(["review-status", "--all"], gh=lambda path: [])
+        self.assertEqual(code, 0)
+        single.assert_not_called()
+
+    def test_all_list_failure_and_malformed_item(self):
+        def boom(path):
+            raise OSError("tok3n")
+        code, out, err, _ = self.run_main(["review-status", "--all"], gh=boom)
+        self.assertEqual(code, 2)
+        self.assertNotIn("tok3n", out + err)
+        code, _, _, single = self.run_main(
+            ["review-status", "--all"], gh=lambda path: [{"number": "x"}, {"number": 3}], single=lambda a: 0)
+        self.assertEqual(code, 2)
+        self.assertEqual(single.call_count, 1)
+
+    def test_usage_errors_and_single_delegation(self):
+        self.assertEqual(self.run_main(["review-status"])[0], 2)
+        self.assertEqual(self.run_main(["review-status", "7", "--all"])[0], 2)
+        code, _, _, single = self.run_main(["review-status", "7", "--remote", "up"], single=lambda a: 1)
+        self.assertEqual(code, 1)
+        self.assertEqual((single.call_args.args[0].pr, single.call_args.args[0].remote), ("7", "up"))
+
+    # issue-view
+    def issue_api(self, issue, blockers):
+        def gh(path):
+            if path == "repos/o/r/issues/5":
+                return issue
+            if path.startswith("repos/o/r/issues/5/dependencies/blocked_by?"):
+                return blockers
+            raise AssertionError(path)
+        return gh
+
+
+    def test_issue_projection_and_cross_repo(self):
+        issue = dict(number=5, state="open", title="private", repository_url=self.URL,
+                     labels=[{"name": "ready-for-agent"}, {"name": "private"}])
+        blockers = [dict(number=i, state=state, repository_url=self.URL)
+                    for i, state in [(2, "open"), (1, "closed")]]
+        code, out, _, _ = self.run_main(["issue-view", "5"], gh=self.issue_api(issue, blockers))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), dict(number=5, state="open", labels=["ready-for-agent"], blocked_by=[2]))
+        blockers[0]["repository_url"] = self.URL + "private"
+        for bad in (issue, dict(issue, pull_request={}), dict(issue, labels=[{}])):
+            code, out, err, _ = self.run_main(["issue-view", "5"], gh=self.issue_api(bad, blockers))
+            self.assertEqual(code, 2)
+            self.assertNotIn("private", out + err)
+
+    def test_settings_presence_does_not_echo_user_rules(self):
+        import baseline as b
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            settings = home / ".claude/settings.json"
+            settings.parent.mkdir()
+            for rules, expected in [(list(b.CORE_DENY), 0), ([], 1), ([{}], 2)]:
+                settings.write_text(json.dumps({"permissions": {"deny": rules + ["private"]}}))
+                code, out, err, _ = self.run_main(["deny-check"], home=home)
+                self.assertEqual(code, expected)
+                self.assertNotIn("private", out + err)
+            settings.rename(home / "other")
+            settings.symlink_to(home / "other")
+            self.assertEqual(self.run_main(["deny-check"], home=home)[0], 2)
+        self.assertEqual(json.loads(self.run_main(["deny-check", "--print-core"])[1]), list(b.CORE_DENY))
+
+
 if __name__ == "__main__":
     unittest.main()
