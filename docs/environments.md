@@ -110,7 +110,7 @@
 | 리뷰 스레드 읽기 | 프록시의 REST 경로(`ccr`) | GitHub GraphQL |
 | 자동 병합 PR의 `enqueue` | [workflow](../github/README.md#클라우드에서-큐에-넣기)에 댓글로 요청 | 직접 큐에 넣는 경로이므로 클라우드에서는 로컬로 넘긴다(POLICY §5) |
 
-- 조회가 막히면 PR 주소, 확인한 head, 완료한 검사와 막힌 단계를 넘긴다. 로컬에서 `python3 -I .baseline/baseline.py review-status <PR>`로 현재 상태를 확인한다. head가 바뀌었으면 POLICY §5에 따라 다시 리뷰할 범위를 정한다.
+- 조회가 막히면 PR 주소, 확인한 head, 완료한 검사와 막힌 단계를 정리한다. 다른 세션이나 사람에게 넘길 때는 기존 Issue를 사용하고, 없으면 먼저 만든다(POLICY §8). 로컬에서 `python3 -I .baseline/baseline.py review-status <PR>`로 현재 상태를 확인한다. head가 바뀌었으면 POLICY §5에 따라 다시 리뷰할 범위를 정한다.
 - 요청 댓글을 남긴 뒤 시간 초과가 나면 댓글 번호로 답과 Actions 실행을 먼저 찾는다. 답이 없다고 요청을 반복하지 않는다.
 - 클라우드에 병합 권한을 추가하거나 지목 병합을 요청하지 않는다. 소유자 병합은 POLICY §5를 따른다.
 
