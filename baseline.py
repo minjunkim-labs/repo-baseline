@@ -3868,11 +3868,10 @@ def review_parts(body):
     inner = "\n".join(lines[at[0] + 1:end]).splitlines()
     old = ["\n".join(group) for blank, group in itertools.groupby(inner, key=lambda line: not line.strip()) if not blank]
 
-    def reported(paragraph):  # an indented field is a field, but not inside a footer: replacing that would drop the footer
-        footer = paragraph.lstrip().startswith(FOOTER)
-        return any((line if footer else line.strip()).startswith(REPORT_FIELDS + REVIEW_FOLD + ("- ", "* "))
-                   for line in paragraph.split("\n"))
-    last = max((i for i, p in enumerate(old) if reported(p)), default=-1)
+    footer = next((i for i, p in enumerate(old) if p.lstrip().startswith(FOOTER)), len(old))
+    # An indented field is a field, but from the footer on it is the footer's own text: counting it would drop the footer
+    last = max((i for i, p in enumerate(old) if any((line.strip() if i < footer else line).startswith(
+        REPORT_FIELDS + REVIEW_FOLD + ("- ", "* ")) for line in p.split("\n"))), default=-1)
     return lines[:at[0]], old[:last + 1], old[last + 1:], [""] + lines[end:] if end < len(lines) else []
 
 
@@ -3923,10 +3922,16 @@ def write_problem(body, new, text):
     if (review_fields(new) != review_fields("## Review\n" + text) or finding_items(got) != finding_items(want)
             or exception_reasons(got) != exception_reasons(want)):
         return "본문의 남은 문단이 Review 칸 값을 바꾼다"
-    (before, _, old, tail), (left, _, kept, right) = review_parts(body), review_parts(new)
-    signed = [k for k in old if k.lstrip().startswith(FOOTER) or all(BOT_MARK.fullmatch(x.strip()) for x in k.split("\n"))]
-    if (left, right) != (before, tail) or not all(k in kept for k in signed):
-        return "Review 칸 밖의 글이나 칸 끝의 서명·봇 표시가 바뀐다"
+    lines = section(body.encode("utf-8"), "Review")  # not review_parts: its own mistake would be on both sides
+    footer = next((i for i, line in enumerate(lines) if line.startswith(FOOTER)), len(lines))
+    last = max((i for i, line in enumerate(lines[:footer]) if line.startswith(REPORT_FIELDS + ("- ", "* "))), default=-1)
+    lost = [line for i, line in enumerate(lines) if (i >= footer or i > last and BOT_MARK.fullmatch(line)) and line not in got]
+    if lost:
+        return ("Review 칸 끝의 서명이나 봇 표시가 지워진다. 서명 앞에 빈 줄을 두고 서명 뒤의 목록과 필드를 옮긴 뒤 다시 부른다: "
+                + json.dumps(lost[0], ensure_ascii=False))
+    (before, _, _, tail), (left, _, _, right) = review_parts(body), review_parts(new)
+    if (left, right) != (before, tail):
+        return "Review 칸 밖의 글이 바뀐다"
     return None
 
 

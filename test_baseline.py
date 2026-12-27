@@ -5583,6 +5583,19 @@ class ReviewReportTests(unittest.TestCase):
             got, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
             self.assertEqual((got, gh.writes, gh.body), (code, [], body), out)
 
+    def test_text_after_the_footer_stays_or_nothing_is_written(self):  # #520
+        for signed, code in (("🤖 footer\n\n  - note", 0), ("---\n\n  * note", 0), ("🤖 footer\n\n    등급: x", 1), ("🤖 footer\n\nplain", 0),
+                             ("🤖 footer\n\n- note", 1), ("<!-- coderabbit x -->\n🤖 footer", 1)):
+            for change in (self.BLANKS["LF"], self.BLANKS["CRLF"]):
+                gh = self.gh()
+                gh.body = body = change(self.BODY.replace("🤖 footer", signed))
+                got, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
+                self.assertEqual(got, code, (signed, out))
+                if code:
+                    self.assertEqual((gh.writes, gh.body), ([], body), out)
+                else:
+                    self.assertIn("\n\n" + signed + "\n\n", gh.body)
+
     def test_a_new_body_that_lost_something_is_not_written(self):  # #520
         import baseline as b
         write = b.replace_review
