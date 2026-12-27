@@ -915,10 +915,10 @@ MANAGED = {
     ".claude/agents/poteto-agent.md": {"sha256": "369065b46c217a5898cb1a400652c3399449252f4d5dbf8937eb8d4922d3cf6b"},
 }
 WORKFLOWS = {
-    ".github/workflows/agent-tickets.yml": "61374ce620f5bd0fd5d37b7ee3d97105228854d124cce853d3adbe1f64f50b7f",
-    ".github/workflows/agent-worker.yml": "15d1fbc299d4833a0f6e106f3f8002eaee14dc0be2faaca1a104bd9f2de54e21",
+    ".github/workflows/agent-tickets.yml": "b56473e99a2008cff06f84b8f4541c778bd34ddc97ec9a63760d29b2821d49ee",
+    ".github/workflows/agent-worker.yml": "5d900f5ceb19955b7e6cb96a523ced3d9d5d755fb49d2e36de4d287d25cb8de2",
     ".github/workflows/ci.yml": "e452e3d01cea2e3aa0d1b43c2230fabb4ec994c8ed5181ae79dff6bf0b3b2078",
-    ".github/workflows/close-linked.yml": "b1faf6e58d9eb65b9d987f7628ec7156d57cd5699461a4c3e8ccede817f87d30",
+    ".github/workflows/close-linked.yml": "2c91344d21585faf7827748acda4bb3298229f22a83e1b988ac487b4bbfe9f5b",
     ".github/workflows/enqueue.yml": "12537e07f3b6aa0266a957637c984151514ac406542716d385f278df2cfff4c9",
     ".github/workflows/main-ci-alert.yml": "9dc7c386a5a45e1a37a7d2f308baff55e01c77f0ee00e21614df7caacb736602",
     ".github/workflows/merge-queue-dequeued.yml": "d4319d4babe39df8934d74b5efc968755b60209b0cbddd84ef5988eb69593adc",

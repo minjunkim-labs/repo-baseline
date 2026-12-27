@@ -1959,6 +1959,23 @@ class TicketDispatchTests(unittest.TestCase):
         self.assertIn("ready-for-human", self.labels[1])
         self.assertNotIn("agent-claimed", self.labels[1])
 
+    def test_no_claim_and_failed_read_are_handed_over(self):
+        for failure in ("claim", "read"):
+            with self.subTest(failure=failure):
+                self.labels = {1: {"ready-for-agent"}}
+                def broken(method, path, body=None):
+                    if failure == "claim" and method == "POST" and body == {"labels": ["agent-claimed"]}:
+                        return None
+                    if failure == "read" and path == "/issues/1" and "agent-claimed" in self.labels[1]:
+                        self.ns["gh"] = self.api
+                        return None
+                    return self.api(method, path, body)
+                self.ns["gh"] = broken
+                with self.assertRaises(SystemExit):
+                    self.dispatch()
+                self.assertEqual(self.labels[1], {"ready-for-human"})
+                self.assertFalse(self.sent)
+
     def test_blocked_unknown_or_dispatch_error(self):
         for self.blockers in ([{"state": "open"}], None, [{}]):
             self.dispatch()

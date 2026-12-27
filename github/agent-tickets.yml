@@ -39,9 +39,15 @@ jobs:
           FAIL = "에이전트 워커 전달이 확인되지 않아 자동 재시도 없이 `ready-for-human`으로 넘깁니다."
 
           def gh(method, path, body=None):
-              cmd = ["gh", "api", "-X", method, "-H", "Accept: application/vnd.github+json", f"repos/{REPO}{path}"]
+              cmd = ["timeout", "60", "gh", "api", "-X", method, "-H", "Accept: application/vnd.github+json", f"repos/{REPO}{path}"]
               data = None if body is None else json.dumps(body)
-              with subprocess.Popen(cmd + ([] if body is None else ["--input", "-"]), stdin=subprocess.PIPE,
+              try:
+                  return request(cmd, data)
+              except (OSError, ValueError):
+                  return None
+
+          def request(cmd, data):
+              with subprocess.Popen(cmd + ([] if data is None else ["--input", "-"]), stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
                   if data:
                       proc.stdin.write(data.encode())
@@ -96,10 +102,17 @@ jobs:
               return gh("DELETE", f"/issues/{n}/labels/{label}")
 
           def handover(n):
+              # Do not write after a redirect, a closed issue or a lost claim. Retry a read, never a dispatch.
+              current = gh("GET", f"/issues/{n}")
+              if current is None:
+                  current = gh("GET", f"/issues/{n}")
+              if not any(ok(current, n, label, CONFLICT) for label in (READY, CLAIMED)):
+                  sys.exit(f"#{n}: 인계 대상 확인 실패. Issue와 Actions를 확인합니다.")
               if gh("POST", f"/issues/{n}/labels", {"labels": [HUMAN]}) is None:
                   sys.exit(f"#{n}: 담당자 인계 실패. agent-claimed를 확인합니다.")
               noted = gh("POST", f"/issues/{n}/comments", {"body": FAIL})
-              if unlabel(n, CLAIMED) is None or noted is None:
+              cleaned = [unlabel(n, label) for label in (READY, CLAIMED) if label in labels(current)]
+              if None in cleaned or noted is None:
                   sys.exit(f"#{n}: 인계 댓글 또는 배정 라벨 정리에 실패했습니다.")
 
           def main():
@@ -134,9 +147,7 @@ jobs:
                   picked += 1
                   if gh("POST", f"/issues/{n}/labels", {"labels": [CLAIMED]}) is None or unlabel(n, READY) is None:
                       errors += 1
-                      fresh = gh("GET", f"/issues/{n}")
-                      if ok(fresh, n, CLAIMED, {HUMAN}):
-                          handover(n)
+                      handover(n)
                       print(f"#{n}: 티켓 배정 실패, 전달하지 않음")
                       continue
                   claimed = gh("GET", f"/issues/{n}")
@@ -146,8 +157,7 @@ jobs:
                                  {"ref": branch, "inputs": {"ticket": str(n)}}) is not None)
                   if not sent:
                       errors += 1
-                      if ok(claimed, n, CLAIMED, {HUMAN}):
-                          handover(n)
+                      handover(n)
                   print(f"#{n}: " + ("워커에 전달함" if sent else "전달 실패, 인계 상태 확인 필요"))
 
               if errors:

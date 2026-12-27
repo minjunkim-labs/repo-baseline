@@ -36,7 +36,7 @@ jobs:
           labels(first:100){pageInfo{hasNextPage} nodes{name}}}}}}}"""
 
           def gh(*args):
-              cmd = ["gh", "api"] + list(args)
+              cmd = ["timeout", "60", "gh", "api"] + list(args)
               with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
                   out = proc.stdout.read(8388609)
                   if len(out) > 8388608:
