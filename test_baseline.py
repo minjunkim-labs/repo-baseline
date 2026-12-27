@@ -4843,7 +4843,7 @@ class QueueAccountTests(unittest.TestCase):
 
         def failing(path):
             if "/collaborators/" in path:
-                raise OSError("404")
+                raise OSError("404\n둘째 줄")
             return answer(path)
         gh.answer = failing
         code, out = ReviewStatusTests().status(gh)

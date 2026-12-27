@@ -3450,7 +3450,7 @@ def cmd_review_status(args):
             try:
                 refused = account_problems(repo, report, commits)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
-                unchecked = "작성자와 커밋 작성자의 쓰기 권한을 확인하지 못했다" + ("" if cloud else f"(`enqueue`도 같은 조회에서 멈춘다): {error}")
+                unchecked = "작성자와 커밋 작성자의 쓰기 권한을 확인하지 못했다" + ("" if cloud else f"(`enqueue`도 같은 조회에서 멈춘다): {' '.join(str(error).split())}")
         named_left = None
         if named:
             named_left = ["fork PR이다"] if report["fork"] else []
