@@ -3417,7 +3417,8 @@ def cmd_review_status(args):
         repo, number = pr_target(args.pr, args.remote)
         snap, report = checked_preflight(repo, number, args.remote)
         head, pr = report["head"], snap.pr
-        node = None if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else gh_graphql(  # the proxy blocks GraphQL
+        cloud = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        node = None if cloud else gh_graphql(  # the proxy blocks GraphQL
             PR_QUERY, owner=repo.split("/")[0], name=repo.split("/")[1], number=int(number))["repository"]["pullRequest"]
         checks, line_comments = sha_checks(repo, head), pages(f"repos/{repo}/pulls/{number}/comments")
         threads = open_review_threads(repo, number, line_comments, node)
@@ -3441,12 +3442,22 @@ def cmd_review_status(args):
         if kind == "owner":
             unready += [problem for problem in [security_problem(snap, fields, body, same)] if problem]
         agents = snap.read(snap.base, "AGENTS.md")
+        named = kind == "owner" and named_merge_paths(snap.on_base_branch("AGENTS.md")) is not None
+        by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
+        refused, unchecked = [], None
+        if named or not by_owner:
+            commits = snap.commits()
+            try:
+                refused = account_problems(repo, report, commits)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+                unchecked = "작성자와 커밋 작성자의 쓰기 권한을 확인하지 못했다" + ("" if cloud else f"(`enqueue`도 같은 조회에서 멈춘다): {' '.join(str(error).split())}")
         named_left = None
-        if kind == "owner" and named_merge_paths(snap.on_base_branch("AGENTS.md")) is not None:
+        if named:
             named_left = ["fork PR이다"] if report["fork"] else []
             named_left += [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]
-            named_left += account_problems(repo, report, snap.commits()) + named_merge_problems(snap, report, fields, body)
-        by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
+            named_left += refused + ([unchecked] if unchecked else []) + named_merge_problems(snap, report, fields, body)
+        elif not by_owner:  # the cloud proxy blocks the lookup, and the enqueue workflow does it there
+            by_owner = bool(refused) or (unchecked is not None and not cloud)
         moved = snap.moved()
         last = snap.pr
         if last["head"]["sha"] != head:
@@ -3463,6 +3474,13 @@ def cmd_review_status(args):
     left, notes, covered = list(ci), [], False
     if same:
         notes.append(f"리뷰한 head {show(same)} 뒤 PR 자신의 변경(diff 줄)이 같다. 지금 head를 리뷰한 것으로 본다. 재리뷰 예외 줄은 필요 없다")
+    if named_left is None:
+        notes += [f"`enqueue`가 받지 않는 계정이다: {show(problem)}" for problem in refused]
+        notes += [show(unchecked) + (". enqueue workflow가 판정한다" if cloud else "")] if unchecked else []
+    bodies = [r for r in reviews if is_bot(r.get("user")) and (r.get("body") or "").strip() and not bot_notice(r)]
+    if bodies:  # the text is left out: anyone can write it and an agent reads this output
+        notes.append(f"본문이 있는 봇 리뷰: {len(bodies)}개. 스레드로 세지 않고 병합을 막지 않는다. 판정하지 않은 지적이 있는지 본다: "
+                     + ", ".join(show(r.get("html_url") or f"리뷰 {r.get('id')}") for r in bodies))
     if pr["state"] != "open":
         left.append("PR이 열려 있지 않다(닫혔거나 병합됐다)")
     if pr.get("draft"):
