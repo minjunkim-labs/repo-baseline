@@ -915,8 +915,8 @@ MANAGED = {
     ".claude/agents/poteto-agent.md": {"sha256": "369065b46c217a5898cb1a400652c3399449252f4d5dbf8937eb8d4922d3cf6b"},
 }
 WORKFLOWS = {
-    ".github/workflows/agent-tickets.yml": "aaef8b83713ba34cb45ac97a3840eafd74b46b4b2a318893001a88ede41b9ef4",
-    ".github/workflows/agent-worker.yml": "5d900f5ceb19955b7e6cb96a523ced3d9d5d755fb49d2e36de4d287d25cb8de2",
+    ".github/workflows/agent-tickets.yml": "ad8e0fb3e2f557a946e70a5cf2f60c303bf006bc2888a3b38e9d3688742c63c4",
+    ".github/workflows/agent-worker.yml": "a5154901492fddc6946bfa08307caad6bdac40d8189587b4fd2ce60b88fa28c3",
     ".github/workflows/ci.yml": "e452e3d01cea2e3aa0d1b43c2230fabb4ec994c8ed5181ae79dff6bf0b3b2078",
     ".github/workflows/close-linked.yml": "2c91344d21585faf7827748acda4bb3298229f22a83e1b988ac487b4bbfe9f5b",
     ".github/workflows/enqueue.yml": "12537e07f3b6aa0266a957637c984151514ac406542716d385f278df2cfff4c9",

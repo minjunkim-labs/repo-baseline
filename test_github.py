@@ -1976,6 +1976,18 @@ class TicketDispatchTests(unittest.TestCase):
                 self.assertEqual(self.labels[1], {"ready-for-human"})
                 self.assertFalse(self.sent)
 
+    def test_changed_claim_does_not_stop_other_tickets(self):
+        def conflict(method, path, body=None):
+            if path.endswith("/dispatches") and body["inputs"]["ticket"] == "1":
+                self.labels[1].add("needs-info")
+                return None
+            return self.api(method, path, body)
+        self.ns["gh"] = conflict
+        with self.assertRaises(SystemExit):
+            self.dispatch()
+        self.assertEqual(self.labels[1], {"agent-claimed", "needs-info"})
+        self.assertEqual(self.sent, [dict(ref="main", inputs={"ticket": "2"})])
+
     def test_failed_dispatch_preserves_a_ticket_requeued_by_maintainer(self):
         self.labels = {1: {"ready-for-agent"}}
         def requeue(method, path, body=None):

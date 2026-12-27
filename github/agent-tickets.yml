@@ -107,15 +107,15 @@ jobs:
               if current is None:
                   current = gh("GET", f"/issues/{n}")
               if dispatched and not ok(current, n, CLAIMED, CONFLICT | {READY}):
-                  sys.exit(f"#{n}: 배정이 바뀌었거나 확인할 수 없어 상태를 바꾸지 않습니다.")
+                  return print(f"::error::#{n}: 배정이 바뀌었거나 확인할 수 없어 상태를 바꾸지 않습니다.")
               if not any(ok(current, n, label, CONFLICT) for label in (READY, CLAIMED)):
-                  sys.exit(f"#{n}: 인계 대상 확인 실패. Issue와 Actions를 확인합니다.")
+                  return print(f"::error::#{n}: 인계 대상 확인 실패. Issue와 Actions를 확인합니다.")
               if gh("POST", f"/issues/{n}/labels", {"labels": [HUMAN]}) is None:
-                  sys.exit(f"#{n}: 담당자 인계 실패. agent-claimed를 확인합니다.")
+                  return print(f"::error::#{n}: 담당자 인계 실패. agent-claimed를 확인합니다.")
               noted = gh("POST", f"/issues/{n}/comments", {"body": FAIL})
               cleaned = [unlabel(n, label) for label in (READY, CLAIMED) if label in labels(current)]
               if None in cleaned or noted is None:
-                  sys.exit(f"#{n}: 인계 댓글 또는 배정 라벨 정리에 실패했습니다.")
+                  return print(f"::error::#{n}: 인계 댓글 또는 배정 라벨 정리에 실패했습니다.")
 
           def main():
               repo = gh("GET", "")
