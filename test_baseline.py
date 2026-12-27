@@ -3322,12 +3322,12 @@ class AutoCodeTests(unittest.TestCase):
 class NamedMergeTests(unittest.TestCase):
     """POLICY §5 지목 병합: an owner-merge PR the owner named, queued by a local agent in a repo that opted in."""
 
-    LINE = "\n- 상시 지시(지목 병합): `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`\n".encode()
+    LINE = "\n- 상시 지시(지목 병합): `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`. 여는 경로: `save/**`\n".encode()
     SAVE = {"save/a.py": b"x = 1\n"}
 
     def gh(self, changes=None, on=True, left="없음", reviewed=HEAD, security=HEAD, line=LINE):
         tree = core_tree()
-        tree["REVIEW.md"] += "\n## 민감한 파일\n\n- `save/**`\n".encode()
+        tree["REVIEW.md"] += "\n## 민감한 파일\n\n- `save/**`\n- `auth/**`\n".encode()
         if on:
             tree["AGENTS.md"] += line
         body = REPORT.format(head=reviewed, grade="소유자 병합", left=left)
@@ -3336,6 +3336,12 @@ class NamedMergeTests(unittest.TestCase):
         changes = {rel: data(tree) if callable(data) else data for rel, data in (changes or self.SAVE).items()}
         gh = EnqueueGitHub(tree, dict(tree, **changes), body=body)
         gh.patches.update({rel: "@@ -0,0 +1 @@\n+x = 1" for rel in changes})
+        return self.main(gh, tree)
+
+    @staticmethod
+    def main(gh, tree):
+        """Put tree's AGENTS.md and REVIEW.md on the base branch as it is now."""
+        gh.raw.update({("o/r", rel, "refs/heads/main"): tree[rel] for rel in ("AGENTS.md", "REVIEW.md")})
         return gh
 
     def enqueue(self, gh, *flags, **env):
@@ -3379,7 +3385,7 @@ class NamedMergeTests(unittest.TestCase):
             for tree, sha in ((gh.base, BASE), (gh.head, HEAD)):
                 tree["AGENTS.md"] = gh.raw[("o/r", "AGENTS.md", sha)] = tree["AGENTS.md"].replace(
                     b"<!-- baseline:end -->", self.LINE + b"<!-- baseline:end -->")
-            return gh
+            return self.main(gh, gh.base)
         self.assertRefused(inside_the_managed_block, "줄이 없다")
 
         def in_the_pr():
@@ -3393,7 +3399,21 @@ class NamedMergeTests(unittest.TestCase):
                 tree["AGENTS.md"] = gh.raw[("o/r", "AGENTS.md", sha)] = b"\n".join(kept)
             return gh
         self.assertRefused(queueing_off, "상시 지시 줄이 없다")
+
+        def turned_off_after_the_pr_opened():
+            gh = self.gh()
+            return self.main(gh, dict(gh.base, **{"AGENTS.md": core_tree()["AGENTS.md"]}))
+        self.assertRefused(turned_off_after_the_pr_opened, "줄이 없다")
         self.assertIn("지목 병합 안 됨: base의 AGENTS.md에 상시 지시 줄이 없다", ReviewStatusTests.status(self, queueing_off())[1])
+
+    def test_only_the_sensitive_paths_named_in_the_line_are_open(self):
+        self.assertRefused(lambda: self.gh({"auth/login.py": b"x\n", **self.SAVE}), "지목 병합 줄에 적지 않은 민감한 파일: auth/login.py")
+        self.assertRefused(lambda: self.gh(line=self.LINE.replace(b": `save/**`", b"")), "적지 않은 민감한 파일: save/a.py")
+
+        def listed_after_the_pr_opened():
+            gh = self.gh({"src/pay.py": b"x\n", **self.SAVE})
+            return self.main(gh, dict(gh.base, **{"REVIEW.md": gh.base["REVIEW.md"] + b"- `src/pay.py`\n"}))
+        self.assertRefused(listed_after_the_pr_opened, "적지 않은 민감한 파일: src/pay.py")
 
     def test_what_guards_the_merge_rules_stays_on_the_screen(self):
         for path in (".github/workflows/x.yml", ".claude/settings.json", "sub/.agents/a.md", ".baseline/baseline.py", ".mcp.json",
@@ -3403,7 +3423,7 @@ class NamedMergeTests(unittest.TestCase):
                 self.assertRefused(lambda: self.gh({path: b"x\n", **self.SAVE}), "GitHub 화면에서만")
         edits = {"AGENTS.md": (lambda tree: tree["AGENTS.md"].replace(b"POLICY.md]", b"POLICY.mdx]"),
                                lambda tree: tree["AGENTS.md"] + AutoCodeTests.LINE),
-                 "REVIEW.md": (lambda tree: tree["REVIEW.md"].replace(b"- `save/**`\n", b""),)}
+                 "REVIEW.md": (lambda tree: tree["REVIEW.md"].replace(b"- `auth/**`\n", b""),)}
         for path, changes in edits.items():
             for change in changes:
                 self.assertRefused(lambda: self.gh({path: change, **self.SAVE}), "GitHub 화면에서만")

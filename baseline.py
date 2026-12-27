@@ -1888,8 +1888,14 @@ def is_sensitive(path, patterns):
     # .gitattributes can hide a file's diff from review (`-diff`, `binary`), wherever its lines are.
     return (parts[-1] in {".mcp.json", "codeowners", ".gitattributes"} or is_manifest(parts[-1], fold=True)
             or is_mise_config(low) or any(part in AGENT_DIRS or part in {".github", ".baseline"} for part in parts)
-            or any(fnmatch.fnmatchcase(low, p.casefold()) or low.startswith(p.casefold().rstrip("*").rstrip("/") + "/")
-                   for p in patterns))
+            or listed_by(path, patterns))
+
+
+def listed_by(path, patterns):
+    """Does one of the globs a project wrote cover path? A folder covers what is in it."""
+    low = path.casefold()
+    return any(fnmatch.fnmatchcase(low, p.casefold()) or low.startswith(p.casefold().rstrip("*").rstrip("/") + "/")
+               for p in patterns)
 
 
 def is_plain_path(path):
@@ -1929,9 +1935,13 @@ def auto_code_on(agents):
     return opted_in(agents, CODE_STANDING, STANDING_COMMAND)
 
 
-def named_merge_on(agents):
-    """Did the repo let an agent queue an owner-merge PR that the owner names in the conversation (POLICY §5 지목 병합)?"""
-    return opted_in(agents, NAMED_STANDING, NAMED_COMMAND)
+def named_merge_paths(agents):
+    """The sensitive paths a repo opened to 지목 병합 (POLICY §5): the other backticked words of its standing line. None: it is off."""
+    if not opted_in(agents, NAMED_STANDING, NAMED_COMMAND):
+        return None
+    return [word for line in (outside(agents) or b"").decode("utf-8", "replace").splitlines()
+            if line.startswith(NAMED_STANDING) and NAMED_COMMAND in line
+            for word in re.findall(r"`([^`]+)`", line.replace(NAMED_COMMAND, ""))]
 
 
 def standing_on(agents):
@@ -2907,6 +2917,10 @@ class PRSnapshot:
             self._read[ref, rel] = self.io.file(self.repo, rel, ref)
         return self._read[ref, rel]
 
+    def on_base_branch(self, rel):
+        """The bytes of rel on the base branch as it is now: a PR's base SHA can stay behind it."""
+        return self.read("refs/heads/" + self.pr["base"]["ref"], rel)
+
     def compare(self, reported):
         """(The SHAs of the PR's own commits from the reviewed head to head, None) or (None, why they cannot stand as POLICY §5
         exceptions). The compare answer stays in compared."""
@@ -3006,7 +3020,7 @@ def preflight(snap, remote):
                 reasons.append(f"상시 지시 줄을 만들거나 바꿨다: {rel}")
         if "REVIEW.md" in paths and set(patterns) - set(sensitive_patterns(new("REVIEW.md"))):
             reasons.append("「민감한 파일」 경로를 지웠다: REVIEW.md")
-        # 지목 병합 leaves these on the owner's screen (POLICY §5). A path only the project lists is not one of them.
+        # 지목 병합 always leaves these on the owner's screen (POLICY §5); named_merge_problems adds the project's own paths.
         report["screen_only"] = ([f"민감한 파일: {p}" for p in sensitive if is_sensitive(p, ())] + reasons
                                  + [f"지침·프롬프트·스킬이거나 특수한 경로: {p}" for p in sorted(paths)
                                     if not needs_no_review(p) and is_guidance_or_odd(p)])
@@ -3348,16 +3362,23 @@ def named_merge_problems(snap, report, fields, body):
     review-status share it. Whether the owner named it is not here: no program can read that.
 
     The owner may not open the diff on this route, so nothing rests on 「the owner sees it」: both reviews saw this very
-    change, no 재리뷰 예외 and no finding left for the owner."""
-    if not named_merge_on(snap.read(snap.base, "AGENTS.md")):
-        return [f"base의 AGENTS.md에 `{NAMED_STANDING}` 줄이 없다"]
+    change, no 재리뷰 예외 and no finding left for the owner. The switch and the lists come from the base branch as it is
+    now, so removing the line also stops the PRs that are already open."""
+    agents = snap.on_base_branch("AGENTS.md")
+    opened = named_merge_paths(agents)
+    if opened is None:
+        return [f"base 브랜치의 AGENTS.md에 `{NAMED_STANDING}` 줄이 없다"]
+    if not standing_on(agents):
+        return ["base 브랜치의 AGENTS.md에 상시 지시 줄이 없다"]
     listed = {f["filename"]: f for f in snap.files()}
     listed.update({f["previous_filename"]: f for f in snap.files() if f.get("previous_filename")})
-    patterns = sensitive_patterns(snap.read(snap.base, "REVIEW.md"))
+    patterns = sensitive_patterns(snap.read(snap.base, "REVIEW.md")) + sensitive_patterns(snap.on_base_branch("REVIEW.md"))
+    closed = [f"지목 병합 줄에 적지 않은 민감한 파일: {p}" for p in sorted(snap.changes()[0])
+              if is_sensitive(p, patterns) and not is_sensitive(p, ()) and not listed_by(p, opened)]
     unread = [f"diff를 읽을 수 없는 파일: {p}" for p in sorted(snap.changes()[0])
               if (is_sensitive(p, patterns) or not needs_no_review(p)) and (p not in listed or unreadable(listed[p]))]
     raised = [] if report["kind"] == "owner" else ["리뷰가 등급을 소유자 병합으로 올렸다"]
-    why = [f"소유자가 GitHub 화면에서만 넣는 변경이다: {reason}" for reason in report["screen_only"] + unread + raised]
+    why = [f"소유자가 GitHub 화면에서만 넣는 변경이다: {reason}" for reason in report["screen_only"] + closed + unread + raised]
     if fields["등급"] is None:
         why.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
     security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")
@@ -3419,7 +3440,7 @@ def cmd_review_status(args):
             unready += [problem for problem in [security_problem(snap, fields, body, same)] if problem]
         agents = snap.read(snap.base, "AGENTS.md")
         named_left = None
-        if kind == "owner" and named_merge_on(agents):
+        if kind == "owner" and named_merge_paths(snap.on_base_branch("AGENTS.md")) is not None:
             named_left = ["fork PR이다"] if report["fork"] else []
             named_left += [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]
             named_left += account_problems(repo, report, snap.commits()) + named_merge_problems(snap, report, fields, body)

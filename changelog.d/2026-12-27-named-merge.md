@@ -1,2 +1,2 @@
 - 켠 저장소에서 소유자가 대화에서 PR 번호로 병합을 지시하면 로컬 에이전트가 소유자 병합 PR을 `enqueue <PR> <리뷰한 head> --owner-instructed`로 큐에 넣는다(지목 병합, POLICY §5). 기본은 꺼짐이다. 변경 제한 기간의 예외다.
-  켜려면 판을 올린 뒤 `AGENTS.md`의 관리 블록 밖에 "- 상시 지시(지목 병합): 소유자가 대화에서 PR 번호로 병합을 지시한 소유자 병합 PR은 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`로 머지 큐에 넣는다." 줄을 손으로 더한다. 그 PR은 소유자가 화면에서 넣는다. 「민감한 파일」에 돈, 인증·권한, 복구가 어려운 migration 경로가 있으면 켜지 않는다.
+  켜려면 판을 올린 뒤 `AGENTS.md`의 관리 블록 밖에 "- 상시 지시(지목 병합): 소유자가 대화에서 PR 번호로 병합을 지시한 소유자 병합 PR은 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head> --owner-instructed`로 머지 큐에 넣는다. 여는 경로: `<경로>`" 줄을 손으로 더한다. 경로에는 「민감한 파일」 가운데 열 것만 적고, 돈, 인증·권한, migration, CI 스크립트는 적지 않는다. 그 PR은 소유자가 화면에서 넣는다.
