@@ -5678,6 +5678,124 @@ class ReviewReportTests(unittest.TestCase):
         code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
         self.assertEqual((code, gh.writes), (1, []), out)
 
+    # An empty line of the PR body that is not plain LF: every line, the one before a footer, the one between marker and footer, the one after the heading
+    BLANKS = {"LF": lambda body: body, "CRLF": lambda body: body.replace("\n", "\r\n"),
+              "before footer": lambda body: body.replace("남은 지적:\n\n", "남은 지적:\n \n"),
+              "after mark": lambda body: body.replace("v1 -->\n\n🤖", "v1 -->\n \n🤖"),
+              "after heading": lambda body: body.replace("## Review\n\n", "## Review\n \n"),
+              "tab after heading": lambda body: body.replace("## Review\n\n", "## Review\n\n\t\n")}
+
+    def test_the_footer_and_bot_marks_stay_whatever_the_blank_lines_are(self):  # #520
+        mark, footer = "<!-- coderabbit-ai-generated:v1 -->", "🤖 footer"
+        for name, change in self.BLANKS.items():
+            for kept in ([footer], [mark], [mark, footer]):
+                with self.subTest(blank=name, kept=kept):
+                    gh = self.gh()
+                    gh.body = body = change(self.BODY.replace(footer, "\n\n".join(kept)))
+                    code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+                    self.assertEqual(code, 0, out)
+                    before, _, after = gh.body.partition("## Review\n")
+                    self.assertEqual(before, body.partition("## Review")[0])
+                    report, _, tail = after.partition("## Summary by CodeRabbit")
+                    self.assertEqual(tail, body.partition("## Summary by CodeRabbit")[2])
+                    self.assertEqual(report, "\n" + self.FOLDED.format(head=HEAD, left="없음") + "".join(f"\n{k}\n" for k in kept) + "\n")
+
+    def test_exceptions_and_owner_decisions_are_written_whatever_the_blank_lines_are(self):  # #525
+        exception = ("--exception", f"{HEAD[:7]}=문서만 고쳤다")
+        for name, change in self.BLANKS.items():
+            for args, line in ((exception, f"재리뷰 예외: {HEAD} 문서만 고쳤다"), (("--owner-decision",), "- [소유자 판단] P1: assets/app.png.import:1 x")):
+                for thread in ((), ("--thread", "5=판정")):
+                    with self.subTest(blank=name, args=args, thread=thread):
+                        gh = self.hard()
+                        if args is not exception:
+                            gh.body = gh.body.replace("남은 지적: 없음\n", "남은 지적:\n- [Spec] P1: assets/app.png.import:1 x\n")
+                        gh.body = change(gh.body)
+                        code, out = self.exception(gh, *args, *thread)
+                        self.assertEqual((code, [w[0] for w in gh.writes]), (0, ["POST", "RESOLVE", "PATCH"] if thread else ["PATCH"]), out)
+                        self.assertIn(line + "\n", gh.body)
+                        self.assertIn("\n🤖 footer\n", gh.body)
+
+    def test_a_report_file_may_start_with_a_line_of_spaces(self):  # #525
+        for start in (" \n", "## Review\n \n", "\r\n\t\r\n"):
+            gh = self.gh()
+            code, out = self.report(gh, start + self.SECTION.format(head=HEAD, left="없음"))
+            self.assertEqual(code, 0, out)
+            self.assertIn("## Review\n\n" + self.FOLDED.format(head=HEAD, left="없음"), gh.body)
+
+    def test_a_body_that_cannot_be_written_stops_before_a_thread_is_answered(self):  # #525
+        for review, code in (("## Review\n\n리뷰한 head:\n\n---\n 남은 지적: 있음\n", 1), ("", 2), ("## Review\n\n## Review\n", 2)):
+            gh = self.gh()
+            gh.body = body = "## Summary\nx\n\n" + review
+            got, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
+            self.assertEqual((got, gh.writes, gh.body), (code, [], body), out)
+
+    def test_text_that_blocks_the_merge_is_not_dropped_by_an_exception_or_owner_decision(self):
+        stray = "보안 지적(비공개 전달)"
+        for blank, change in (("", str), ("", self.BLANKS["CRLF"]), (" ", str)):
+            for args in (("--exception", f"{HEAD[:7]}=문서만 고쳤다"), ("--owner-decision",)):
+                with self.subTest(blank=blank, change=change, args=args):
+                    gh = self.hard()
+                    left = "남은 지적:\n- [Spec] P1: assets/app.png.import:1 x\n"
+                    gh.body = body = change(gh.body.replace("남은 지적: 없음\n", f"{left}{blank}\n{stray}\n"))
+                    self.assertIn(stray, body)
+                    code, out = self.exception(gh, *args, "--thread", "5=판정")
+                    self.assertEqual((code, gh.writes, gh.body), (1, [], body), out)
+                    self.assertIn(stray, out)
+
+    def test_text_after_the_footer_stays(self):  # #520
+        for signed in ("🤖 footer\n\n  - note", "---\n\n  * note", "🤖 footer\n\nplain", "<!-- coderabbit x -->\n\n🤖 footer"):
+            for change in self.BLANKS.values():
+                gh = self.gh()
+                gh.body = change(self.BODY.replace("🤖 footer", signed))
+                code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+                self.assertEqual(code, 0, (signed, out))
+                self.assertIn("\n\n" + signed + "\n\n", gh.body)
+
+    def test_a_field_after_the_footer_is_not_written_over(self):  # it would be read as the report's own
+        gh = self.gh()
+        gh.body = body = self.BODY.replace("🤖 footer", "🤖 footer\n\n    등급: x")
+        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
+        self.assertEqual((code, gh.writes, gh.body), (1, [], body), out)
+
+    def test_an_old_report_that_quotes_a_footer_is_replaced(self):
+        for quoted in ("---", "--- ", "-----", "--- a/x.py", "🤖 Generated with", "  🤖 Generated with", "---\n- [Spec] P2: y"):
+            gh = self.gh()
+            gh.body = self.BODY.replace("남은 지적:\n", f"버린 지적:\n- [Spec] P2: x\n\n{quoted}\n\n남은 지적: 없음\n")
+            code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+            self.assertEqual(code, 0, (quoted, out))
+            self.assertIn(self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer\n", gh.body)
+
+    def test_a_new_body_that_lost_something_is_not_written(self):  # #520
+        import baseline as b
+        write = b.replace_review
+        for lost in ("🤖 footer", "완료 기준: x", "[Spec] P2: 이름", f"재리뷰 예외: {'e' * 40} 문서만"):
+            gh = self.gh()
+            text = self.SECTION.format(head=HEAD, left="\n- [Spec] P2: 하나\n- [Spec] P2: 이름").replace("버린", f"재리뷰 예외: {'e' * 40} 문서만\n버린")
+            with mock.patch.object(b, "replace_review", lambda body, new: write(body, new).replace(lost, "")):
+                code, out = self.report(gh, text)
+            self.assertEqual((code, gh.writes), (1, []), (lost, out))
+
+    def test_an_indented_field_is_the_same_field(self):  # #521
+        import baseline as b
+        for indent in ("", " ", "\t"):
+            with self.subTest(indent=indent):
+                gh = self.hard()
+                gh.body = gh.body.replace("남은 지적: 없음\n", f"{indent}남은 지적:\n- [Spec] P1: assets/app.png.import:1 x\n")
+                code, out = self.exception(gh, "--owner-decision")
+                self.assertEqual(code, 0, out)
+                self.assertIn("- [소유자 판단] P1: assets/app.png.import:1 x\n", gh.body)
+                gh = self.hard()
+                gh.body = gh.body.replace("남은 지적: 없음\n", f"\n{indent}남은 지적: 없음\n")
+                code, out = self.exception(gh, "--exception", f"{HEAD[:7]}=문서만 고쳤다")
+                self.assertEqual(code, 0, out)
+                self.assertIn(f"재리뷰 예외: {HEAD} 문서만 고쳤다\n", gh.body)
+                text = indent + self.SECTION.format(head=HEAD, left="없음")
+                for agents, line in ((None, "리뷰: 도구 · 모델 · 보통 (실행 기록 없음: 시험)"), ([self.REVIEW], "리뷰: Claude Code · model-a · high (실행 기록 1개)")):
+                    gh = self.gh()
+                    code, out = self.recorded(gh, text, agents=agents) if agents else self.report(gh, text)
+                    self.assertEqual(code, 0, out)
+                    self.assertEqual([x for x in b.section(gh.body.encode("utf-8"), "Review") if x.startswith("리뷰:")], [line])
+
     def test_a_list_of_findings_is_a_valid_report(self):
         gh = self.gh()
         code, out = self.report(gh, "## Review\n" + self.SECTION.format(head=HEAD, left="\n- [Spec] P1 a:1 x"))
