@@ -995,6 +995,7 @@ PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:$
             "reviewThreads(first:100){totalCount nodes{id isResolved comments(first:100){nodes{databaseId}}}}}}}")
 REPORT_FIELDS = ("구현:", "리뷰:", "리뷰한 head:", "검토 범위:", "보안 리뷰:", "등급:", "버린 지적:", "남은 지적:", "재리뷰 예외:")
 SHOWN_FIELDS = ("등급:", "버린 지적:", "남은 지적:")
+FOOTER = ("---", "🤖")  # how the line a tool signs the PR body with starts
 REVIEW_FOLD = ("<details><summary>리뷰 기록</summary>", "</details>")
 EXCEPTION_RE = re.compile(r"재리뷰 예외: `?([0-9a-f]{7,40})`? +(\S.*)")
 SECURITY_RE = re.compile(r"([0-9a-f]{40})`? · (?:없음|지적 [1-9][0-9]*개)")
@@ -3165,7 +3166,7 @@ def findings_block(body, relax=False, required=False, owner=False):
     at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
     after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
     after = list(itertools.dropwhile(BOT_MARK.fullmatch, after))
-    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + ("---", "🤖"))
+    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + FOOTER)
     if left == "없음":
         return stray, []
     soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:") + (r"|" + OWNER_ITEM.pattern if owner else ""))
@@ -3417,7 +3418,8 @@ def cmd_review_status(args):
         repo, number = pr_target(args.pr, args.remote)
         snap, report = checked_preflight(repo, number, args.remote)
         head, pr = report["head"], snap.pr
-        node = None if os.environ.get("CLAUDE_CODE_REMOTE") == "true" else gh_graphql(  # the proxy blocks GraphQL
+        cloud = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        node = None if cloud else gh_graphql(  # the proxy blocks GraphQL
             PR_QUERY, owner=repo.split("/")[0], name=repo.split("/")[1], number=int(number))["repository"]["pullRequest"]
         checks, line_comments = sha_checks(repo, head), pages(f"repos/{repo}/pulls/{number}/comments")
         threads = open_review_threads(repo, number, line_comments, node)
@@ -3441,12 +3443,22 @@ def cmd_review_status(args):
         if kind == "owner":
             unready += [problem for problem in [security_problem(snap, fields, body, same)] if problem]
         agents = snap.read(snap.base, "AGENTS.md")
+        named = kind == "owner" and named_merge_paths(snap.on_base_branch("AGENTS.md")) is not None
+        by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
+        refused, unchecked = [], None
+        if named or not by_owner:
+            commits = snap.commits()
+            try:
+                refused = account_problems(repo, report, commits)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+                unchecked = "작성자와 커밋 작성자의 쓰기 권한을 확인하지 못했다" + ("" if cloud else f"(`enqueue`도 같은 조회에서 멈춘다): {' '.join(str(error).split())}")
         named_left = None
-        if kind == "owner" and named_merge_paths(snap.on_base_branch("AGENTS.md")) is not None:
+        if named:
             named_left = ["fork PR이다"] if report["fork"] else []
             named_left += [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]
-            named_left += account_problems(repo, report, snap.commits()) + named_merge_problems(snap, report, fields, body)
-        by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
+            named_left += refused + ([unchecked] if unchecked else []) + named_merge_problems(snap, report, fields, body)
+        elif not by_owner:  # the cloud proxy blocks the lookup, and the enqueue workflow does it there
+            by_owner = bool(refused) or (unchecked is not None and not cloud)
         moved = snap.moved()
         last = snap.pr
         if last["head"]["sha"] != head:
@@ -3463,6 +3475,13 @@ def cmd_review_status(args):
     left, notes, covered = list(ci), [], False
     if same:
         notes.append(f"리뷰한 head {show(same)} 뒤 PR 자신의 변경(diff 줄)이 같다. 지금 head를 리뷰한 것으로 본다. 재리뷰 예외 줄은 필요 없다")
+    if named_left is None:
+        notes += [f"`enqueue`가 받지 않는 계정이다: {show(problem)}" for problem in refused]
+        notes += [show(unchecked) + (". enqueue workflow가 판정한다" if cloud else "")] if unchecked else []
+    bodies = [r for r in reviews if is_bot(r.get("user")) and (r.get("body") or "").strip() and not bot_notice(r)]
+    if bodies:  # the text is left out: anyone can write it and an agent reads this output
+        notes.append(f"본문이 있는 봇 리뷰: {len(bodies)}개. 스레드로 세지 않고 병합을 막지 않는다. 판정하지 않은 지적이 있는지 본다: "
+                     + ", ".join(show(r.get("html_url") or f"리뷰 {r.get('id')}") for r in bodies))
     if pr["state"] != "open":
         left.append("PR이 열려 있지 않다(닫혔거나 병합됐다)")
     if pr.get("draft"):
@@ -3863,9 +3882,15 @@ def review_parts(body):
     if len(at) != 1:
         raise ValueError(f"본문에 `## Review` 제목이 {len(at)}개다(1개여야 한다)")
     end = next((i for i in range(at[0] + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    old = [p.strip("\n") for p in "\n".join(lines[at[0] + 1:end]).split("\n\n") if p.strip()]
-    last = max((i for i, p in enumerate(old) if any(line.startswith(REPORT_FIELDS + REVIEW_FOLD + ("- ", "* "))
-                                                     for line in p.split("\n"))), default=-1)
+    # Lines and blank lines as section() reads them: a CRLF or space-only line ends a paragraph too
+    inner = "\n".join(lines[at[0] + 1:end]).splitlines()
+    old = ["\n".join(group) for blank, group in itertools.groupby(inner, key=lambda line: not line.strip()) if not blank]
+
+    footer = next((i for i, p in enumerate(old) if p.lstrip().startswith(FOOTER)), len(old))
+    # An indented field is a field, but from the footer on it is the footer's own text: counting it would drop the footer
+    last = max((i for i, p in enumerate(old) if any(
+        line.startswith(REPORT_FIELDS + REVIEW_FOLD + ("- ", "* ")) or i < footer and line.strip().startswith(REPORT_FIELDS)
+        for line in p.split("\n"))), default=-1)
     return lines[:at[0]], old[:last + 1], old[last + 1:], [""] + lines[end:] if end < len(lines) else []
 
 
@@ -3876,7 +3901,7 @@ def fold_review(text):
     blank line after the summary line and before `</details>`."""
     blocks = []
     for line in text.strip("\n").split("\n"):
-        if line.strip() in REVIEW_FOLD:
+        if line.strip() in REVIEW_FOLD or not (blocks or line.strip()):
             continue
         if line.strip().startswith(REPORT_FIELDS) or not blocks:
             blocks.append([])
@@ -3899,14 +3924,38 @@ def fold_review(text):
     return "\n\n".join(part for part in parts if part)
 
 
+def signature(after):
+    """The paragraphs after the report that stay when it is replaced: bot marks, and everything from the footer on."""
+    footer = next((i for i, p in enumerate(after) if p.lstrip().startswith(FOOTER)), len(after))
+    return [p for i, p in enumerate(after) if i >= footer or all(BOT_MARK.fullmatch(line.strip()) for line in p.split("\n"))]
+
+
+def strays(after):
+    """The paragraphs between the report and what signature() keeps. One right after 「남은 지적」 blocks the merge (findings_block)."""
+    return [p for p in after if p not in signature(after)]
+
+
 def replace_review(body, text):
     """The body with its one `## Review` section (heading up to the next `## ` heading) replaced by text."""
-    before, _, keep, tail = review_parts(body)
+    before, _, after, tail = review_parts(body)
     lines = text.strip("\n").split("\n")
-    footer = next((i for i, k in enumerate(keep) if k.lstrip().startswith(("---", "🤖"))), len(keep))
-    keep = [k for i, k in enumerate(keep) if i >= footer or all(BOT_MARK.fullmatch(x) for x in k.split("\n"))]
-    out = before + ["## Review", ""] + lines + [x for k in keep for x in ("", k)] + tail
+    out = before + ["## Review", ""] + lines + [x for p in signature(after) for x in ("", p)] + tail
     return "\n".join(out) + ("" if tail else "\n")
+
+
+def write_problem(body, new, text):
+    """Why new, replace_review's body for this report text, is not what was meant, or None. It is read back before the write,
+    or the command could drop a signature or change a verdict and still say it wrote the report."""
+    want, got = (section(b.encode("utf-8"), "Review") for b in ("## Review\n" + text, new))
+    if (review_fields(new) != review_fields("## Review\n" + text) or finding_items(got) != finding_items(want)
+            or exception_reasons(got) != exception_reasons(want)):
+        return "본문의 남은 문단이 Review 칸 값을 바꾼다"
+    (before, _, after, tail), (left, _, kept, right) = review_parts(body), review_parts(new)
+    if any(p not in kept for p in signature(after)):
+        return "Review 칸 끝의 서명이나 봇 표시가 바뀐다"
+    if (left, right) != (before, tail):
+        return "Review 칸 밖의 글이 바뀐다"
+    return None
 
 
 def exception_reasons(lines):
@@ -3974,7 +4023,7 @@ def owner_decision(text):
     `- [소유자 판단] P1:` (POLICY §3). Nothing else changes, so the reviewed head and the rest stay the reviewer's.
     Items marked 보안 지적 or 외부 리뷰 미판정 stay as they are: they block at any label."""
     lines = text.split("\n")
-    at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
+    at = [i for i, line in enumerate(lines) if line.strip().startswith("남은 지적:")]
     moved = 0
     for i in range(at[0] + 1, len(lines)) if len(at) == 1 else ():
         if not lines[i].strip():
@@ -4242,8 +4291,8 @@ RUN_RECORDS = (("CLAUDE_CODE_SESSION_ID", claude_runs), ("CODEX_THREAD_ID", code
 def review_line(text, value):
     """The report text with `리뷰: value` as its only 「리뷰」 line."""
     lines = text.split("\n")
-    at = next((i for i, line in enumerate(lines) if line.startswith("리뷰:")), 0)
-    return "\n".join(lines[:at] + [f"리뷰: {value}"] + [line for line in lines[at:] if not line.startswith("리뷰:")])
+    at = next((i for i, line in enumerate(lines) if line.strip().startswith("리뷰:")), 0)
+    return "\n".join(lines[:at] + [f"리뷰: {value}"] + [line for line in lines[at:] if not line.strip().startswith("리뷰:")])
 
 
 def match_review_runs(text, kind, no_record):
@@ -4253,7 +4302,7 @@ def match_review_runs(text, kind, no_record):
     PR another whose prompt said `보안 리뷰: <SHA>`. A prompt that only names the SHA may be any other work on that commit.
     That a review ran, not that it was right: the session could still forge the files (POLICY §5)."""
     if no_record:
-        old = " / ".join(line[len("리뷰:"):].strip() for line in text.split("\n") if line.startswith("리뷰:"))
+        old = " / ".join(line.strip()[len("리뷰:"):].strip() for line in text.split("\n") if line.strip().startswith("리뷰:"))
         old = re.sub(r" \(실행 기록 .*\)$", "", old) or "확인 못 함"
         return review_line(text, f"{old} (실행 기록 없음: {no_record})"), []
     fields = review_fields("## Review\n" + text)
@@ -4306,7 +4355,7 @@ def cmd_review_report(args):
                 text = sys.stdin.buffer.read().decode("utf-8")
             else:
                 text = read_report(args.file)
-            text = re.sub(r"\A\s*## Review[ \t]*\n", "", text)
+            text = re.sub(r"\A\s*## Review[ \t]*\n", "", "\n".join(text.splitlines()) + "\n")
         judged = []
         for item in args.thread:
             cid, _, reply = item.partition("=")
@@ -4323,11 +4372,14 @@ def cmd_review_report(args):
                 raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
             if checked["env_file_hits"]:
                 raise OSError("비밀값 파일 이름이 있어 쓰지 않는다")
-            _, report, _, _ = review_parts(snap.pr.get("body") or "")
+            _, report, after, _ = review_parts(snap.pr.get("body") or "")
             text = "\n\n".join(report)
             fields = review_fields("## Review\n" + text)
             kind = pr_kind(checked, fields)
             problems, resolved = exception_problems(snap, text, given, kind) if given else ([], {})
+            # The report stays as written here, so nobody judged this text: dropping it could unblock the merge
+            problems += [f"보고 뒤에 필드도 목록도 서명도 아닌 글이 있다. 판정해 목록에 넣거나 지운 뒤 다시 부른다: {json.dumps(p, ensure_ascii=False)}"
+                         for p in strays(after)]
             if args.owner_decision:
                 text, moved = owner_decision(text)
                 problems += (["소유자 판단은 소유자 병합 PR만 쓴다(자동 병합 PR은 소유자가 diff를 읽지 않는다, POLICY §3)"] if kind != "owner"
@@ -4359,6 +4411,12 @@ def cmd_review_report(args):
         if problems:
             for problem in problems:
                 print(f"review-report: 쓰지 않는다: {problem}")
+            return 1
+        text = fold_review(text)
+        body = snap.pr.get("body") or ""
+        why = write_problem(body, replace_review(body, text), text)  # before any thread is answered: that cannot be undone
+        if why:
+            print(f"review-report: 쓰지 않는다: {why}")
             return 1
         cloud = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
         if judged:
@@ -4436,13 +4494,15 @@ def cmd_review_report(args):
         if moved:
             print(f"review-report: 쓰지 않는다: 실행 중에 head가 {pr['head']['sha']}로 바뀌었다")
             return 1
-        if report is not None and review_parts(pr["body"] or "")[1] != report:
-            print("review-report: 쓰지 않는다: 실행 중에 Review 칸이 바뀌었다. 다시 실행한다")
-            return 1
-        text = fold_review(text)
+        if report is not None:
+            _, now, after, _ = review_parts(pr["body"] or "")
+            if now != report or strays(after):
+                print("review-report: 쓰지 않는다: 실행 중에 Review 칸이 바뀌었다. 다시 실행한다")
+                return 1
         new_body = replace_review(pr["body"] or "", text)
-        if review_fields(new_body) != review_fields("## Review\n" + text):
-            print("review-report: 쓰지 않는다: 본문의 남은 문단이 Review 칸 값을 바꾼다")
+        why = write_problem(pr["body"] or "", new_body, text)
+        if why:
+            print(f"review-report: 쓰지 않는다: {why}")
             return 1
         # shortcut: PR PATCH has no conditional write, so an edit between the read above and this write is lost.
         github_write("PATCH", f"repos/{repo}/pulls/{number}", {"body": new_body})
