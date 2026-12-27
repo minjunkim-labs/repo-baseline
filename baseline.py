@@ -3419,8 +3419,9 @@ def cmd_review_status(args):
         agents = snap.read(snap.base, "AGENTS.md")
         named_left = None
         if kind == "owner" and named_merge_on(agents):
-            named_left = (["fork PR이다"] if report["fork"] else []) + (
-                [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]) + named_merge_problems(snap, report, fields, body)
+            named_left = ["fork PR이다"] if report["fork"] else []
+            named_left += [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]
+            named_left += account_problems(repo, report, snap.commits()) + named_merge_problems(snap, report, fields, body)
         by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
         moved = snap.moved()
         last = snap.pr

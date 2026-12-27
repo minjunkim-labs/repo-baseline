@@ -3353,7 +3353,9 @@ class NamedMergeTests(unittest.TestCase):
         code, out = self.enqueue(gh, "--owner-instructed")
         self.assertEqual((code, gh.mutations), (1, []), out)
         self.assertIn(reason, out)
-        self.assertNotIn("지목 병합: 소유자가", ReviewStatusTests.status(self, make())[1])
+        code, out = ReviewStatusTests.status(self, make())
+        self.assertIn(code, (0, 1), out)
+        self.assertNotIn("지목 병합: 소유자가", out)
 
     def test_the_named_pr_is_queued_at_the_reviewed_head_only_with_the_option(self):
         gh = self.gh()
@@ -3434,7 +3436,14 @@ class NamedMergeTests(unittest.TestCase):
             gh = self.gh()
             gh.checks[0]["conclusion"] = "failure"
             return gh
+
+        def stranger():
+            gh = self.gh()
+            gh.permission = {"someone": "read"}
+            gh.commit_author = {"login": "someone"}
+            return gh
         self.assertRefused(fork, "fork PR이다")
+        self.assertRefused(stranger, "쓰기 권한이 없다")
         self.assertRefused(red, "필수 CI ci")
 
     def test_both_reviews_must_have_seen_this_head_and_leave_nothing_to_the_owner(self):
