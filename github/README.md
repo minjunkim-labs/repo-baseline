@@ -193,3 +193,11 @@ PR과 머지 큐는 macOS를 건너뛰므로 macOS에서만 나는 오류는 병
 | Settings → Authentication security | 2FA 필수. 켜기 전에 2FA가 없는 외부 협력자를 본다(조직에서 빠진다) |
 
 개인 계정 저장소는 `gh api --method POST repos/<개인>/<이름>/transfer -f new_owner=<조직>`으로 옮긴다(소유자만). 코어 deny가 에이전트 세션에서 이 명령을 막으므로 소유자가 자기 터미널에서 돌린다. 옮기면 시크릿 스캔, push 보호, CodeQL default setup이 꺼지므로 `github apply`로 다시 켠다.
+
+## 선택 사항: 병합 뒤 열린 Issue 닫기
+
+이 workflow는 자동으로 설치되지 않는다. 공개 시험 저장소에서 필요할 때만 `github/close-linked.yml`을 `.github/workflows/close-linked.yml`로 복사한다. 변경은 소유자가 검토하고 병합한다. 설치한 뒤에는 기존 판과 같은 사본만 `upgrade`가 갱신한다. 끄려면 `BASELINE_QUEUE_LOGIN`을 비우고 진행 중인 실행도 확인한다.
+
+[close-linked.yml](close-linked.yml)은 [#345](https://github.com/minjunkim-labs/repo-baseline/pull/345)의 앱 병합 뒤 남은 Issue를 처리한다. 저장소 변수 `BASELINE_QUEUE_LOGIN`에는 시험 병합의 `merged_by.login`에서 확인한 큐 계정을 적는다. PR 본문을 파싱하지 않는다. 같은 공개 저장소의 기본 브랜치로 병합한 PR에서 GitHub가 연결한 열린 Issue만 본다. 쓰기 권한이 있는 사람의 PR에서 `ready-for-agent` 또는 `agent-claimed` 라벨이 붙은 Issue만 닫는다. 봇 PR과 병합 시각 뒤 갱신된 Issue는 자동으로 닫지 않는다. 연결이 불분명하거나 재개한 Issue, 다른 저장소, 상태 라벨이 충돌하는 경우는 사람이 확인한다. 이 workflow는 PR 코드를 내려받지 않는다. 재실행으로 이미 내린 판단을 바꾸지 않는다.
+
+[GitHub의 workflow 실행 조건](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)과 [pull_request_target 주의점](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)을 참고한다(2026-12-28 확인).

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import baseline as b
 
@@ -1841,6 +1841,62 @@ sys.exit(1 if broken else 0)  # "late error": the pages look whole, but gh faile
         for text in ("<b>", "[", "z" * 101):
             self.assertNotIn(text, self.summary)
 
+
+class CloseLinkedTest(unittest.TestCase):
+    when = "2024-01-01T00:00:00Z"
+
+    def setUp(self):
+        self.ns = {"__name__": "wf"}
+        import textwrap
+        raw = (ROOT / "github/close-linked.yml").read_text()
+        exec(textwrap.dedent(raw.split("run: |\n", 1)[1]), self.ns)
+        self.env = {"GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": "o/r", "BASELINE_QUEUE_LOGIN": "q[bot]"}
+        pr = {"number": 7, "merged": True, "head": {"repo": {"full_name": "o/r"}}, "base": {"ref": "main"},
+              "merged_by": {"login": "q[bot]"}, "user": {"login": "alice"}}
+        self.ev = {"action": "closed", "pull_request": pr,
+                   "repository": {"private": False, "full_name": "o/r", "default_branch": "main"}}
+        self.issue = {"__typename": "Issue", "number": 3, "state": "OPEN", "stateReason": None, "updatedAt": self.when,
+                      "repository": {"nameWithOwner": "o/r", "isPrivate": False},
+                      "labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": "ready-for-agent"}]}}
+
+    def test_gate(self):
+        gate = self.ns["gate"]
+        self.assertTrue(gate(self.ev, self.env))
+        self.assertFalse(gate(self.ev, dict(self.env, GITHUB_RUN_ATTEMPT="2")))
+        self.assertFalse(gate(self.ev, dict(self.env, BASELINE_QUEUE_LOGIN="")))
+        self.ev["pull_request"]["head"]["repo"] = None
+        self.assertFalse(gate(self.ev, self.env))
+
+    def test_skip_false_positives(self):
+        eligible = self.ns["eligible"]
+        self.assertTrue(eligible(self.issue, "o/r", "2024-01-02T00:00:00Z"))
+        self.assertFalse(eligible(self.issue, "o/r", "2023-12-31T00:00:00Z"))  # 병합 후 갱신됨
+        self.assertFalse(eligible(self.issue, "x/y", "2024-01-02T00:00:00Z"))
+        self.issue["labels"]["nodes"].append({"name": "WontFix"})
+        self.assertFalse(eligible(self.issue, "o/r", "2024-01-02T00:00:00Z"))
+
+    def test_close(self):
+        cur = {"number": 3, "repository_url": "https://api.github.com/repos/o/r", "state": "open", "updated_at": self.when, "labels": [{"name": "Ready-For-Agent"}]}
+        gh = self.ns["gh"] = Mock(return_value=cur)
+        self.assertTrue(self.ns["close"]("o/r", self.issue))
+        gh.assert_called_with("repos/o/r/issues/3", "-X", "PATCH", "-f", "state=closed", "-f", "state_reason=completed")
+        gh.reset_mock()
+        cur["updated_at"] = "2024-01-03T00:00:00Z"
+        self.assertFalse(self.ns["close"]("o/r", self.issue))
+        gh.assert_called_once_with("repos/o/r/issues/3")
+
+    def test_redaction(self):
+        err = subprocess.CalledProcessError(1, ["gh", "api"], stderr="ghs_secret")
+        self.ns["gh"] = Mock(side_effect=err)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "event.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.ev, f)
+            buf = io.StringIO()
+            with patch.dict(os.environ, dict(self.env, GITHUB_EVENT_PATH=path)), redirect_stdout(buf):
+                self.assertEqual(self.ns["run"](), 1)
+        self.assertIn("CalledProcessError", buf.getvalue())
+        self.assertNotIn("ghs_secret", buf.getvalue())
 
 if __name__ == "__main__":
     unittest.main()
