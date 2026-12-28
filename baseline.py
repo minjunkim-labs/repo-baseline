@@ -99,7 +99,7 @@ OLD_ASK = (
 )
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "6f4013517d8fea73b1cbcc3efd711edcce900a0ddb4a6514577264229b0e3dd7"},
+    "AGENTS.md": {"block_sha256": "b4adf220355e29ed6425525daea6dd9c0d27886e43c6961518f15d7c0e62712f"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "728f50e85b8fb6260336bb84bfc493fe201c44728eb5772a8e132b9433e209ac"},
     ".github/pull_request_template.md": {"sha256": "fd063232b278723327546473435568cd531df7622385e1aa6188ef619ca9fa72"},
@@ -3731,7 +3731,8 @@ def cmd_enqueue(args):
         return 2
     try:
         repo, number = pr_target(args.pr, args.remote)
-        remote_agent = args.cloud or os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        # A session marker can only restrict the route. It never grants authority.
+        remote_agent = args.cloud or bool(os.environ.get("BASELINE_CLOUD")) or os.environ.get("CLAUDE_CODE_REMOTE") == "true"
         if args.owner_instructed and (remote_agent or os.environ.get("GITHUB_ACTIONS") == "true"):
             print("enqueue: 넣지 않는다: 클라우드에서는 지목 병합을 하지 않는다. `/enqueue` 댓글로는 소유자가 "
                   "지시했는지 workflow가 알 수 없다. 로컬 세션에서 부르거나 소유자가 GitHub 화면에서 넣는다")
@@ -6158,7 +6159,7 @@ def main(argv=None):
     enqueue_parser.add_argument("pr", help="PR URL 또는 번호")
     enqueue_parser.add_argument("sha", help="리뷰한 head(40자 SHA)")
     enqueue_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
-    enqueue_parser.add_argument("--cloud", action="store_true", help="자동 병합만 enqueue workflow에 댓글로 요청한다")
+    enqueue_parser.add_argument("--cloud", action="store_true", help="자동 병합만 enqueue workflow에 댓글로 요청한다(BASELINE_CLOUD가 비어 있지 않아도 같다)")
     enqueue_parser.add_argument("--owner-instructed", action="store_true",
                                 help="소유자 병합 PR만: 소유자가 대화에서 이 PR 번호로 병합을 지시했을 때 쓴다(POLICY §5 지목 병합, 켠 저장소의 로컬만). "
                                      "지시가 있었는지는 확인하지 못한다")

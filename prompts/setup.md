@@ -12,7 +12,7 @@
 - 읽을 것은 원본의 `docs/start.md`, `POLICY.md`, (GitHub이면) `github/README.md`, (배포하는 앱이면) `ops/README.md`, (쓰기 권한자가 둘 이상이면) `team/README.md`뿐이다. 판 올리기면 지금 판과 새 판 사이의 `docs/releases/v*.md`도 읽는다. `github/README.md`가 가리키는 파일은 읽고 복사한다. 이름이 낯설면 `GLOSSARY.md`를 읽는다.
 - 프로젝트 내용을 옮기기 전에는 어떤 파일도 지우지 않고, 관리 블록이 있는 파일(`AGENTS.md`, `REVIEW.md`)과 `CLAUDE.md`는 지우지 않는다. 옮길 곳이 분명하지 않으면 소유자에게 묻는다.
 - 비밀값 파일(`.env*`, 키)을 읽거나 만들거나 커밋하지 않는다.
-- `main`에 직접 push하지 않는다. `enqueue` 밖의 병합은 하지 않는다. 자동 병합 PR은 리뷰가 끝나면 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`(로그인된 `gh`가 필요하다)로 큐에 넣고, 소유자 병합 PR은 소유자가 병합한다.
+- `main`에 직접 push하지 않는다. `enqueue` 밖의 병합은 하지 않는다. 클라우드 세션에만 `BASELINE_CLOUD=1`을 설정한다. 자동 병합 PR은 리뷰가 끝나면 `python3 -I .baseline/baseline.py enqueue <PR> <리뷰한 head>`(로그인된 `gh`가 필요하다. 클라우드 표시가 전달되지 않으면 `--cloud`를 붙인다)로 큐에 넣고, 소유자 병합 PR은 소유자가 병합한다.
 - 서버 쓰기(`github apply`, 브랜치 보호·저장소 설정)는 하지 않는다. 소유자가 자기 기기에서 한다. 브랜치 보호·ruleset·필수 check를 읽을 때도 `gh api .../protection`(deny가 막는다) 대신 `github plan`을 쓴다([docs/environments.md](https://github.com/minjunkim-labs/repo-baseline/blob/main/docs/environments.md) 「v2에 주는 뜻」).
 - 개인 설정을 바꾸지 않는다. `doctor`가 출력한 고치는 명령 가운데 개인 설정을 바꾸는 것은 보고만 한다.
 - 모르는 명령을 지어내지 않는다. 확인할 수 없으면 `N/A: <이유>` 또는 "확인하지 않음"으로 적는다.

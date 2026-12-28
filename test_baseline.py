@@ -739,6 +739,15 @@ class RunBudgetTests(unittest.TestCase):
         self.assertEqual(result.returncode, 9)
         self.assertIn("build", result.stderr)
 
+    def test_verify_stops_at_check(self):
+        self.set_command("test", ["sh", "-c", "echo ran > marker"])
+        for command in (["sh", "-c", "exit 3"], ["no-such-program-baseline"]):
+            self.set_command("check", command)
+            result = cli("run", "verify", script=self.copy)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("check", result.stderr)
+            self.assertFalse((self.repo / "marker").exists())
+
     def test_run_check_runs_the_copy(self):
         result = cli("run", "check", script=self.copy)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2585,7 +2594,7 @@ class EnqueueTests(unittest.TestCase):
     def enqueue(self, gh, sha=HEAD, remote="false"):
         import baseline as b
         out = StringIO()
-        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote}), \
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": remote, "BASELINE_CLOUD": ""}), \
                 redirect_stdout(out), redirect_stderr(out):
             code = b.main(["enqueue", PR_URL, sha])
         return code, out.getvalue()
@@ -2888,7 +2897,7 @@ class EnqueueTests(unittest.TestCase):
 
     WORKFLOW_FILE = b"name: enqueue\n"
 
-    def cloud(self, gh, sha=HEAD, workflow=True, answer=True, explicit=False):
+    def cloud(self, gh, sha=HEAD, workflow=True, answer=True, route="proxy"):
         """Run `enqueue` as a cloud session does. answer: the workflow runs enqueue-comment on the request."""
         import baseline as b
         if workflow:
@@ -2906,20 +2915,28 @@ class EnqueueTests(unittest.TestCase):
                     code = b.main(["enqueue-comment"])
             gh.workflow_code = code
         gh.workflow = run_workflow if answer else None
-        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false" if explicit else "true"}), \
+        env = {"CLAUDE_CODE_REMOTE": "true" if route == "proxy" else "false",
+               "BASELINE_CLOUD": "1" if route == "environment" else ""}
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, env), \
                 mock.patch.object(b, "CLOUD_WAIT", 0), mock.patch.object(b.time, "sleep", lambda s: None), \
                 redirect_stdout(out), redirect_stderr(out):
-            code = b.main(["enqueue", PR_URL, sha] + (["--cloud"] if explicit else []))
+            code = b.main(["enqueue", PR_URL, sha] + (["--cloud"] if route == "flag" else []))
         return code, out.getvalue()
 
     def test_explicit_cloud(self):
         gh = self.gh()
-        code, out = self.cloud(gh, explicit=True)
+        code, out = self.cloud(gh, route="flag")
         self.assertEqual(code, 0, out)
         self.assertEqual(gh.writes[0][2], {"body": f"/enqueue {HEAD}"})
         gh = self.gh()
-        code, out = self.cloud(gh, explicit=True, workflow=False)
+        code, out = self.cloud(gh, route="flag", workflow=False)
         self.assertEqual((code, gh.writes, gh.mutations), (1, [], []), out)
+
+    def test_cloud_environment_without_flag(self):
+        gh = self.gh()
+        code, out = self.cloud(gh, route="environment")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.writes[0][2], {"body": f"/enqueue {HEAD}"})
 
     def test_cloud_asks_the_workflow_and_reports_its_answer(self):
         gh = self.gh()
@@ -3383,7 +3400,7 @@ class NamedMergeTests(unittest.TestCase):
     def enqueue(self, gh, *flags, **env):
         import baseline as b
         out = StringIO()
-        env = {"CLAUDE_CODE_REMOTE": "false", "GITHUB_ACTIONS": "false", **env}
+        env = {"CLAUDE_CODE_REMOTE": "false", "GITHUB_ACTIONS": "false", "BASELINE_CLOUD": "", **env}
         with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, env), \
                 redirect_stdout(out), redirect_stderr(out):
             code = b.main(["enqueue", PR_URL, HEAD, *flags])
@@ -3586,7 +3603,7 @@ class NamedMergeTests(unittest.TestCase):
         self.assertEqual((code, gh.mutations, gh.writes), (1, [], []), out)
 
     def test_the_cloud_and_the_comment_route_never_take_it(self):
-        for name in ("CLAUDE_CODE_REMOTE", "GITHUB_ACTIONS"):
+        for name in ("CLAUDE_CODE_REMOTE", "GITHUB_ACTIONS", "BASELINE_CLOUD"):
             gh = self.gh()
             code, out = self.enqueue(gh, "--owner-instructed", **{name: "true"})
             self.assertEqual((code, gh.mutations, gh.writes), (1, [], []), out)
@@ -4296,7 +4313,7 @@ class ApiCountTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, done.returncode, out, done.stderr)
         out = StringIO()
         with mock.patch.object(self.b.subprocess, "run", run), mock.patch.object(self.b, "GIT_HOST", host or "none"), \
-                mock.patch.dict(self.b.os.environ, {"CLAUDE_CODE_REMOTE": "false"}), redirect_stdout(out), redirect_stderr(out):
+                mock.patch.dict(self.b.os.environ, {"CLAUDE_CODE_REMOTE": "false", "BASELINE_CLOUD": ""}), redirect_stdout(out), redirect_stderr(out):
             code = self.b.main(argv)
         return code, out.getvalue()
 
