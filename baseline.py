@@ -99,7 +99,7 @@ OLD_ASK = (
 )
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "ca6f96ac76c6f1b4de7c23d14a0ed9f01999d4c9670d620b18b57b1033f9e809"},
+    "AGENTS.md": {"block_sha256": "09d460be5855131952ce32af1a8254d6e740cc69a56e364d32a721a35904c423"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "728f50e85b8fb6260336bb84bfc493fe201c44728eb5772a8e132b9433e209ac"},
     ".github/pull_request_template.md": {"sha256": "fd063232b278723327546473435568cd531df7622385e1aa6188ef619ca9fa72"},
