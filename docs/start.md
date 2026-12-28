@@ -91,7 +91,7 @@ python3 -I .baseline/baseline.py doctor
 원격이 GitHub이면 [github 프로필](../github/README.md)을 켠다.
 
 - [github/ci.yml](../github/ci.yml)을 `.github/workflows/ci.yml`로 복사한다. ubuntu에서(`main` push는 macOS에서도) `run setup`, `check`, `budget`, `run check`, `run test`를 돌린다. macOS에서 돌거나 배포하는 제품이면 `matrix.os`의 조건을 바꿔 PR에서도 macOS를 돌린다. 그 밖에는 고칠 칸이 없다. 기존 CI workflow가 있으면 덮어쓰지 않고, 그 workflow에 `check`를 돌리는 단계를 합친다.
-- 클라우드 세션이 PR을 큐에 넣게 하려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 쓰지 않으면 클라우드의 `enqueue`는 그 파일이 없다고 멈춘다. [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다. 없으면 workflow가 큐에 넣지 않고 `error`로 답한다.
+- 설치한 판이 해당 클라우드의 [댓글 요청 경로](environments.md#클라우드에서-이어-가기)를 지원하는지 먼저 확인한다. 지원하지 않으면 큐 요청을 보류한다. 지원하는 환경에서 자동 병합 PR을 큐에 넣으려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 댓글 경로의 `enqueue`는 그 파일이 없으면 요청을 보내지 않는다. [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다. 없으면 workflow가 큐에 넣지 않고 `error`로 답한다.
 - `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다.
 - 소유자가 최신 기본 브랜치에서 `python3 -I .baseline/baseline.py github plan`을 읽고 `github apply`로 적용한다. 에이전트는 `apply`를 돌리지 않는다.
 - Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `rerun-unacquired.yml`(서버를 못 받는 일이 있는 저장소만), `main-ci-alert.yml`(`main` push에서 CI를 돌리는 저장소만), `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`·`.gemini/config.yaml`(그 앱을 설치한 저장소만)은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
@@ -127,6 +127,26 @@ pstack 스킬은 필요할 때만 사람이 부른다. 처음 쓰기 전에 [WOR
 - `/how`, `/why`: 코드가 어떻게 도는지, 왜 그렇게 됐는지 알고 싶을 때
 - `/blast-radius`, `/interrogate`: PR의 영향 범위나 보안을 더 보고 싶을 때. POLICY §3의 리뷰를 대신하지 않는다
 - `/create-verification-skill`: 앱을 돌려 확인하는 절차를 프로젝트 스킬로 남길 때
+
+### 작업을 맡기는 예
+
+어떤 결과를 원하는지와 바뀌면 안 되는 동작을 먼저 적는다. 아래는 간헐적으로 실패하는 CI를 **조사만** 맡기는 예다. 작업에 필요한 내용만 골라 쓴다.
+
+```text
+같은 커밋에서 CI가 가끔 실패하는 조건을 찾아 줘.
+코드와 설정은 바꾸지 마.
+실패한 실행과 성공한 실행의 로그에서 환경과 테스트 순서를 비교해 줘.
+같은 조건에서 같은 오류가 나는지 확인해 줘.
+로그를 읽을 수 없거나 로컬에서 세 번 시도해도 재현되지 않으면 멈춰 줘.
+재현 절차와 관찰한 결과를 적고, 추정과 확인하지 못한 부분은 구분해 줘.
+```
+
+구현까지 맡길 때는 위 조사 요청 대신 다음처럼 쓴다.
+
+- 버그 수정 예시 — “같은 파일을 두 번 올리면 두 번째 업로드가 실패해. 기존 파일은 보존하면서 고쳐 줘. 같은 입력으로 수정 전 실패와 수정 후 통과를 보여 줘.”
+- 성능 개선 예시 — “목록을 여는 시간을 줄여 줘. 같은 환경과 입력에서 전후 시간을 재고 목록의 내용과 순서가 같은지 확인해 줘.”
+
+클라우드에서 리뷰나 큐 요청이 막히면 [실행 위치별 안내](environments.md#클라우드에서-이어-가기)를 따른다.
 
 ## 판 올리기
 
