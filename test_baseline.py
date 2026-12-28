@@ -727,6 +727,18 @@ class RunBudgetTests(unittest.TestCase):
         self.assertIn("test", result.stderr)
         self.assertEqual(order.read_text().splitlines(), ["check", "test", "build"])
 
+    def test_verify_validates_before_running_and_reports_build_failure(self):
+        self.set_command("check", ["sh", "-c", "echo ran > marker"])
+        self.set_command("build", [])
+        result = cli("run", "verify", script=self.copy)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("build", result.stderr)
+        self.assertFalse((self.repo / "marker").exists())
+        self.set_command("build", ["sh", "-c", "exit 9"])
+        result = cli("run", "verify", script=self.copy)
+        self.assertEqual(result.returncode, 9)
+        self.assertIn("build", result.stderr)
+
     def test_run_check_runs_the_copy(self):
         result = cli("run", "check", script=self.copy)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3570,6 +3582,7 @@ class NamedMergeTests(unittest.TestCase):
     def test_explicit_cloud(self):
         gh = self.gh()
         code, out = self.enqueue(gh, "--cloud", "--owner-instructed")
+        self.assertIn("클라우드에서는 지목 병합을 하지 않는다", out)
         self.assertEqual((code, gh.mutations, gh.writes), (1, [], []), out)
 
     def test_the_cloud_and_the_comment_route_never_take_it(self):
