@@ -91,7 +91,7 @@ python3 -I .baseline/baseline.py doctor
 원격이 GitHub이면 [github 프로필](../github/README.md)을 켠다.
 
 - [github/ci.yml](../github/ci.yml)을 `.github/workflows/ci.yml`로 복사한다. ubuntu에서(`main` push는 macOS에서도) `run setup`, `check`, `budget`, `run check`, `run test`를 돌린다. macOS에서 돌거나 배포하는 제품이면 `matrix.os`의 조건을 바꿔 PR에서도 macOS를 돌린다. 그 밖에는 고칠 칸이 없다. 기존 CI workflow가 있으면 덮어쓰지 않고, 그 workflow에 `check`를 돌리는 단계를 합친다.
-- 클라우드 세션이 자동 병합 PR을 큐에 넣게 하려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 쓰지 않으면 클라우드의 `enqueue`는 그 파일이 없다고 멈춘다. [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다. 없으면 workflow가 큐에 넣지 않고 `error`로 답한다.
+- 설치한 판이 해당 클라우드의 [댓글 요청 경로](environments.md#클라우드에서-이어-가기)를 지원하는지 먼저 확인한다. 지원하지 않으면 큐 요청을 보류한다. 지원하는 환경에서 자동 병합 PR을 큐에 넣으려면 [github/enqueue.yml](../github/enqueue.yml)을 `.github/workflows/enqueue.yml`로 복사한다(workflow 권한을 바꾸므로 소유자가 병합한다). 댓글 경로의 `enqueue`는 그 파일이 없으면 요청을 보내지 않는다. [github/README.md](../github/README.md) 「큐 토큰」대로 App 변수·Secret도 넣는다. 없으면 workflow가 큐에 넣지 않고 `error`로 답한다.
 - `.github/repository-settings.json`에 저장소마다 다른 값만 쓴다.
 - 소유자가 최신 기본 브랜치에서 `python3 -I .baseline/baseline.py github plan`을 읽고 `github apply`로 적용한다. 에이전트는 `apply`를 돌리지 않는다.
 - Dependabot, `SECURITY.md`, `merge-queue-dequeued.yml`, `rerun-unacquired.yml`(서버를 못 받는 일이 있는 저장소만), `main-ci-alert.yml`(`main` push에서 CI를 돌리는 저장소만), `ISSUE_TEMPLATE/bug.yml`, `.coderabbit.yaml`·`.gemini/config.yaml`(그 앱을 설치한 저장소만)은 [github 프로필](../github/README.md)의 표가 가리키는 파일을 복사한다.
