@@ -105,14 +105,14 @@
 
 ## 클라우드에서 이어 가기
 
-`baseline.py`가 리뷰와 큐 요청에 쓸 경로를 고르는 기준은 `CLAUDE_CODE_REMOTE=true`다. 이 값이 참이 아닌 다른 클라우드에서 같은 경로를 쓴다고 가정하지 않는다.
+리뷰 스레드 조회 경로는 `CLAUDE_CODE_REMOTE=true`에 따라 달라진다. 큐 요청은 설치한 사본의 `python3 -I .baseline/baseline.py enqueue --help`에서 지원하는 경로를 먼저 확인한다. 클라우드에서는 기본 브랜치의 큐 workflow와 앱 설정이 필요하다.
 
 | 작업 | Claude Code 클라우드 | 그 밖의 환경 |
 | --- | --- | --- |
 | 리뷰 스레드 읽기 | 프록시의 REST 경로(`ccr`) | GitHub GraphQL |
-| 자동 병합 PR의 `enqueue` | [workflow](../github/README.md#클라우드에서-큐에-넣기)에 댓글로 요청 | 직접 큐에 넣는 경로이므로 클라우드에서는 로컬로 넘긴다(POLICY §5) |
+| 자동 병합 PR의 `enqueue` | [workflow](../github/README.md#클라우드에서-큐에-넣기)에 댓글로 요청 | 로컬에서는 직접 요청한다. 다른 클라우드에서는 설치한 판이 `--cloud`를 지원할 때만 이 옵션으로 댓글 요청을 보낸다. 미지원이면 보류한다(POLICY §5) |
 
-- 조회가 막히면 PR 주소, 확인한 head, 완료한 검사와 막힌 단계를 정리한다. 다른 세션이나 사람에게 넘길 때는 기존 Issue를 사용하고, 없으면 먼저 만든다(POLICY §8). 로컬에서 `python3 -I .baseline/baseline.py review-status <PR>`로 현재 상태를 확인한다. head가 바뀌었으면 POLICY §5에 따라 다시 리뷰할 범위를 정한다.
+- 조회가 막히면 PR 주소, 확인한 head, 완료한 검사와 막힌 단계를 정리한다. 다른 세션이나 사람에게 넘길 때는 기존 Issue를 사용하고, 없으면 먼저 만든다(POLICY §8). 조회 권한이 있는 기존 환경에서 기본 브랜치의 사본으로 `review-status <PR>`를 실행한다. 로컬 자원이 꼭 필요한 단계만 로컬로 넘긴다. head가 바뀌었으면 POLICY §5에 따라 다시 리뷰할 범위를 정한다.
 - 요청 댓글을 남긴 뒤 시간 초과가 나면 댓글 번호로 답과 Actions 실행을 먼저 찾는다. 답이 없다고 요청을 반복하지 않는다.
 - 클라우드에 병합 권한을 추가하거나 지목 병합을 요청하지 않는다. 소유자 병합은 POLICY §5를 따른다.
 
