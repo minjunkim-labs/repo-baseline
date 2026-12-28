@@ -1711,17 +1711,31 @@ def cmd_run(args):
     commands, problems = load_commands(root)
     if commands is None:
         sys.exit(f"run: {problems[0]}")
+    if args.name == "verify":
+        if problems:
+            sys.exit(f"run: {problems[0]}")
+        for name in ("check", "test", "build"):
+            print(f"run: {name}", flush=True)
+            code = run_command(root, name, commands[name])
+            if code:
+                print(f"run: {name} 실패({code})", file=sys.stderr)
+                return code
+        return 0
     if args.name not in commands:
         sys.exit(f"run: commands.json에 {args.name}이 없다")
     value = commands[args.name]
     problem = command_problem(args.name, value)
     if problem:
         sys.exit(f"run: {problem}")
-    if isinstance(value, str) and args.name != "setup":
-        print(f"run: {args.name}은 {value}")
+    return run_command(root, args.name, value)
+
+
+def run_command(root, name, value):
+    if isinstance(value, str) and name != "setup":
+        print(f"run: {name}은 {value}")
         return 0
     prefix = mise_prefix(root)
-    if prefix and args.name == "setup":
+    if prefix and name == "setup":
         try:
             code = subprocess.run(["mise", "install"], cwd=root).returncode
         except OSError as error:
@@ -1731,12 +1745,12 @@ def cmd_run(args):
                   + shlex.quote(root.joinpath(".mise.toml").as_posix()), file=sys.stderr)
             return code
     if isinstance(value, str):
-        print(f"run: {args.name}은 {value}")
+        print(f"run: {name}은 {value}")
         return 0
     try:
         return subprocess.run(prefix + value, cwd=root).returncode
     except OSError as error:
-        sys.exit(f"run: {args.name}을 시작하지 못했다: {error}")
+        sys.exit(f"run: {name}을 시작하지 못했다: {error}")
 
 
 def cmd_budget(args):
@@ -3717,12 +3731,12 @@ def cmd_enqueue(args):
         return 2
     try:
         repo, number = pr_target(args.pr, args.remote)
-        remote_agent = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        remote_agent = args.cloud or os.environ.get("CLAUDE_CODE_REMOTE") == "true"
         if args.owner_instructed and (remote_agent or os.environ.get("GITHUB_ACTIONS") == "true"):
             print("enqueue: 넣지 않는다: 클라우드에서는 지목 병합을 하지 않는다. `/enqueue` 댓글로는 소유자가 "
                   "지시했는지 workflow가 알 수 없다. 로컬 세션에서 부르거나 소유자가 GitHub 화면에서 넣는다")
             return 1
-        if remote_agent:  # the proxy blocks GraphQL there
+        if remote_agent:
             return enqueue_by_comment(repo, number, args.sha)
         code, lines = enqueue_now(repo, number, args.sha, args.remote, args.owner_instructed)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
@@ -6128,7 +6142,7 @@ def main(argv=None):
     migrate_parser.add_argument("path")
     migrate_parser.add_argument("--apply", action="store_true", help="막힘이 없으면 계획대로 쓴다")
     sub.add_parser("check", help="관리 파일·블록과 명령 칸이 이 판과 같은지 본다")
-    sub.add_parser("run", help="commands.json의 명령을 돌린다").add_argument("name", choices=COMMANDS)
+    sub.add_parser("run", help="commands.json의 명령을 돌린다").add_argument("name", choices=(*COMMANDS, "verify"), help="verify는 check, test, build를 차례로 실행한다")
     sub.add_parser("budget", help="AGENTS.md와 리뷰어가 읽는 글의 크기를 잰다")
     upgrade_parser = sub.add_parser("upgrade", help="관리 블록·파일·스킬 사본을 그 태그 판으로 바꾼다")
     upgrade_parser.add_argument("tag")
@@ -6143,6 +6157,7 @@ def main(argv=None):
     enqueue_parser.add_argument("pr", help="PR URL 또는 번호")
     enqueue_parser.add_argument("sha", help="리뷰한 head(40자 SHA)")
     enqueue_parser.add_argument("--remote", default="origin", help="base 저장소의 remote(번호만 줄 때)")
+    enqueue_parser.add_argument("--cloud", action="store_true", help="자동 병합만 enqueue workflow에 댓글로 요청한다")
     enqueue_parser.add_argument("--owner-instructed", action="store_true",
                                 help="소유자 병합 PR만: 소유자가 대화에서 이 PR 번호로 병합을 지시했을 때 쓴다(POLICY §5 지목 병합, 켠 저장소의 로컬만). "
                                      "지시가 있었는지는 확인하지 못한다")

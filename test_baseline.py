@@ -712,6 +712,21 @@ class RunBudgetTests(unittest.TestCase):
         commands[name] = value
         path.write_text(json.dumps(commands), encoding="utf-8")
 
+    def test_verify(self):
+        for name in ("setup", "check", "test", "build"):
+            self.set_command(name, ["sh", "-c", f"echo {name} >> order"])
+        result = cli("run", "verify", script=self.copy)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        order = self.repo / "order"
+        self.assertEqual(order.read_text().splitlines(), ["check", "test", "build"])
+        self.set_command("check", "N/A: skip")
+        self.set_command("test", ["sh", "-c", "exit 7"])
+        result = cli("run", "verify", script=self.copy)
+        self.assertEqual(result.returncode, 7)
+        self.assertIn("N/A: skip", result.stdout)
+        self.assertIn("test", result.stderr)
+        self.assertEqual(order.read_text().splitlines(), ["check", "test", "build"])
+
     def test_run_check_runs_the_copy(self):
         result = cli("run", "check", script=self.copy)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2861,7 +2876,7 @@ class EnqueueTests(unittest.TestCase):
 
     WORKFLOW_FILE = b"name: enqueue\n"
 
-    def cloud(self, gh, sha=HEAD, workflow=True, answer=True):
+    def cloud(self, gh, sha=HEAD, workflow=True, answer=True, explicit=False):
         """Run `enqueue` as a cloud session does. answer: the workflow runs enqueue-comment on the request."""
         import baseline as b
         if workflow:
@@ -2879,11 +2894,20 @@ class EnqueueTests(unittest.TestCase):
                     code = b.main(["enqueue-comment"])
             gh.workflow_code = code
         gh.workflow = run_workflow if answer else None
-        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "true"}), \
+        with mock.patch.object(b.subprocess, "run", gh.run), mock.patch.dict(b.os.environ, {"CLAUDE_CODE_REMOTE": "false" if explicit else "true"}), \
                 mock.patch.object(b, "CLOUD_WAIT", 0), mock.patch.object(b.time, "sleep", lambda s: None), \
                 redirect_stdout(out), redirect_stderr(out):
-            code = b.main(["enqueue", PR_URL, sha])
+            code = b.main(["enqueue", PR_URL, sha] + (["--cloud"] if explicit else []))
         return code, out.getvalue()
+
+    def test_explicit_cloud(self):
+        gh = self.gh()
+        code, out = self.cloud(gh, explicit=True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(gh.writes[0][2], {"body": f"/enqueue {HEAD}"})
+        gh = self.gh()
+        code, out = self.cloud(gh, explicit=True, workflow=False)
+        self.assertEqual((code, gh.writes, gh.mutations), (1, [], []), out)
 
     def test_cloud_asks_the_workflow_and_reports_its_answer(self):
         gh = self.gh()
@@ -3542,6 +3566,11 @@ class NamedMergeTests(unittest.TestCase):
         code, out = ReviewStatusTests.status(self, late())
         self.assertEqual(code, 0, out)
         self.assertIn("병합 준비: 예", out)
+
+    def test_explicit_cloud(self):
+        gh = self.gh()
+        code, out = self.enqueue(gh, "--cloud", "--owner-instructed")
+        self.assertEqual((code, gh.mutations, gh.writes), (1, [], []), out)
 
     def test_the_cloud_and_the_comment_route_never_take_it(self):
         for name in ("CLAUDE_CODE_REMOTE", "GITHUB_ACTIONS"):
