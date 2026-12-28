@@ -1,1 +1,1 @@
-- Claude Code, Codex, Antigravity의 클라우드에서 기존 티켓을 이어 가는 요청을 prompts/cloud-resume.md에 추가했다. 사용하려면 담당 범위를 정하고 조회 모드로 먼저 확인한다.
+- 중단된 티켓 하나를 같은 클라우드에서 이어 갈 때 쓰는 요청문을 `prompts/cloud-resume.md`에 추가했다. 기본값은 조회다. 설치할 파일은 없다.
