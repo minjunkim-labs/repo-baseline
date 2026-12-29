@@ -5851,7 +5851,8 @@ class ReviewReportTests(unittest.TestCase):
                     self.assertIn(stray, out)
 
     def test_text_after_the_footer_stays(self):  # #520
-        for signed in ("🤖 footer\n\n  - note", "---\n\n  * note", "🤖 footer\n\nplain", "<!-- coderabbit x -->\n\n🤖 footer"):
+        for signed in ("🤖 footer\n\n- note", "---\n\n* note", "🤖 footer\n\n</details>",
+                       "🤖 footer\n\n  - note", "---\n\n  * note", "🤖 footer\n\nplain", "<!-- coderabbit x -->\n\n🤖 footer"):
             for change in self.BLANKS.values():
                 gh = self.gh()
                 gh.body = change(self.BODY.replace("🤖 footer", signed))
@@ -5859,11 +5860,28 @@ class ReviewReportTests(unittest.TestCase):
                 self.assertEqual(code, 0, (signed, out))
                 self.assertIn("\n\n" + signed + "\n\n", gh.body)
 
-    def test_a_field_after_the_footer_is_not_written_over(self):  # it would be read as the report's own
+    def test_footer_can_start_on_the_line_after_a_field(self):
         gh = self.gh()
-        gh.body = body = self.BODY.replace("🤖 footer", "🤖 footer\n\n    등급: x")
-        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
-        self.assertEqual((code, gh.writes, gh.body), (1, [], body), out)
+        gh.body = self.BODY.replace("남은 지적:\n\n🤖 footer", "남은 지적: 없음\n🤖 footer\n\n- note")
+        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("\n🤖 footer\n\n- note\n", gh.body)
+
+    def test_quoted_rule_in_dismissed_findings_before_another_field(self):
+        for old in ("버린 지적:\n- [Spec] P2: x\n\n---\n\n  남은 지적:\n- [Spec] P1: y",
+                    f"남은 지적: 없음\n\n버린 지적:\n- [Spec] P2: x\n\n--- a/x.py\n\n보안 리뷰: {HEAD} · 없음"):
+            gh = self.gh()
+            gh.body = self.BODY.replace("남은 지적:", old)
+            code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+            self.assertEqual(code, 0, out)
+            self.assertIn(self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer\n", gh.body)
+
+    def test_a_field_after_the_footer_is_not_written_over(self):  # it would be read as the report's own
+        for field in ("등급: x", "    등급: x"):
+            gh = self.gh()
+            gh.body = body = self.BODY.replace("🤖 footer", "🤖 footer\n\n" + field)
+            code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"), "--thread", "5=판정")
+            self.assertEqual((code, gh.writes, gh.body), (1, [], body), out)
 
     def test_an_old_report_that_quotes_a_footer_is_replaced(self):
         for quoted in ("---", "--- ", "-----", "--- a/x.py", "🤖 Generated with", "  🤖 Generated with", "---\n- [Spec] P2: y"):
