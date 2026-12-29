@@ -5438,7 +5438,7 @@ class ReviewReportTests(unittest.TestCase):
         text = "리뷰한 head: x\n남은 지적:\n\n- [Spec] P1: a.py:1 x\n\n  - [Standards] P1: b.py:1 y\n버린 지적: 없음\n"
         moved, count = b.owner_decision(text)
         self.assertEqual(count, 2)
-        self.assertEqual(b.finding_items(b.section(("## Review\n" + moved).encode(), "Review")),
+        self.assertEqual(b.ReviewSection.from_report(moved).items,
                          ["[소유자 판단] P1: a.py:1 x", "[소유자 판단] P1: b.py:1 y"])
 
     def test_owner_decision_is_refused_on_an_easy_pr_and_without_a_p1(self):

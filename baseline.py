@@ -3145,7 +3145,7 @@ OWNER_ITEM = re.compile(r"\[소유자 판단\] P1:")
 HANDLED = re.compile(r"\(처리: *(?!<)[^()\s][^()]*\)$")
 
 
-class ReviewSection(namedtuple("ReviewSection", "lines fields")):
+class ReviewSection(namedtuple("ReviewSection", "lines fields finding_tail")):
     """One immutable reading of a PR body. A new GitHub read gets a new section."""
     __slots__ = ()
 
@@ -3154,17 +3154,20 @@ class ReviewSection(namedtuple("ReviewSection", "lines fields")):
         # Missing or blank fields are None. Duplicates are "" and must not pass as missing.
         lines = tuple(section(body.encode("utf-8"), "Review"))
         fields = {}
+        finding_tail = ()
         for name in ("리뷰한 head", "보안 리뷰", "등급", "남은 지적"):
             at = [i for i, line in enumerate(lines) if line.startswith(f"{name}:")]
             if len(at) != 1:
                 fields[name] = None if not at else ""
                 continue
+            if name == "남은 지적":
+                finding_tail = lines[at[0] + 1:]
             value = lines[at[0]][len(name) + 1:].strip().strip("`")
             if at[0] + 1 < len(lines) and lines[at[0] + 1].startswith(("- ", "* ")):
                 fields[name] = value + " (목록이 이어진다)"
             else:
                 fields[name] = value or None
-        return cls(lines, MappingProxyType(fields))
+        return cls(lines, MappingProxyType(fields), finding_tail)
 
     @classmethod
     def from_report(cls, text):
@@ -3173,6 +3176,16 @@ class ReviewSection(namedtuple("ReviewSection", "lines fields")):
     @property
     def exceptions(self):
         return {m[1]: m[2].strip() for line in self.lines if (m := EXCEPTION_RE.fullmatch(line))}
+
+    @property
+    def items(self):
+        """Only consecutive bullets after a unique 「남은 지적:」 field belong to its list."""
+        items = []
+        for line in self.finding_tail:
+            if not line.startswith(("- ", "* ")):
+                break
+            items.append(line[2:].strip())
+        return items
 
     def blocks(self, relax=False, required=False, owner=False):
         """(blocks, soft): whether the 「남은 지적」 keeps the PR from merging, and the items that print but do not.
@@ -3187,11 +3200,8 @@ class ReviewSection(namedtuple("ReviewSection", "lines fields")):
         left = self.fields["남은 지적"]
         if left is None:
             return required, []
-        lines = self.lines
-        items = finding_items(lines) if left == " (목록이 이어진다)" else []
-        at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
-        after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
-        after = list(itertools.dropwhile(BOT_MARK.fullmatch, after))
+        items = self.items if left == " (목록이 이어진다)" else []
+        after = list(itertools.dropwhile(BOT_MARK.fullmatch, self.finding_tail[len(items):]))
         stray = bool(after) and not after[0].startswith(REPORT_FIELDS + FOOTER)
         if left == "없음":
             return stray, []
@@ -3940,17 +3950,6 @@ def cmd_enqueue_comment(args):
     return code
 
 
-def finding_items(lines):
-    """The `- ` items right after the one 「남은 지적:」 line. None or two such lines: no items (it is refused)."""
-    starts = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
-    items = []
-    for line in lines[starts[0] + 1:] if len(starts) == 1 else ():
-        if not line.startswith(("- ", "* ")):
-            break
-        items.append(line[2:].strip())
-    return items
-
-
 def asset_key(path):
     """`png` for a.png, `png.import` for a.png.import (Godot's generated settings), else None.
 
@@ -4008,7 +4007,7 @@ def scope_problems(review, paths):
 
 def cite_problems(snap, review, paths):
     """Findings that cite `path:line` outside the head version of a changed file: the position drifted."""
-    items = finding_items(review.lines)
+    items = review.items
     problems, length = [], {}
     for item in items:
         for path, first, last in CITE_RE.findall(item):
@@ -4030,11 +4029,11 @@ def report_problems(text, review, head):
     """Why a `## Review` section text is not one enqueue can read, checked with enqueue's own parser."""
     if any(line.startswith("## ") for line in text.splitlines()):
         return ["Review 칸 안에 `## ` 제목 줄이 있다"]
-    lines, fields = review.lines, review.fields
+    fields = review.fields
     problems = [] if fields["리뷰한 head"] == head else [f"「리뷰한 head」가 지금 PR head {head}가 아니다"]
     if fields["등급"] not in GRADES:
         problems.append(f"「등급」이 {'·'.join(GRADES)} 중 하나 한 줄이 아니다")
-    items = finding_items(lines)
+    items = review.items
     left = (fields["남은 지적"] or "").removesuffix(" (목록이 이어진다)")
     if not (left == "없음" and not items or left == "" and items and "없음" not in items
             or left and not left.startswith("없음") and not items):
@@ -4114,8 +4113,7 @@ def write_problem(body, new, text):
     """Why new, replace_review's body for this report text, is not what was meant, or None. It is read back before the write,
     or the command could drop a signature or change a verdict and still say it wrote the report."""
     want, got = ReviewSection.from_report(text), ReviewSection.from_body(new)
-    if (got.fields != want.fields or finding_items(got.lines) != finding_items(want.lines)
-            or got.exceptions != want.exceptions):
+    if got.fields != want.fields or got.items != want.items or got.exceptions != want.exceptions:
         return "본문의 남은 문단이 Review 칸 값을 바꾼다"
     (before, _, after, tail), (left, _, kept, right) = review_parts(body), review_parts(new)
     if any(p not in kept for p in signature(after)):
