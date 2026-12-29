@@ -4052,11 +4052,17 @@ def review_parts(body):
     inner = "\n".join(lines[at[0] + 1:end]).splitlines()
     old = ["\n".join(group) for blank, group in itertools.groupby(inner, key=lambda line: not line.strip()) if not blank]
 
-    footer = next((i for i, p in enumerate(old) if p.lstrip().startswith(FOOTER)), len(old))
-    # An indented field is a field, but from the footer on it is the footer's own text: counting it would drop the footer
-    last = max((i for i, p in enumerate(old) if any(
-        line.startswith(REPORT_FIELDS + REVIEW_FOLD + ("- ", "* ")) or i < footer and line.strip().startswith(REPORT_FIELDS)
-        for line in p.split("\n"))), default=-1)
+    # An old report can quote a footer before its final field. Once the real footer starts,
+    # even bullets and </details> belong to it. Keep conflicting fields for write_problem to reject.
+    findings = next((i for i, p in enumerate(old) if any(
+        line.startswith("남은 지적:") for line in p.split("\n"))), -1)
+    last = -1
+    for i, paragraph in enumerate(old):
+        if i > findings and paragraph.lstrip().startswith(FOOTER):
+            break
+        if any(line.strip().startswith(REPORT_FIELDS) or line.startswith(REVIEW_FOLD + ("- ", "* "))
+               for line in paragraph.split("\n")):
+            last = i
     return lines[:at[0]], old[:last + 1], old[last + 1:], [""] + lines[end:] if end < len(lines) else []
 
 
