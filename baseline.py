@@ -4050,20 +4050,26 @@ def review_parts(body):
     end = next((i for i in range(at[0] + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     # Lines and blank lines as section() reads them: a CRLF or space-only line ends a paragraph too
     inner = "\n".join(lines[at[0] + 1:end]).splitlines()
-    old = ["\n".join(group) for blank, group in itertools.groupby(inner, key=lambda line: not line.strip()) if not blank]
-
-    # An old report can quote a footer before its final field. Once the real footer starts,
-    # even bullets and </details> belong to it. Keep conflicting fields for write_problem to reject.
-    findings = next((i for i, p in enumerate(old) if any(
-        line.startswith("남은 지적:") for line in p.split("\n"))), -1)
-    last = -1
-    for i, paragraph in enumerate(old):
-        if i > findings and paragraph.lstrip().startswith(FOOTER):
+    # Old reports may quote a signature in dismissed findings before another report field.
+    # Split at a line boundary: a signature need not have a blank line above it.
+    last_field = max((i for i, line in enumerate(inner) if line.strip().startswith(REPORT_FIELDS)), default=-1)
+    dismissed = False
+    footer = len(inner)
+    for i, line in enumerate(inner):
+        if line.strip().startswith(REPORT_FIELDS):
+            dismissed = line.strip().startswith("버린 지적:")
+        if line.lstrip().startswith(FOOTER) and not (dismissed and i < last_field):
+            footer = i
             break
-        if any(line.strip().startswith(REPORT_FIELDS) or line.startswith(REVIEW_FOLD + ("- ", "* "))
-               for line in paragraph.split("\n")):
-            last = i
-    return lines[:at[0]], old[:last + 1], old[last + 1:], [""] + lines[end:] if end < len(lines) else []
+
+    def paragraphs(part):
+        return ["\n".join(group) for blank, group in itertools.groupby(part, key=lambda line: not line.strip()) if not blank]
+
+    old = paragraphs(inner[:footer])
+    last = max((i for i, p in enumerate(old) if any(
+        line.strip().startswith(REPORT_FIELDS) or line.startswith(REVIEW_FOLD + ("- ", "* "))
+        for line in p.split("\n"))), default=-1)
+    return lines[:at[0]], old[:last + 1], old[last + 1:] + paragraphs(inner[footer:]), [""] + lines[end:] if end < len(lines) else []
 
 
 def fold_review(text):

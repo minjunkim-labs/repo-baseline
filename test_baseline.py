@@ -5860,6 +5860,22 @@ class ReviewReportTests(unittest.TestCase):
                 self.assertEqual(code, 0, (signed, out))
                 self.assertIn("\n\n" + signed + "\n\n", gh.body)
 
+    def test_footer_can_start_on_the_line_after_a_field(self):
+        gh = self.gh()
+        gh.body = self.BODY.replace("남은 지적:\n\n🤖 footer", "남은 지적: 없음\n🤖 footer\n\n- note")
+        code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("\n🤖 footer\n\n- note\n", gh.body)
+
+    def test_quoted_rule_in_dismissed_findings_before_another_field(self):
+        for old in ("버린 지적:\n- [Spec] P2: x\n\n---\n\n  남은 지적:\n- [Spec] P1: y",
+                    f"남은 지적: 없음\n\n버린 지적:\n- [Spec] P2: x\n\n--- a/x.py\n\n보안 리뷰: {HEAD} · 없음"):
+            gh = self.gh()
+            gh.body = self.BODY.replace("남은 지적:", old)
+            code, out = self.report(gh, self.SECTION.format(head=HEAD, left="없음"))
+            self.assertEqual(code, 0, out)
+            self.assertIn(self.FOLDED.format(head=HEAD, left="없음") + "\n🤖 footer\n", gh.body)
+
     def test_a_field_after_the_footer_is_not_written_over(self):  # it would be read as the report's own
         for field in ("등급: x", "    등급: x"):
             gh = self.gh()
