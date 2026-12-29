@@ -122,21 +122,21 @@
 
 | 도구 | 확인한 시작 화면 | 클라우드에서 확인한 것 | 승인이 필요했거나 확인하지 못한 것 |
 | --- | --- | --- | --- |
-| Claude Code 클라우드 | 대화형 CLI, 웹, 데스크톱 앱 | 병합 뒤 예약 없이 Issue 종료([#155](https://github.com/minjunkim-labs/baseline-e2e/pull/155)), 소유자 병합 앞에서 대기([#166](https://github.com/minjunkim-labs/baseline-e2e/pull/166)), Playwright | 내장 브라우저는 확인하지 못함 |
+| Claude Code 클라우드 | 대화형 CLI, 웹, 데스크톱 앱(원격 시작만 화면별로 확인) | 원격 시작, 병합 뒤 예약 없이 Issue 종료([#155](https://github.com/minjunkim-labs/baseline-e2e/pull/155)), 소유자 병합 앞에서 대기([#166](https://github.com/minjunkim-labs/baseline-e2e/pull/166)), Playwright | 나머지 결과는 어느 화면에서 시작했는지 구분하지 않음. 내장 브라우저는 확인하지 못함 |
 | Codex 클라우드 | `codex exec --cloud`(원격 Linux에서 실행) | `review-report`([#170](https://github.com/minjunkim-labs/baseline-e2e/pull/170)), CI 실패 복구([#171](https://github.com/minjunkim-labs/baseline-e2e/pull/171)) | 이 시작 화면의 브라우저는 확인하지 못함 |
 | Codex 클라우드 | 웹(기본 환경) | Playwright, 내장 브라우저 | `localhost` 접속에 승인 필요. GitHub 연결은 따로 해야 함 |
 | Antigravity 클라우드 | 대화형 CLI(`agy --remote-agent`) | macOS 확인 인계와 변경 뒤 재확인([#165](https://github.com/minjunkim-labs/baseline-e2e/pull/165)), CI 실패 복구([#167](https://github.com/minjunkim-labs/baseline-e2e/pull/167)) | `--print`는 지원하지 않음. 이 시작 화면의 브라우저는 확인하지 못함 |
 | Antigravity 클라우드 | 웹(Remote) | Playwright, 내장 브라우저 | 파일과 브라우저 사용에 승인 필요 |
 | Grok Build 클라우드 | 없음 | 없음 | 시험 당시 구독 조건 때문에 돌리지 못함. 지원하지 않는다는 뜻이 아님 |
 
-- 사람이 승인해서 끝난 실행은 무인 성공이 아니다. 위 결과를 무인 실행의 근거로 쓰지 않는다.
+- 위 결과를 무인 실행의 근거로 쓰지 않는다.
 - Mac이 꺼졌거나 오프라인일 때 이어지는지는 어느 도구에서도 확인하지 않았다.
 
 브라우저는 실행 위치를 먼저 정한 뒤 일에 맞게 고른다.
 
 1. 문서 읽기와 조회에는 브라우저를 쓰지 않는다.
 2. 반복하는 QA와 레이아웃 확인은 클라우드의 Playwright Chromium으로 한다.
-3. 화면을 살펴보며 찾는 일은 클라우드의 내장 브라우저로 한다. 없거나 막히면 Playwright로 한다.
+3. 화면을 살펴보며 찾는 일은 클라우드의 내장 브라우저로 한다. 없거나 오류로 쓸 수 없으면 Playwright로 한다. 승인이 거절됐으면 Playwright로 우회하지 않는다.
 4. 로그인이 필요한 서비스는 커넥터를 먼저 쓴다.
 5. Mac 앱이나 개인 브라우저 프로필은 그것이 꼭 필요한 단계에만 쓴다.
 
