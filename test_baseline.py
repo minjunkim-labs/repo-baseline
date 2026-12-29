@@ -2611,6 +2611,17 @@ class EnqueueTests(unittest.TestCase):
         self.assertIn(reason, out)
         self.assertEqual(gh.mutations, [])
 
+    def test_enqueue_reads_the_graphql_body_even_when_rest_saw_a_clean_report(self):
+        gh = self.gh()
+        graphql = gh.graphql
+
+        def changed(argv):
+            gh.body = REPORT.format(head=HEAD, grade="자동 병합", left="\n- [Spec] P0: 막음")
+            return graphql(argv)
+
+        with mock.patch.object(gh, "graphql", changed):
+            self.assertRefused(gh, "남은 지적")
+
     def test_easy_pr_with_a_clean_report_is_queued_at_that_head(self):
         self.assertQueued(self.gh())
 
@@ -3653,6 +3664,14 @@ class ReviewStatusTests(unittest.TestCase):
         return {"id": 2, "name": "CodeRabbit", "status": "completed" if done else "in_progress",
                 "conclusion": state if done else None, "app": {"id": 1}, "started_at": started}
 
+    def test_duplicate_findings_block_both_status_and_enqueue(self):
+        gh = self.resolved(self.gh())
+        gh.body = gh.body.replace("남은 지적: 없음", "남은 지적: 없음\n남은 지적: 없음")
+        code, out = self.status(gh)
+        self.assertEqual(code, 1, out)
+        self.assertIn("남은 지적", out)
+        EnqueueTests().assertRefused(gh, "남은 지적")
+
     def test_review_status_and_enqueue_agree_on_a_late_external_review_and_empty_fields(self):
         late = {"user": {"login": "coderabbitai[bot]"}, "created_at": "2026-01-01T00:20:00Z", "body": "새 지적"}
         enq = EnqueueTests()
@@ -3801,7 +3820,26 @@ class ReviewStatusTests(unittest.TestCase):
         import baseline as b
         left = ("\n- 보안 지적(비공개 전달)\n- [Standards] P3 baseline.py:1308 불확실: 정한 경로 목록이 코드 리터럴로만 있다"
                 "\n- [Spec] P3 POLICY.md:27 불확실: 사이트 빌드 안내가 `.md`만 말한다")
-        self.assertTrue(b.findings_block(REPORT.format(head=HEAD, grade="소유자 병합", left=left), relax=True, owner=True)[0])
+        self.assertTrue(b.ReviewSection.from_body(REPORT.format(head=HEAD, grade="소유자 병합", left=left)).blocks(relax=True, owner=True)[0])
+
+    def test_review_section_preserves_ambiguous_fields_across_headings(self):
+        import baseline as b
+        body = ("## Review\r\n  등급: 자동 병합\r\n## Review\n등급: 소유자 병합\n"
+                "재리뷰 예외: 1234567 문서만 고침\n## Review  \n남은 지적: 없음\n")
+        review = b.ReviewSection.from_body(body)
+        self.assertEqual(review.fields["등급"], "")
+        self.assertIsNone(review.fields["남은 지적"])
+        self.assertEqual(review.exceptions, {"1234567": "문서만 고침"})
+        self.assertEqual(review.blocks(required=True), (True, []))
+        with self.assertRaises(TypeError):
+            review.fields["등급"] = "자동 병합"
+
+    def test_managed_block_contents_are_ignored_but_its_markers_still_block_after_findings(self):
+        import baseline as b
+        review = b.ReviewSection.from_body("## Review\n남은 지적: 없음\n<!-- baseline:start -->\n"
+                                           "리뷰한 head: 숨김\n<!-- baseline:end -->\n")
+        self.assertIsNone(review.fields["리뷰한 head"])
+        self.assertEqual(review.blocks(), (True, []))
 
     def test_which_remaining_findings_block_and_what_lifts_each(self):
         """POLICY §3·§5: a plain P2 does not block here (auto_code_problems asks for its 처리), a 재리뷰 예외 (relax) lifts P1,
@@ -3845,19 +3883,19 @@ class ReviewStatusTests(unittest.TestCase):
         for (left, blocks), relaxed, owned, required in itertools.product(table, *[(False, True)] * 3):
             with self.subTest(left=left, relax=relaxed, owner=owned, required=required):
                 body = f"## Review\n\n등급: 소유자 병합\n남은 지적:{left}\n\n## Summary by CodeRabbit\nc\n"
-                self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], blocks(relaxed, owned))
+                self.assertEqual(b.ReviewSection.from_body(body).blocks(relaxed, required, owned)[0], blocks(relaxed, owned))
         for relaxed, owned, required in itertools.product(*[(False, True)] * 3):
             for body in ("## Review\n\n등급: 소유자 병합\n", "## Review\n\n남은 지적:\n", "## Summary\nx\n",
                          "## Review \n\n남은 지적: 있음\n"):
                 with self.subTest(body=body, relax=relaxed, owner=owned, required=required):
-                    self.assertEqual(b.findings_block(body, relaxed, required, owned)[0], required)
+                    self.assertEqual(b.ReviewSection.from_body(body).blocks(relaxed, required, owned)[0], required)
 
     def test_a_line_after_없음_is_checked_like_one_after_a_list(self):
         import baseline as b
         head = "## Review\n리뷰한 head: x\n등급: 자동 병합\n남은 지적: 없음\n{}"
-        self.assertEqual(b.findings_block(head.format("보안 지적(비공개 전달)\n")), (True, []))
-        self.assertEqual(b.findings_block(head.format("버린 지적: 없음\n")), (False, []))
-        self.assertEqual(b.findings_block(head.format("")), (False, []))
+        self.assertEqual(b.ReviewSection.from_body(head.format("보안 지적(비공개 전달)\n")).blocks(), (True, []))
+        self.assertEqual(b.ReviewSection.from_body(head.format("버린 지적: 없음\n")).blocks(), (False, []))
+        self.assertEqual(b.ReviewSection.from_body(head.format("")).blocks(), (False, []))
 
     def test_coderabbit_html_comment_after_the_findings_is_not_stray(self):
         import baseline as b
@@ -3865,18 +3903,18 @@ class ReviewStatusTests(unittest.TestCase):
         head = "## Review\n리뷰한 head: x\n등급: 자동 병합\n남은 지적: {}\n"
         for left in ("없음", "\n- [Spec] P2: 낫다"):
             for tail in (note, "\n" + note):
-                self.assertFalse(b.findings_block(head.format(left) + tail)[0], (left, tail))
-        self.assertTrue(b.findings_block(head.format("없음") + "보안 지적(비공개 전달)\n" + note)[0])
-        self.assertTrue(b.findings_block(head.format("\n- [Spec] P2: 낫다") + "보안 지적(비공개 전달)\n" + note)[0])
+                self.assertFalse(b.ReviewSection.from_body(head.format(left) + tail).blocks()[0], (left, tail))
+        self.assertTrue(b.ReviewSection.from_body(head.format("없음") + "보안 지적(비공개 전달)\n" + note).blocks()[0])
+        self.assertTrue(b.ReviewSection.from_body(head.format("\n- [Spec] P2: 낫다") + "보안 지적(비공개 전달)\n" + note).blocks()[0])
 
     def test_only_a_one_line_coderabbit_comment_is_skipped_after_the_findings(self):
         import baseline as b
         head = "## Review\n리뷰한 head: x\n등급: 자동 병합\n남은 지적: 없음\n"
         for tail in ("<!-- c -->\n보안 지적(비공개 전달)\n", "<!--\n- [Spec] P0: 숨김\n-->\n",
                      "<!-- coderabbit -->\n<!-- c -->\n보안 지적(비공개 전달)\n", "<!-- a\ncoderabbit -->\n"):
-            self.assertTrue(b.findings_block(head + tail)[0], tail)
+            self.assertTrue(b.ReviewSection.from_body(head + tail).blocks()[0], tail)
         for tail in ("<!-- coderabbit-ai-generated:v1 -->\n\n<!-- coderabbit-ai-generated:v1 -->\n", "\n<!-- coderabbit-ai-generated:v1 -->\n"):
-            self.assertFalse(b.findings_block(head + tail)[0], tail)
+            self.assertFalse(b.ReviewSection.from_body(head + tail).blocks()[0], tail)
 
     def test_the_real_pr_body_with_coderabbit_comments_is_not_stray(self):
         import baseline as b
@@ -3885,8 +3923,8 @@ class ReviewStatusTests(unittest.TestCase):
             "버린 지적: CodeRabbit 1건, 이미 있는 검사다.\n\n<!-- This is an auto-generated comment: release notes by coderabbit.ai -->\n\n"
             "<!-- coderabbit-ai-generated:v1 -->\n\n## Summary by CodeRabbit\n\n* **버그 수정**\n\n"
             "<!-- end of auto-generated comment: release notes by coderabbit.ai -->\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n")
-        self.assertEqual(b.findings_block(body), (False, []))
-        self.assertEqual(b.findings_block(body.replace("버린 지적: CodeRabbit 1건, 이미 있는 검사다.\n", "")), (False, []))
+        self.assertEqual(b.ReviewSection.from_body(body).blocks(), (False, []))
+        self.assertEqual(b.ReviewSection.from_body(body.replace("버린 지적: CodeRabbit 1건, 이미 있는 검사다.\n", "")).blocks(), (False, []))
 
     def test_an_easy_pr_needs_the_grade_line_and_a_findings_line_like_enqueue(self):
         for old, new, reason in (("등급: 자동 병합\n", "", "「등급」이 없다"), ("남은 지적: 없음\n", "", "「남은 지적」이"),
@@ -4153,11 +4191,12 @@ class ReviewStatusTests(unittest.TestCase):
         self.assertIn("## Review\n\n등급: 소유자 병합\n\n<details><summary>리뷰 기록</summary>\n\n", folded)
         self.assertIn("\n\n</details>\n\n버린 지적: 없음\n\n남은 지적: \n- [Spec] P2: 이름\n\n## Summary by CodeRabbit", folded)
         for body in (old, folded):
-            lines = b.section(body.encode(), "Review")
-            self.assertEqual(b.review_fields(body), {"리뷰한 head": HEAD, "보안 리뷰": None, "등급": "소유자 병합", "남은 지적": " (목록이 이어진다)"})
-            self.assertEqual(b.findings_block(body), (False, ["[Spec] P2: 이름"]))
-            self.assertEqual(b.exception_reasons(lines), {HEAD[:7]: "문서만 고쳤다"})
-            self.assertEqual(b.report_problems("\n\n".join(b.review_parts(body)[1]), HEAD), [])
+            review = b.ReviewSection.from_body(body)
+            self.assertEqual(review.fields, {"리뷰한 head": HEAD, "보안 리뷰": None, "등급": "소유자 병합", "남은 지적": " (목록이 이어진다)"})
+            self.assertEqual(b.ReviewSection.from_body(body).blocks(), (False, ["[Spec] P2: 이름"]))
+            self.assertEqual(review.exceptions, {HEAD[:7]: "문서만 고쳤다"})
+            text = "\n\n".join(b.review_parts(body)[1])
+            self.assertEqual(b.report_problems(text, b.ReviewSection.from_report(text), HEAD), [])
         self.assertEqual(b.fold_review("\n\n".join(b.review_parts(folded)[1])), b.fold_review("\n\n".join(report)))
 
     def test_the_oldest_supported_parser_reads_a_folded_body(self):
@@ -5013,6 +5052,16 @@ class ReviewReportTests(unittest.TestCase):
     REVIEW = (f"review\n코드 리뷰: {HEAD}", "model-a", "high", "end_turn")
     SECURITY = (f"prompts/review.md\n보안 리뷰: {HEAD}", "model-b", "high", "end_turn")
 
+    def test_no_record_and_automatic_docs_do_not_open_session_logs(self):
+        import baseline as b
+        text = self.SECTION.format(head=HEAD, left="없음")
+        with mock.patch.object(b, "session_review_runs") as records:
+            for changes, reason in ((None, "다른 세션"), ({"docs/guide.md": b"x"}, None)):
+                gh = self.gh(changes)
+                code, out = self.report(gh, text, no_record=reason)
+                self.assertEqual(code, 0, out)
+            records.assert_not_called()
+
     def test_the_review_line_comes_from_the_run_record_of_the_subagent_told_to_review_the_head(self):
         gh = self.gh()
         code, out = self.recorded(gh, self.SECTION.format(head=HEAD, left="없음"),
@@ -5354,7 +5403,7 @@ class ReviewReportTests(unittest.TestCase):
         self.assertEqual(gh.body.count("재리뷰 예외:"), 1, gh.body)
         self.assertIn(f"재리뷰 예외: {HEAD} 리뷰 지적 1을 그대로 고쳤다\n", gh.body)
         import baseline as b
-        self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)
+        self.assertEqual(b.ReviewSection.from_body(gh.body).fields["리뷰한 head"], self.REVIEWED)
 
     def test_owner_decision_relabels_only_the_p1_items_and_keeps_the_reviewer_s_report(self):
         items = "- [Spec] P1: assets/app.png.import:1 불확실: 고를 일\n- [Standards] P2: 이름\n- [Spec] P1: 보안 지적(비공개 전달)\n"
@@ -5366,7 +5415,7 @@ class ReviewReportTests(unittest.TestCase):
             self.assertIn("남은 지적:\n- [소유자 판단] P1: assets/app.png.import:1 불확실: 고를 일\n- [Standards] P2: 이름\n"
                           "- [Spec] P1: 보안 지적(비공개 전달)\n", gh.body)
             import baseline as b
-            self.assertEqual(b.review_fields(gh.body)["리뷰한 head"], self.REVIEWED)
+            self.assertEqual(b.ReviewSection.from_body(gh.body).fields["리뷰한 head"], self.REVIEWED)
             self.assertEqual("재리뷰 예외:" in gh.body, len(extra) > 1)
 
     def test_owner_decision_works_on_the_reviewed_head_itself(self):
@@ -5614,7 +5663,7 @@ class ReviewReportTests(unittest.TestCase):
         import baseline as b
         paths = ["a/1.png", "a/2.png", "a/1.png.import", "a/2.png.import", "src/x.py", "docs/n.md"]
         def problems(scope):
-            return b.scope_problems("검토 범위: " + scope + "\n", paths)
+            return b.scope_problems(b.ReviewSection.from_report("검토 범위: " + scope + "\n"), paths)
         ok = "2/6 (건너뜀: *.png 2개 — 생성 바이너리; *.png.import 2개 — Godot 생성 파일)"
         self.assertEqual(problems(ok), [])
         self.assertEqual(problems("3/6 (건너뜀: a/1.png — 이유; *.png.import 2개 — 이유)"), [])
@@ -5623,7 +5672,7 @@ class ReviewReportTests(unittest.TestCase):
             self.assertIn("묶어 건너뛸 수 없다", problems(f"5/6 (건너뜀: *.{ext} 1개 — 이유)")[0], ext)
         self.assertIn("묶어 건너뛸 수 없다", problems("4/6 (건너뜀: *.import 2개 — 이유)")[0])
         self.assertIn("묶어 건너뛸 수 없다", problems("5/6 (건너뜀: *.glb.import 1개 — 이유)")[0])
-        self.assertIn("실제 0개", b.scope_problems("검토 범위: 5/6 (건너뜀: *.png.import 1개 — 이유)\n", ["a.png", "b.glb.import", "c.png", "d.png", "e.png", "f.png"])[0])
+        self.assertIn("실제 0개", b.scope_problems(b.ReviewSection.from_report("검토 범위: 5/6 (건너뜀: *.png.import 1개 — 이유)\n"), ["a.png", "b.glb.import", "c.png", "d.png", "e.png", "f.png"])[0])
         self.assertTrue(problems("0/6 (건너뜀: **/* 6개 — 이유)"))
         self.assertTrue(problems("0/6 (건너뜀: src/* 1개 — 이유)"))
         self.assertIn("두 번", problems("2/6 (건너뜀: *.png 2개 — 이유; *.png 2개 — 이유)")[0])
@@ -5717,8 +5766,8 @@ class ReviewReportTests(unittest.TestCase):
             self.assertLess(marker, body.index("<!-- coderabbit-ai-generated:v1 -->"))
             self.assertLess(body.index("<!-- coderabbit-ai-generated:v1 -->"), ending)
             self.assertTrue(body.endswith("\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_\n"), body)
-            for parser in (b, old):
-                self.assertEqual(parser.findings_block(body), (False, items), body)
+            self.assertEqual(b.ReviewSection.from_body(body).blocks(), (False, items), body)
+            self.assertEqual(old.findings_block(body), (False, items), body)
 
     def test_dismissed_findings_are_shown_and_never_read_as_remaining(self):
         import baseline as b
@@ -5729,7 +5778,7 @@ class ReviewReportTests(unittest.TestCase):
             code, out = self.report(gh, text)
             self.assertEqual(code, 0, out)
             self.assertIn("</details>\n\n버린 지적:" + dismissed + "\n\n남은 지적: 없음\n", gh.body)
-            self.assertEqual(b.findings_block(gh.body), (False, []))
+            self.assertEqual(b.ReviewSection.from_body(gh.body).blocks(), (False, []))
 
     def test_a_kept_paragraph_that_changes_a_field_is_not_written(self):
         gh = self.gh()

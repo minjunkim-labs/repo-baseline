@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import MappingProxyType
 from urllib.parse import quote
 
 VERSION = "2.17.0"
@@ -3137,25 +3138,6 @@ def gh_graphql(query, token=None, **fields):
     return data["data"]
 
 
-def review_fields(body):
-    """The `## Review` fields enqueue and review-status read, each from exactly one `name: value` line.
-
-    None: no line, or one line left blank as the PR template has it. "": two lines, so neither is read."""
-    lines = section(body.encode("utf-8"), "Review")
-    fields = {}
-    for name in ("리뷰한 head", "보안 리뷰", "등급", "남은 지적"):
-        at = [i for i, line in enumerate(lines) if line.startswith(f"{name}:")]
-        if len(at) != 1:
-            fields[name] = None if not at else ""
-            continue
-        value = lines[at[0]][len(name) + 1:].strip().strip("`")
-        if at[0] + 1 < len(lines) and lines[at[0] + 1].startswith(("- ", "* ")):
-            fields[name] = value + " (목록이 이어진다)"
-        else:
-            fields[name] = value or None
-    return fields
-
-
 BOT_MARK = re.compile(r"<!--(?:(?!-->).)*coderabbit(?:(?!-->).)*-->\s*")
 OWNER_ITEM = re.compile(r"\[소유자 판단\] P1:")
 
@@ -3163,30 +3145,59 @@ OWNER_ITEM = re.compile(r"\[소유자 판단\] P1:")
 HANDLED = re.compile(r"\(처리: *(?!<)[^()\s][^()]*\)$")
 
 
-def findings_block(body, relax=False, required=False, owner=False):
-    """(blocks, soft): whether the 「남은 지적」 keeps the PR from merging, and the items that print but do not.
+class ReviewSection(namedtuple("ReviewSection", "lines fields")):
+    """One immutable reading of a PR body. A new GitHub read gets a new section."""
+    __slots__ = ()
 
-    Only `- [Spec|Standards] P2:` items do not block (REVIEW.md: P2 is a suggestion). With relax (an owner-merge PR whose later
-    commits all carry a 재리뷰 예외, POLICY §5) `P1` items do not block either. With owner (owner-merge
-    PRs only) `- [소유자 판단] P1:` items do not block: the caller reports them as 소유자 판단 대기. P0, 보안 지적, 외부 리뷰 미판정 and
-    items without a recognizable severity always do. required: a missing line blocks too. A line right after the list
-    that is not the next field (or the `---` or `🤖` footer line) blocks: `보안 지적(비공개 전달)` written without `- `
-    is still a finding, and so is `- [Spec] P2: 보안 지적(비공개 전달)`. Blank lines and one-line HTML comments that
-    contain `coderabbit` (the bot's trailing markers) are skipped first; a multi-line or other comment is stray."""
-    left = review_fields(body)["남은 지적"]
-    if left is None:
-        return required, []
-    lines = section(body.encode("utf-8"), "Review")
-    items = finding_items(lines) if left == " (목록이 이어진다)" else []
-    at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
-    after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
-    after = list(itertools.dropwhile(BOT_MARK.fullmatch, after))
-    stray = bool(after) and not after[0].startswith(REPORT_FIELDS + FOOTER)
-    if left == "없음":
-        return stray, []
-    soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:") + (r"|" + OWNER_ITEM.pattern if owner else ""))
-    marked = any(mark in item for item in items for mark in ("보안 지적", "외부 리뷰 미판정"))
-    return stray or marked or not items or not all(soft.match(item) for item in items), items
+    @classmethod
+    def from_body(cls, body):
+        # Missing or blank fields are None. Duplicates are "" and must not pass as missing.
+        lines = tuple(section(body.encode("utf-8"), "Review"))
+        fields = {}
+        for name in ("리뷰한 head", "보안 리뷰", "등급", "남은 지적"):
+            at = [i for i, line in enumerate(lines) if line.startswith(f"{name}:")]
+            if len(at) != 1:
+                fields[name] = None if not at else ""
+                continue
+            value = lines[at[0]][len(name) + 1:].strip().strip("`")
+            if at[0] + 1 < len(lines) and lines[at[0] + 1].startswith(("- ", "* ")):
+                fields[name] = value + " (목록이 이어진다)"
+            else:
+                fields[name] = value or None
+        return cls(lines, MappingProxyType(fields))
+
+    @classmethod
+    def from_report(cls, text):
+        return cls.from_body("## Review\n" + text)
+
+    @property
+    def exceptions(self):
+        return {m[1]: m[2].strip() for line in self.lines if (m := EXCEPTION_RE.fullmatch(line))}
+
+    def blocks(self, relax=False, required=False, owner=False):
+        """(blocks, soft): whether the 「남은 지적」 keeps the PR from merging, and the items that print but do not.
+
+        Only `- [Spec|Standards] P2:` items do not block (REVIEW.md: P2 is a suggestion). With relax (an owner-merge PR whose later
+        commits all carry a 재리뷰 예외, POLICY §5) `P1` items do not block either. With owner (owner-merge
+        PRs only) `- [소유자 판단] P1:` items do not block: the caller reports them as 소유자 판단 대기. P0, 보안 지적, 외부 리뷰 미판정 and
+        items without a recognizable severity always do. required: a missing line blocks too. A line right after the list
+        that is not the next field (or the `---` or `🤖` footer line) blocks: `보안 지적(비공개 전달)` written without `- `
+        is still a finding, and so is `- [Spec] P2: 보안 지적(비공개 전달)`. Blank lines and one-line HTML comments that
+        contain `coderabbit` (the bot's trailing markers) are skipped first; a multi-line or other comment is stray."""
+        left = self.fields["남은 지적"]
+        if left is None:
+            return required, []
+        lines = self.lines
+        items = finding_items(lines) if left == " (목록이 이어진다)" else []
+        at = [i for i, line in enumerate(lines) if line.startswith("남은 지적:")]
+        after = lines[at[0] + 1 + len(items):] if len(at) == 1 else []
+        after = list(itertools.dropwhile(BOT_MARK.fullmatch, after))
+        stray = bool(after) and not after[0].startswith(REPORT_FIELDS + FOOTER)
+        if left == "없음":
+            return stray, []
+        soft = re.compile(r"\[(?:Spec|Standards)\] " + (r"P[12]:" if relax else "P2:") + (r"|" + OWNER_ITEM.pattern if owner else ""))
+        marked = any(mark in item for item in items for mark in ("보안 지적", "외부 리뷰 미판정"))
+        return stray or marked or not items or not all(soft.match(item) for item in items), items
 
 
 def required_checks(repo, branch):
@@ -3356,7 +3367,7 @@ def open_review_threads(repo, number, comments, node):
             for c in firsts if resolved[c["id"]] is False]
 
 
-def auto_code_problems(snap, fields, body):
+def auto_code_problems(snap, review):
     """Why a code PR is not ready for 자동 병합 (POLICY §3); enqueue and review-status share it.
 
     No person reads this diff, so nothing here rests on 「the owner sees it」: the report is on this very head, with no
@@ -3364,18 +3375,18 @@ def auto_code_problems(snap, fields, body):
     why = []
     if not auto_code_on(snap.read(snap.base, "AGENTS.md")):
         why.append(f"base의 AGENTS.md에 `{CODE_STANDING}` 줄이 없다")
-    if fields["등급"] is None:
+    if review.fields["등급"] is None:
         why.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
-    if fields["리뷰한 head"] != snap.head:
+    if review.fields["리뷰한 head"] != snap.head:
         why.append(f"리뷰 보고의 「리뷰한 head」가 지금 head {snap.head}가 아니다(자동 병합하는 코드는 재리뷰 예외를 받지 않는다)" + HAND_WRITTEN)
-    blocks, soft = findings_block(body, required=True)
+    blocks, soft = review.blocks(required=True)
     waiting = [item for item in soft if not (m := HANDLED.search(item.strip())) or "소유자" in m[0]]
     if blocks or waiting:
         why.append("「남은 지적」에 처리를 적지 않았거나 소유자가 정할 항목이 있다(P2 끝에 `(처리: <Issue 번호나 넘기는 까닭>)`을 적는다)")
     return why
 
 
-def named_merge_problems(snap, report, fields, body):
+def named_merge_problems(snap, report, review):
     """Why an agent may not queue this owner-merge PR even when the owner named it (POLICY §5 지목 병합); enqueue and
     review-status share it. Whether the owner named it is not here: no program can read that.
 
@@ -3397,21 +3408,21 @@ def named_merge_problems(snap, report, fields, body):
               if (is_sensitive(p, patterns) or not needs_no_review(p)) and (p not in listed or unreadable(listed[p]))]
     raised = [] if report["kind"] == "owner" else ["리뷰가 등급을 소유자 병합으로 올렸다"]
     why = [f"소유자가 GitHub 화면에서만 넣는 변경이다: {reason}" for reason in report["screen_only"] + closed + unread + raised]
-    if fields["등급"] is None:
+    if review.fields["등급"] is None:
         why.append("리뷰 보고에 「등급」이 없다" + HAND_WRITTEN)
-    security = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")
-    for name, seen in (("리뷰한 head", fields["리뷰한 head"]), ("보안 리뷰", security and security[1])):
+    security = SECURITY_RE.fullmatch(review.fields["보안 리뷰"] or "")
+    for name, seen in (("리뷰한 head", review.fields["리뷰한 head"]), ("보안 리뷰", security and security[1])):
         if seen != snap.head and not (seen and snap.same_change(seen)):
             why.append(f"「{name}」가 지금 head {snap.head}를 본 것이 아니다(지목 병합은 재리뷰 예외를 받지 않는다)")
-    if findings_block(body, required=True)[0]:
+    if review.blocks(required=True)[0]:
         why.append("리뷰 보고의 「남은 지적」이 「없음」 한 줄이 아니고 P2뿐인 목록도 아니다(소유자가 정할 P1은 GitHub 화면에서 본다)")
     return why
 
 
-def security_problem(snap, fields, body, same):
+def security_problem(snap, review, same):
     """Why the 「보안 리뷰」 of an owner-merge PR does not stand at head (POLICY §3), or None. The head it saw counts as the
     reviewed head does (POLICY §5). same: a reviewed head whose own change is already known to equal head's, or None."""
-    match = SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")
+    match = SECURITY_RE.fullmatch(review.fields["보안 리뷰"] or "")
     if not match:
         return ("Review 칸의 「보안 리뷰」가 없거나 `<본 head의 40자 SHA> · 없음`·`<SHA> · 지적 <N>개` 꼴이 아니다. "
                 "prompts/review.md로 보안 리뷰를 한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
@@ -3421,7 +3432,7 @@ def security_problem(snap, fields, body, same):
     commits, why = snap.compare(seen)
     if why:
         return f"「보안 리뷰」가 본 {seen[:7]} 뒤의 커밋을 확인하지 못했다. 지금 head로 보안 리뷰를 다시 한다"
-    named = excepted(commits, exception_reasons(section(body.encode("utf-8"), "Review")))
+    named = excepted(commits, review.exceptions)
     missing = [sha[:7] for sha in commits if sha not in named]
     return (f"「보안 리뷰」가 본 {seen[:7]} 뒤 커밋의 `재리뷰 예외:` 줄이 Review 칸에 없다: " + ", ".join(missing)
             + ". POLICY §5의 재리뷰 예외이면 `review-report <PR> --exception <SHA>=<까닭>`으로 쓰고, 아니면 보안 리뷰를 다시 한다") if missing else None
@@ -3583,7 +3594,8 @@ def single_review_status(args):
         blocked = changes_requested(reviews)
         issue_comments = pages(f"repos/{repo}/issues/{number}/comments")
         body = pr.get("body") or ""
-        fields = review_fields(body)
+        review = ReviewSection.from_body(body)
+        fields = review.fields
         kind = pr_kind(report, fields)
         reported, extra = fields["리뷰한 head"], None
         docs = None
@@ -3594,9 +3606,9 @@ def single_review_status(args):
             extra, _ = snap.compare(reported)
         if kind == "light" and reported != head:
             docs = docs_after_review(snap, reported)
-        unready = auto_code_problems(snap, fields, body) if kind == "code" else []
+        unready = auto_code_problems(snap, review) if kind == "code" else []
         if kind == "owner":
-            unready += [problem for problem in [security_problem(snap, fields, body, same)] if problem]
+            unready += [problem for problem in [security_problem(snap, review, same)] if problem]
         agents = snap.read(snap.base, "AGENTS.md")
         named = kind == "owner" and named_merge_paths(snap.on_base_branch("AGENTS.md")) is not None
         by_owner = kind == "owner" or report["fork"] or not standing_on(agents)
@@ -3611,7 +3623,7 @@ def single_review_status(args):
         if named:
             named_left = ["fork PR이다"] if report["fork"] else []
             named_left += [] if standing_on(agents) else ["base의 AGENTS.md에 상시 지시 줄이 없다"]
-            named_left += refused + ([unchecked] if unchecked else []) + named_merge_problems(snap, report, fields, body)
+            named_left += refused + ([unchecked] if unchecked else []) + named_merge_problems(snap, report, review)
         elif not by_owner:  # the cloud proxy blocks the lookup, and the enqueue workflow does it there
             by_owner = bool(refused) or (unchecked is not None and not cloud)
         moved = snap.moved()
@@ -3662,7 +3674,7 @@ def single_review_status(args):
             left.append(f"Review 칸의 「리뷰한 head」가 지금 head가 아니다({show(docs)}). 리뷰한 뒤 `review-report`로 쓴다" + HAND_WRITTEN)
         elif reported != head and kind == "owner":
             if extra is not None:
-                named = excepted(extra, exception_reasons(section((pr.get("body") or "").encode("utf-8"), "Review")))
+                named = excepted(extra, review.exceptions)
                 missing = [sha[:7] for sha in extra if sha not in named]
                 if missing:
                     left.append("리뷰한 head 뒤 커밋의 `재리뷰 예외:` 줄이 Review 칸에 없다: " + ", ".join(missing)
@@ -3690,7 +3702,7 @@ def single_review_status(args):
                 return 2
             if late:
                 (left if named_left is None else named_left).append("리뷰 보고 뒤의 판정하지 않은 외부 리뷰: " + ", ".join(late))
-    blocks, soft = (False, []) if kind == "code" else findings_block(body, covered, kind == "light", kind == "owner")
+    blocks, soft = (False, []) if kind == "code" else review.blocks(relax=covered, required=kind == "light", owner=kind == "owner")
     owner = [] if blocks else [item for item in soft if OWNER_ITEM.match(item)]
     if blocks:
         left.append("Review 칸의 「남은 지적」이 「남은 지적: 없음」 한 줄이 아니다(막지 않는 지적 P2"
@@ -3756,7 +3768,7 @@ def enqueue_problems(repo, number, sha, remote, owner_instructed=False):
 
     owner_instructed: the caller says the owner named this PR. It opens 지목 병합 for an owner-merge PR and lifts no check."""
     first = gh_api(f"repos/{repo}/pulls/{number}")
-    written = review_fields(first.get("body") or "")
+    written = ReviewSection.from_body(first.get("body") or "").fields
     hinted = written["등급"] == AUTO and written["리뷰한 head"] == sha
     early = [] if first["head"]["sha"] == sha or hinted else [f"head가 {sha}가 아니라 {first['head']['sha']}다"]
     if (first["head"].get("repo") or {}).get("full_name") != first["base"]["repo"]["full_name"]:
@@ -3779,7 +3791,8 @@ def enqueue_problems(repo, number, sha, remote, owner_instructed=False):
     if not standing_on(snap.read(snap.base, "AGENTS.md")):
         problems.append("base의 AGENTS.md에 상시 지시 줄이 없다")
     problems += account_problems(repo, report, snap.commits())
-    fields = review_fields(pr["body"] or "")
+    review = ReviewSection.from_body(pr["body"] or "")
+    fields = review.fields
     if fields["등급"] is not None and fields["등급"] not in GRADES:
         problems.append(f"「등급」이 {'·'.join(GRADES)} 중 하나가 아니다")
     kind = pr_kind(report, fields)
@@ -3794,10 +3807,10 @@ def enqueue_problems(repo, number, sha, remote, owner_instructed=False):
     elif kind == "light" and report["head"] != sha and docs_after_review(snap, sha) is None:
         problems.append(f"리뷰한 head 뒤 커밋이 문서만 바꿨다. 지금 head {report['head']}로 다시 부른다(POLICY §5)")
     if kind == "code":
-        problems += auto_code_problems(snap, fields, pr["body"] or "")
+        problems += auto_code_problems(snap, review)
     elif kind == "owner" and owner_instructed:
-        problems += named_merge_problems(snap, report, fields, pr["body"] or "")
-    elif findings_block(pr["body"] or "", required=kind == "light")[0]:
+        problems += named_merge_problems(snap, report, review)
+    elif review.blocks(required=kind == "light")[0]:
         problems.append("리뷰 보고의 「남은 지적」이 「없음」 한 줄이 아니고 P2뿐인 목록도 아니다")
     threads = pr["reviewThreads"]
     open_threads = sum(1 for t in threads["nodes"] if not t["isResolved"]) + threads["totalCount"] - len(threads["nodes"])
@@ -3949,12 +3962,11 @@ def asset_key(path):
     return ext if dot and ext in ASSET_SUFFIXES else None
 
 
-def scope_problems(text, paths):
+def scope_problems(review, paths):
     """Why 「검토 범위」 does not account for every changed file of the PR (paths).
 
     It cannot show a file was read, only that the reviewer wrote down how many were and which were skipped."""
-    lines = section(("## Review\n" + text).encode("utf-8"), "Review")
-    at = [line for line in lines if line.startswith("검토 범위:")]
+    at = [line for line in review.lines if line.startswith("검토 범위:")]
     if len(at) != 1:
         return ["「검토 범위」가 한 줄이 아니다"]
     found = SCOPE_RE.fullmatch(at[0][len("검토 범위:"):].strip().strip("`"))
@@ -3994,9 +4006,9 @@ def scope_problems(text, paths):
     return problems
 
 
-def cite_problems(snap, text, paths):
+def cite_problems(snap, review, paths):
     """Findings that cite `path:line` outside the head version of a changed file: the position drifted."""
-    items = finding_items(section(("## Review\n" + text).encode("utf-8"), "Review"))
+    items = finding_items(review.lines)
     problems, length = [], {}
     for item in items:
         for path, first, last in CITE_RE.findall(item):
@@ -4014,12 +4026,11 @@ def cite_problems(snap, text, paths):
     return problems
 
 
-def report_problems(text, head):
+def report_problems(text, review, head):
     """Why a `## Review` section text is not one enqueue can read, checked with enqueue's own parser."""
     if any(line.startswith("## ") for line in text.splitlines()):
         return ["Review 칸 안에 `## ` 제목 줄이 있다"]
-    lines = section(("## Review\n" + text).encode("utf-8"), "Review")
-    fields = review_fields("## Review\n" + text)
+    lines, fields = review.lines, review.fields
     problems = [] if fields["리뷰한 head"] == head else [f"「리뷰한 head」가 지금 PR head {head}가 아니다"]
     if fields["등급"] not in GRADES:
         problems.append(f"「등급」이 {'·'.join(GRADES)} 중 하나 한 줄이 아니다")
@@ -4087,7 +4098,7 @@ def signature(after):
 
 
 def strays(after):
-    """The paragraphs between the report and what signature() keeps. One right after 「남은 지적」 blocks the merge (findings_block)."""
+    """The paragraphs between the report and what signature() keeps. One right after 「남은 지적」 blocks the merge (ReviewSection.blocks)."""
     return [p for p in after if p not in signature(after)]
 
 
@@ -4102,9 +4113,9 @@ def replace_review(body, text):
 def write_problem(body, new, text):
     """Why new, replace_review's body for this report text, is not what was meant, or None. It is read back before the write,
     or the command could drop a signature or change a verdict and still say it wrote the report."""
-    want, got = (section(b.encode("utf-8"), "Review") for b in ("## Review\n" + text, new))
-    if (review_fields(new) != review_fields("## Review\n" + text) or finding_items(got) != finding_items(want)
-            or exception_reasons(got) != exception_reasons(want)):
+    want, got = ReviewSection.from_report(text), ReviewSection.from_body(new)
+    if (got.fields != want.fields or finding_items(got.lines) != finding_items(want.lines)
+            or got.exceptions != want.exceptions):
         return "본문의 남은 문단이 Review 칸 값을 바꾼다"
     (before, _, after, tail), (left, _, kept, right) = review_parts(body), review_parts(new)
     if any(p not in kept for p in signature(after)):
@@ -4112,16 +4123,6 @@ def write_problem(body, new, text):
     if (left, right) != (before, tail):
         return "Review 칸 밖의 글이 바뀐다"
     return None
-
-
-def exception_reasons(lines):
-    """{SHA as written: reason} of the `재리뷰 예외:` lines among the Review section's lines."""
-    found = {}
-    for line in lines:
-        match = EXCEPTION_RE.fullmatch(line.strip())
-        if match:
-            found[match[1]] = match[2].strip()
-    return found
 
 
 def excepted(commits, written):
@@ -4192,13 +4193,13 @@ def owner_decision(text):
     return "\n".join(lines), moved
 
 
-def exception_problems(snap, text, given, kind):
+def exception_problems(snap, review, given, kind):
     """(why `review-report --exception` cannot add these lines to the report text, {full SHA: reason} to write).
 
     given: {SHA as typed: reason}. kind: pr_kind's, as review-status reads it."""
     if kind != "owner":
         return ["재리뷰 예외는 소유자 병합 PR만 쓴다. 자동 병합 PR은 새 head를 다시 리뷰한다(POLICY §5)"], {}
-    fields = review_fields("## Review\n" + text)
+    fields = review.fields
     reported, security = fields["리뷰한 head"], SECURITY_RE.fullmatch(fields["보안 리뷰"] or "")
     seen = {reported} | ({security[1]} if security else set())
     commits = []
@@ -4220,7 +4221,7 @@ def exception_problems(snap, text, given, kind):
             problems.append(f"--exception으로 커밋 {hits[0][:7]}를 두 번 줬다")
         else:
             resolved[hits[0]] = reason
-    written = excepted(commits, exception_reasons(section(("## Review\n" + text).encode("utf-8"), "Review")))
+    written = excepted(commits, review.exceptions)
     missing = [sha[:7] for sha in commits if sha not in resolved and sha not in written]
     if missing:
         problems.append("리뷰나 보안 리뷰가 본 head 뒤 커밋마다 까닭이 있어야 한다. 빠진 커밋: " + ", ".join(missing))
@@ -4444,6 +4445,12 @@ RUN_RECORDS = (("CLAUDE_CODE_SESSION_ID", claude_runs), ("CODEX_THREAD_ID", code
                ("GEMINI_CLI", gemini_runs), ("GROK_SESSION_ID", grok_runs))
 
 
+def session_review_runs():
+    """Read completed subagent runs for the active platform sessions."""
+    return [run for name, read in RUN_RECORDS if re.fullmatch(r"[0-9A-Za-z_-]+", os.environ.get(name) or "")
+            for run in read(os.environ[name])]
+
+
 def review_line(text, value):
     """The report text with `리뷰: value` as its only 「리뷰」 line."""
     lines = text.split("\n")
@@ -4451,7 +4458,7 @@ def review_line(text, value):
     return "\n".join(lines[:at] + [f"리뷰: {value}"] + [line for line in lines[at:] if not line.strip().startswith("리뷰:")])
 
 
-def match_review_runs(text, kind, no_record):
+def match_review_runs(text, fields, kind, no_record):
     """(the text with 「리뷰」 filled from the run records, why the report may not be written). kind: preflight's, not the report's.
 
     The report needs a finished subagent of this session whose prompt said `코드 리뷰: <the reviewed head>`, and for an owner-merge
@@ -4461,14 +4468,11 @@ def match_review_runs(text, kind, no_record):
         old = " / ".join(line.strip()[len("리뷰:"):].strip() for line in text.split("\n") if line.strip().startswith("리뷰:"))
         old = re.sub(r" \(실행 기록 .*\)$", "", old) or "확인 못 함"
         return review_line(text, f"{old} (실행 기록 없음: {no_record})"), []
-    fields = review_fields("## Review\n" + text)
     if kind == "docs" and fields["등급"] != OWNER:
         return text, []
-    records = [run for name, read in RUN_RECORDS if re.fullmatch(r"[0-9A-Za-z_-]+", os.environ.get(name) or "")
-               for run in read(os.environ[name])]
     code, secure = (re.compile(rf"^[ \t*`-]*{name}:[ *`]*([0-9a-f]{{40}})[ \t\r*`.]*$", re.M)
                     for name in ("코드 리뷰", "보안 리뷰"))
-    runs = [(code.findall(prompt), secure.findall(prompt), used) for prompt, used in records]
+    runs = [(code.findall(prompt), secure.findall(prompt), used) for prompt, used in session_review_runs()]
     seen, problems = [], []
     if SHA_RE.fullmatch(fields["리뷰한 head"] or ""):
         found = [used for coded, secured, used in runs if fields["리뷰한 head"] in coded and not secured]
@@ -4530,17 +4534,20 @@ def cmd_review_report(args):
                 raise OSError("비밀값 파일 이름이 있어 쓰지 않는다")
             _, report, after, _ = review_parts(snap.pr.get("body") or "")
             text = "\n\n".join(report)
-            fields = review_fields("## Review\n" + text)
-            kind = pr_kind(checked, fields)
-            problems, resolved = exception_problems(snap, text, given, kind) if given else ([], {})
+            review = ReviewSection.from_report(text)
+            kind = pr_kind(checked, review.fields)
+            problems, resolved = exception_problems(snap, review, given, kind) if given else ([], {})
             # The report stays as written here, so nobody judged this text: dropping it could unblock the merge
             problems += [f"보고 뒤에 필드도 목록도 서명도 아닌 글이 있다. 판정해 목록에 넣거나 지운 뒤 다시 부른다: {json.dumps(p, ensure_ascii=False)}"
                          for p in strays(after)]
+            reviewed = review.fields["리뷰한 head"]
             if args.owner_decision:
                 text, moved = owner_decision(text)
+                review = ReviewSection.from_report(text)
                 problems += (["소유자 판단은 소유자 병합 PR만 쓴다(자동 병합 PR은 소유자가 diff를 읽지 않는다, POLICY §3)"] if kind != "owner"
                              else [] if moved else ["「남은 지적」에 소유자 판단으로 옮길 `- [Spec|Standards] P1:` 항목이 없다"])
-            problems += [] if problems else report_problems(text, fields["리뷰한 head"])
+            if not problems:
+                problems = report_problems(text, review, reviewed)
             text = "\n".join(line for line in text.split("\n")
                              if not ((m := EXCEPTION_RE.fullmatch(line.strip())) and excepted(resolved, [m[1]])))
             text = text.rstrip("\n")
@@ -4552,17 +4559,18 @@ def cmd_review_report(args):
             if len(files) >= 3000:
                 raise OSError("REST가 보여 주는 한도(파일 3000개)에 닿아 변경 파일을 다 셀 수 없다")
             paths = {f["filename"] for f in files}
-            reviewed = review_fields("## Review\n" + text)["리뷰한 head"]
+            review = ReviewSection.from_report(text)
+            reviewed = review.fields["리뷰한 head"]
             at = reviewed if reviewed != head and docs_after_review(snap, reviewed) is None else head
             checked = preflight(snap, args.remote)
             if checked is None or checked["head"] != head:
                 raise OSError("head나 base가 실행 중에 바뀌었다. 다시 실행한다")
             uncovered = []
-            if at != reviewed and SHA_RE.fullmatch(reviewed or "") and exception_reasons(section(("## Review\n" + text).encode("utf-8"), "Review")):
-                uncovered, _ = exception_problems(snap, text, {}, pr_kind(checked, review_fields("## Review\n" + text)))
+            if at != reviewed and SHA_RE.fullmatch(reviewed or "") and review.exceptions:
+                uncovered, _ = exception_problems(snap, review, {}, pr_kind(checked, review.fields))
                 at = head if uncovered else reviewed
-            problems = uncovered + report_problems(text, at) + scope_problems(text, paths) + cite_problems(snap, text, paths)
-            text, unseen = match_review_runs(text, checked["kind"], no_record)
+            problems = uncovered + report_problems(text, review, at) + scope_problems(review, paths) + cite_problems(snap, review, paths)
+            text, unseen = match_review_runs(text, review.fields, checked["kind"], no_record)
             problems += unseen
         if problems:
             for problem in problems:
