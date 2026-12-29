@@ -23,8 +23,9 @@ Claude Code, Codex, agy, Grok Build 모두 같은 기준을 쓴다. 사용자가
 
 - `code-review`를 마치고 고칠 지적을 다 고친 뒤 `review-preflight <PR>`의 등급과 head를 다시 확인한다. 소유자 병합이면 그 head로 보안 리뷰를 한 번 맡긴다. 보안 리뷰어도 diff를 보기 전에 `review-preflight`를 돌린다([prompts/review.md](prompts/review.md)).
 - 보안 리뷰 뒤에는 P0·P1과 취약점만 고친다. 다른 P2는 「남은 지적」에 적고 고치지 않는다(POLICY §3).
-- 소유자 병합 PR에서 리뷰한 head 뒤의 커밋이 문서뿐이거나 지적을 그대로 고친 것이면 `review-report <PR> --exception <SHA>=<까닭>`으로 적는다(POLICY §5). 설치한 사본의 `review-report --help`에 `--exception`이 있을 때만 쓴다. 새 동작을 더한 커밋은 예외가 아니므로 다시 리뷰한다. 문서만 바꾼 PR도 같다(POLICY §3).
-- 도구가 예외를 거부하거나 다시 리뷰하면 POLICY §3의 상한을 넘게 되면 리뷰를 더 돌리지 않고 이유를 소유자에게 보고한다.
+- 소유자 병합 PR에서 리뷰한 head 뒤의 커밋이 문서뿐이거나 지적을 그대로 고친 것이면 재리뷰 예외로 적는다(POLICY §5). `review-report`로 보고하기 전이면 `--file`의 글에 `재리뷰 예외: <SHA> <까닭>` 줄로 적는다. 보고한 뒤면 `review-report <PR> --exception <SHA>=<까닭>`을 쓴다. 설치한 사본의 `review-report --help`에 있는 옵션만 쓴다.
+- 새 동작을 더한 커밋은 예외가 아니다. 문서만 바꾼 PR이라도 다시 리뷰한다(POLICY §3).
+- 도구가 예외를 거부하면 출력한 이유를 읽고 입력을 고치거나 다시 리뷰한다. 최대 3라운드를 이미 썼으면 리뷰를 더 돌리지 않고 이유를 소유자에게 보고한다.
 
 ### 병합을 확인할 때
 
