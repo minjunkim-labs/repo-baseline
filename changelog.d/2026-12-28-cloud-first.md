@@ -1,1 +1,0 @@
-- upgrade 뒤 맡긴 구현을 클라우드에서 진행한다. `run verify`로 검사·테스트·빌드를 잇고 자동 병합은 `enqueue <PR> <리뷰한 head> --cloud`로 요청한다. `upgrade`는 없는 `.github/workflows/enqueue.yml`을 만들지 않는다. 클라우드 큐를 쓰려면 `docs/start.md` 4절에 따라 빠진 workflow와 큐 토큰을 설정한다.
