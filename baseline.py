@@ -6387,7 +6387,7 @@ def cloud_work(repo, number):
             linked = True
     for pr in cloud_pages(f"{base}/pulls"):
         if (numbered.search(pr["head"]["ref"]) or
-                re.search(rf"(?:#|/issues/){number}\b", pr["title"] + "\n" + (pr["body"] or ""))):
+                re.search(rf"(?:#|/issues/){number}(?![0-9])", pr["title"] + "\n" + (pr["body"] or ""))):
             linked = True
     # A squash merge can delete the ref without closing the issue.
     head = quote(repo.split("/")[0] + ":" + branch, safe="")

@@ -1971,6 +1971,16 @@ class CloudDelegation(unittest.TestCase):
                 self.assertNotEqual(self.execute(), 0)
         self.assertFalse(self.writes)
 
+    def test_open_pr_issue_number_boundary(self):
+        for field in ("title", "body"):
+            for mention in ("#7번", "#7을", "#7_fix", "/issues/7입니다"):
+                with self.subTest(field=field, mention=mention):
+                    self.responses["pulls"] = [{"head": {"ref": "feature"}, "title": "", "body": "", field: mention}]
+                    self.assertNotEqual(self.execute("prepare"), 0)
+                    self.assertFalse(self.writes)
+        self.responses["pulls"] = [{"head": {"ref": "feature"}, "title": "#70", "body": "/issues/70"}]
+        self.assertEqual(self.execute("prepare"), 0)
+
     def test_refuses_uncertain_inputs(self):
         for target, key, value in [
             (self.git, "branch --show-current", "topic"),
