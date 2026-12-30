@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import MappingProxyType
 from urllib.parse import quote
@@ -100,7 +101,7 @@ OLD_ASK = (
 )
 MANAGED = {
     ".gitattributes": {"prefix_sha256": "f01ccd20df59eeae0218ed8481f7f5674731d2f9ff22a8c0b7f0193359bc3f8b"},
-    "AGENTS.md": {"block_sha256": "09d460be5855131952ce32af1a8254d6e740cc69a56e364d32a721a35904c423"},
+    "AGENTS.md": {"block_sha256": "68eab269c6b376b3d2d3c65a7279366294ac1fb6dae68b312a93454a77ece330"},
     "CLAUDE.md": {"sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49"},
     "REVIEW.md": {"block_sha256": "728f50e85b8fb6260336bb84bfc493fe201c44728eb5772a8e132b9433e209ac"},
     ".github/pull_request_template.md": {"sha256": "fd063232b278723327546473435568cd531df7622385e1aa6188ef619ca9fa72"},
@@ -6294,9 +6295,183 @@ def ops_problems(root):
     return problems
 
 
+def positive_issue(value):
+    if not re.fullmatch("[1-9][0-9]*", value):
+        raise argparse.ArgumentTypeError("양의 정수가 필요하다")
+    return int(value)
+
+
+def cloud_git(*args):
+    result = subprocess.run(["git", *args], check=True, capture_output=True, text=True,
+                            env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"), timeout=30)
+    return result.stdout.rstrip("\n")
+
+
+def cloud_api(path, create=None):
+    # No anonymous fallback, retry or forwarding gh diagnostics to an adapter.
+    cmd = ["gh", "api", "--hostname", "github.com", path]
+    if create is not None:
+        cmd.extend(["--method", "POST", "--include", "-f", "ref=" + create["ref"], "-f", "sha=" + create["sha"]])
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        timer = threading.Timer(30, process.kill)
+        timer.start()
+        try:
+            data = process.stdout.read(MAX_READ * 32 + 1)
+            if len(data) > MAX_READ * 32 or process.wait() != 0:
+                raise ValueError
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+    body = data.decode().replace("\r\n", "\n")
+    if create is not None:
+        headers, _, body = body.partition("\n\n")
+        if headers.split()[1] != "201":
+            raise ValueError
+    return json.loads(body)
+
+
+def cloud_pages(path):
+    separator = "&" if "?" in path else "?"
+    for page in range(1, 101):
+        rows = cloud_api(f"{path}{separator}per_page=100&page={page}")
+        if not isinstance(rows, list):
+            raise ValueError
+        yield from rows
+        if len(rows) < 100:
+            return
+    raise ValueError
+
+
+def cloud_repository(expected):
+    url = cloud_git("remote", "get-url", "--all", "origin")
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                         r"([A-Za-z0-9-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?", url)
+    if not match or cloud_git("remote", "get-url", "--push", "--all", "origin") != url:
+        raise ValueError
+    repo = match[1]
+    if repo.split("/")[1] in (".", ".."):
+        raise ValueError
+    login = cloud_api("user")["login"]
+    info = cloud_api(f"repos/{repo}")
+    if (not login or info["full_name"] != repo or info["permissions"]["push"] is not True
+            or info["default_branch"] != "main" or info["archived"] is not False or info["disabled"] is not False):
+        raise ValueError
+    main = cloud_api(f"repos/{repo}/branches/main")
+    sha = main["commit"]["sha"]
+    if main["name"] != "main" or not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError
+    if expected is not None and (expected != sha or cloud_git("branch", "--show-current") != "main"
+                                 or cloud_git("rev-parse", "HEAD") != sha
+                                 or cloud_git("status", "--porcelain", "--untracked-files=all")):
+        raise ValueError
+    return {"repo": repo, "login": login, "main": sha}
+
+
+def cloud_work(repo, number):
+    base = f"repos/{repo}"
+    branch = f"baseline/task-{number}"
+    issue = cloud_api(f"{base}/issues/{number}")
+    if ("pull_request" in issue or issue["number"] != number or issue["state"] not in ("open", "closed")
+            or issue["repository_url"] != f"https://api.github.com/{base}"):
+        raise ValueError
+    numbered = re.compile(rf"(?<![0-9]){number}(?![0-9])")
+    branches = {row["name"]: row["commit"]["sha"] for row in cloud_pages(f"{base}/branches")
+                if numbered.search(row["name"])}
+    if any(not re.fullmatch("[0-9a-f]{40}", sha) for sha in branches.values()):
+        raise ValueError
+    linked = False
+    for event in cloud_pages(f"{base}/issues/{number}/timeline"):
+        if event["event"] == "connected" or (event["event"] == "cross-referenced"
+                                              and "pull_request" in event["source"]["issue"]):
+            linked = True
+    for pr in cloud_pages(f"{base}/pulls"):
+        if (numbered.search(pr["head"]["ref"]) or
+                re.search(rf"(?:#|/issues/){number}(?![0-9])", pr["title"] + "\n" + (pr["body"] or ""))):
+            linked = True
+    # A squash merge can delete the ref without closing the issue.
+    head = quote(repo.split("/")[0] + ":" + branch, safe="")
+    history = [pr["number"] for pr in cloud_pages(f"{base}/pulls?state=all&head={head}")]
+    return {"issue": number, "state": issue["state"], "branch": branch, "head": branches.get(branch),
+            "other_branch": any(name != branch for name in branches), "linked": linked, "prs": history}
+
+
+def cloud_closes(body, issue):
+    # Only accept a plain closing line before any ambiguous Markdown or HTML.
+    for line in body.split("\n"):
+        if re.fullmatch(rf"Closes #{issue}[ \t]*\r?", line, re.I):
+            return True
+        if re.search(r"<[a-zA-Z!?/]|~~~|`", line):
+            return False
+    return False
+
+
+def cloud_finished(repo, work, number, reviewed):
+    pr = cloud_api(f"repos/{repo}/pulls/{number}")
+    issue = work["issue"]
+    merge = pr["merge_commit_sha"]
+    if (work["prs"] != [number] or work["head"] is not None or pr["number"] != number
+            or pr["head"]["ref"] != work["branch"] or pr["head"]["sha"] != reviewed
+            or pr["head"]["repo"]["full_name"] != repo or pr["base"]["repo"]["full_name"] != repo
+            or pr["base"]["ref"] != "main" or pr["merged"] is not True or pr["state"] != "closed"
+            or not re.fullmatch("[0-9a-f]{40}", merge) or not re.fullmatch("[0-9a-f]{40}", reviewed)
+            or not cloud_closes(pr["body"], issue)):
+        raise ValueError
+    return {"merge": merge, "reviewed": reviewed, "cleaned": True}
+
+
+def cloud_check(args, created=False):
+    context = cloud_repository(getattr(args, "head", None))
+    if args.action == "doctor":
+        return context
+    work = cloud_work(context["repo"], args.number)
+    if args.action == "finish":
+        context.update(cloud_finished(context["repo"], work, args.pr, args.reviewed))
+    elif args.action != "status":
+        if (work["state"] != "open" or work["linked"] or work["prs"] or work["other_branch"]
+                or work["head"] != (args.head if created else None)):
+            raise ValueError
+    return {**context, **work}
+
+
+def cmd_cloud(args):
+    attempted = False
+    try:
+        result = cloud_check(args)
+        if args.action == "claim":
+            ref = "refs/heads/" + result["branch"]
+            print(f"{result['repo']} {ref} 생성 예정: {args.head}", file=sys.stderr, flush=True)
+            attempted = True
+            reply = cloud_api(f"repos/{result['repo']}/git/refs", {"ref": ref, "sha": args.head})
+            if reply["ref"] != ref or reply["object"]["sha"] != args.head or reply["object"]["type"] != "commit":
+                raise ValueError
+            after = cloud_check(args, created=True)
+            if after != dict(result, head=args.head):
+                raise ValueError
+            result = after
+        print(json.dumps(result))
+        return 0
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        print("cloud: 담당 요청 결과 불확실. 재요청·삭제 금지" if attempted else
+              "cloud: 조건 불충족 또는 조회 실패. 담당 요청 없음", file=sys.stderr)
+        return 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="baseline.py", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    cloud = sub.add_parser("cloud").add_subparsers(dest="action", required=True)
+    cloud.add_parser("doctor")
+    status = cloud.add_parser("status")
+    prepare = cloud.add_parser("prepare")
+    claim = cloud.add_parser("claim")
+    finish = cloud.add_parser("finish")
+    for command in (status, prepare, claim, finish):
+        command.add_argument("number", type=positive_issue)
+    for command in (prepare, claim):
+        command.add_argument("--head", required=True)
+    finish.add_argument("pr", type=positive_issue)
+    finish.add_argument("--reviewed", required=True)
     sub.add_parser("init", help="빈 저장소에 코어를 복사한다").add_argument("path")
     migrate_parser = sub.add_parser("migrate", help="기존 저장소의 충돌과 옮길 계획을 출력한다(--apply면 쓴다)")
     migrate_parser.add_argument("path")
@@ -6358,7 +6533,7 @@ def main(argv=None):
     sub.add_parser("github", help="저장소 설정과 상태 라벨을 기준과 비교한다(plan) 또는 적용한다(apply, 소유자만)"
                    ).add_argument("action", choices=("plan", "apply"))
     args = parser.parse_args(argv)
-    return {"init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade, "fix-settings": cmd_fix_settings,
+    return {"cloud": cmd_cloud, "init": cmd_init, "migrate": cmd_migrate, "check": cmd_check, "run": cmd_run, "budget": cmd_budget, "upgrade": cmd_upgrade, "fix-settings": cmd_fix_settings,
             "review-preflight": cmd_review_preflight, "enqueue": cmd_enqueue, "enqueue-comment": cmd_enqueue_comment, "review-report": cmd_review_report, "unlabel": cmd_unlabel, "review-status": cmd_review_status,
             "issue-view": cmd_issue_view, "deny-check": cmd_deny_check,
             "skills-bump": cmd_skills_bump, "doctor": cmd_doctor, "github": cmd_github}[args.command](args)

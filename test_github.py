@@ -4,7 +4,7 @@ Ported from tools/test_github_settings.py, tools/test_apply_github_settings.py a
 (v1); each v1 case keeps its name here.
 """
 import copy
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -1897,6 +1897,147 @@ class CloseLinkedTest(unittest.TestCase):
                 self.assertEqual(self.ns["run"](), 1)
         self.assertIn("CalledProcessError", buf.getvalue())
         self.assertNotIn("ghs_secret", buf.getvalue())
+
+
+class CloudDelegation(unittest.TestCase):
+    sha = "a" * 40
+    ref = "refs/heads/baseline/task-7"
+    url = "https://github.com/owner/repo.git"
+
+    def setUp(self):
+        self.writes = []
+        self.git = {"branch --show-current": "main", "rev-parse HEAD": self.sha,
+                    "status --porcelain --untracked-files=all": "",
+                    "remote get-url --all origin": self.url,
+                    "remote get-url --push --all origin": self.url}
+        self.responses = {
+            "user": {"login": "dev"},
+            "repos/owner/repo": {"full_name": "owner/repo", "permissions": {"push": True},
+                                 "default_branch": "main", "archived": False, "disabled": False},
+            "branches/main": {"name": "main", "commit": {"sha": self.sha}},
+            "issues/7": {"number": 7, "state": "open", "repository_url": "https://api.github.com/repos/owner/repo"},
+            "issues/7/timeline": [], "branches": [], "pulls": [], "pulls?state=all": [],
+        }
+
+    def execute(self, action="claim", *extra):
+        args = ["cloud", action, "7", *extra]
+        if action in ("claim", "prepare"):
+            args.extend(["--head", self.sha])
+        with patch("subprocess.run", self.request), patch("subprocess.Popen", self.request), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return b.main(args)
+
+    def request(self, cmd, **kwargs):
+        if cmd[0] == "git":
+            return subprocess.CompletedProcess(cmd, 0, self.git[" ".join(cmd[1:])]+"\n", "")
+        self.assertEqual(cmd[:4], ["gh", "api", "--hostname", "github.com"])
+        path = cmd[4].removeprefix("repos/owner/repo/")
+        if "POST" in cmd:
+            self.assertEqual(cmd[5:9], ["--method", "POST", "--include", "-f"])
+            self.writes.append((path, dict(field.split("=", 1) for field in cmd[9::2])))
+            body = self.create(cmd)
+        else:
+            if path.startswith("pulls?state=all"):
+                self.assertEqual(path, "pulls?state=all&head=owner%3Abaseline%2Ftask-7&per_page=100&page=1")
+                key = "pulls?state=all"
+            else:
+                key = path.split("?per_page=")[0]
+            body = json.dumps(self.responses[key])
+        process = Mock(stdout=io.BytesIO(body.encode()))
+        process.wait.return_value = process.poll.return_value = 0 if body else 1
+        return nullcontext(process)
+
+    def create(self, cmd):
+        self.responses["branches"].append({"name": "baseline/task-7", "commit": {"sha": self.sha}})
+        body = {"ref": self.ref, "object": {"sha": self.sha, "type": "commit"}}
+        return "HTTP/2 201 Created\r\n\r\n" + json.dumps(body)
+
+    def test_only_first_claim_succeeds(self):
+        self.assertEqual(self.execute(), 0)
+        self.assertNotEqual(self.execute(), 0)
+        self.assertEqual(self.writes, [("git/refs", {"ref": self.ref, "sha": self.sha})])
+
+    def test_read_only_and_prior_work(self):
+        self.assertEqual(self.execute("prepare"), 0)
+        for key, value in [
+            ("pulls?state=all", [{"number": 12, "state": "closed", "merged_at": "yesterday"}]),
+            ("pulls?state=all", [{"number": 12, "state": "closed", "merged_at": None}]),
+            ("issues/7/timeline", [{"event": "cross-referenced", "source": {"issue": {"pull_request": {}}}}]),
+            ("pulls", [{"head": {"ref": "feature"}, "title": "", "body": "Closes #7"}]),
+            ("branches", [{"name": "feature/7-abc", "commit": {"sha": self.sha}}]),
+        ]:
+            with self.subTest(key=key), patch.dict(self.responses, {key: value}):
+                self.assertEqual(self.execute("status"), 0)
+                self.assertNotEqual(self.execute(), 0)
+        self.assertFalse(self.writes)
+
+    def test_open_pr_issue_number_boundary(self):
+        for field in ("title", "body"):
+            for mention in ("#7번", "#7을", "#7_fix", "/issues/7입니다"):
+                with self.subTest(field=field, mention=mention):
+                    self.responses["pulls"] = [{"head": {"ref": "feature"}, "title": "", "body": "", field: mention}]
+                    self.assertNotEqual(self.execute("prepare"), 0)
+                    self.assertFalse(self.writes)
+        self.responses["pulls"] = [{"head": {"ref": "feature"}, "title": "#70", "body": "/issues/70"}]
+        self.assertEqual(self.execute("prepare"), 0)
+
+    def test_refuses_uncertain_inputs(self):
+        for target, key, value in [
+            (self.git, "branch --show-current", "topic"),
+            (self.git, "rev-parse HEAD", "b"*40),
+            (self.git, "status --porcelain --untracked-files=all", "?? new"),
+            (self.git, "remote get-url --push --all origin", self.url+"\n"+self.url),
+            (self.responses["repos/owner/repo"], "permissions", {"push": False}),
+            (self.responses["branches/main"]["commit"], "sha", "b"*40),
+            (self.responses["issues/7"], "pull_request", {}),
+            (self.responses["issues/7"], "state", "closed"),
+            (self.responses, "branches", None),
+        ]:
+            with self.subTest(key=key), patch.dict(target, {key: value}):
+                self.assertNotEqual(self.execute(), 0)
+        self.assertFalse(self.writes)
+
+    def test_race_lost_response_or_late_pr_never_retries(self):
+        def race(cmd):
+            response = original(cmd)
+            if outcome == "lost":
+                raise subprocess.TimeoutExpired(cmd, 30)
+            if outcome == "conflict":
+                return ""
+            if outcome == "late":
+                self.responses["pulls?state=all"] = [{"number": 8}]
+            if outcome == "oversized":
+                response += " " * (b.MAX_READ * 32)
+            if outcome == "ambiguous":
+                response = response.replace("201", "200")
+            return response
+
+        for outcome in ("lost", "conflict", "late", "ambiguous", "oversized"):
+            self.writes.clear()
+            with self.subTest(outcome=outcome), patch.dict(self.responses, {"branches": []}):
+                original = self.create
+                with patch.object(self, "create", race):
+                    self.assertNotEqual(self.execute(), 0)
+                self.assertEqual(len(self.writes), 1)
+
+    def test_finish_checks_merge_and_cleanup_separately(self):
+        repo = {"full_name": "owner/repo"}
+        pr = {"head": {"ref": "baseline/task-7", "repo": repo, "sha": self.sha},
+              "base": {"ref": "main", "repo": repo}, "state": "closed", "merged": True,
+              "number": 8, "merge_commit_sha": "b"*40, "body": "latency < 5 ms\nCloses #7"}
+        self.responses.update({"pulls/8": pr, "pulls?state=all": [pr]})
+        args = ("finish", "8", "--reviewed", self.sha)
+        self.assertEqual(self.execute(*args), 0)
+        for body in ("``example\nCloses #7\n``", "Closes #70\n```\nCloses #7\n```", "<!--\nCloses #7\n-->"):
+            with patch.dict(pr, {"body": body}):
+                self.assertNotEqual(self.execute(*args), 0)
+        for key, value in (("body", "Closes #70"), ("merged", False), ("head", dict(pr["head"], sha="b"*40))):
+            with patch.dict(pr, {key: value}):
+                self.assertNotEqual(self.execute(*args), 0)
+        self.responses["branches"] = [{"name": "baseline/task-7", "commit": {"sha": self.sha}}]
+        self.assertNotEqual(self.execute(*args), 0)
+        self.assertFalse(self.writes)
+
 
 if __name__ == "__main__":
     unittest.main()
