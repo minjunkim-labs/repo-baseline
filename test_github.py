@@ -4,7 +4,7 @@ Ported from tools/test_github_settings.py, tools/test_apply_github_settings.py a
 (v1); each v1 case keeps its name here.
 """
 import copy
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -1923,7 +1923,8 @@ class CloudDelegation(unittest.TestCase):
         args = ["cloud", action, "7", *extra]
         if action in ("claim", "prepare"):
             args.extend(["--head", self.sha])
-        with patch("subprocess.run", self.request), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        with patch("subprocess.run", self.request), patch("subprocess.Popen", self.request), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             return b.main(args)
 
     def request(self, cmd, **kwargs):
@@ -1932,7 +1933,8 @@ class CloudDelegation(unittest.TestCase):
         self.assertEqual(cmd[:4], ["gh", "api", "--hostname", "github.com"])
         path = cmd[4].removeprefix("repos/owner/repo/")
         if "POST" in cmd:
-            self.writes.append((path, json.loads(kwargs["input"])))
+            self.assertEqual(cmd[5:9], ["--method", "POST", "--include", "-f"])
+            self.writes.append((path, dict(field.split("=", 1) for field in cmd[9::2])))
             body = self.create(cmd)
         else:
             if path.startswith("pulls?state=all"):
@@ -1941,8 +1943,9 @@ class CloudDelegation(unittest.TestCase):
             else:
                 key = path.split("?per_page=")[0]
             body = json.dumps(self.responses[key])
-        kwargs["stdout"].write(body.encode())
-        return subprocess.CompletedProcess(cmd, 0)
+        process = Mock(stdout=io.BytesIO(body.encode()))
+        process.wait.return_value = process.poll.return_value = 0 if body else 1
+        return nullcontext(process)
 
     def create(self, cmd):
         self.responses["branches"].append({"name": "baseline/task-7", "commit": {"sha": self.sha}})
@@ -1990,14 +1993,16 @@ class CloudDelegation(unittest.TestCase):
             if outcome == "lost":
                 raise subprocess.TimeoutExpired(cmd, 30)
             if outcome == "conflict":
-                raise subprocess.CalledProcessError(1, cmd)
+                return ""
             if outcome == "late":
                 self.responses["pulls?state=all"] = [{"number": 8}]
+            if outcome == "oversized":
+                response += " " * (b.MAX_READ * 32)
             if outcome == "ambiguous":
                 response = response.replace("201", "200")
             return response
 
-        for outcome in ("lost", "conflict", "late", "ambiguous"):
+        for outcome in ("lost", "conflict", "late", "ambiguous", "oversized"):
             self.writes.clear()
             with self.subTest(outcome=outcome), patch.dict(self.responses, {"branches": []}):
                 original = self.create
@@ -2009,11 +2014,11 @@ class CloudDelegation(unittest.TestCase):
         repo = {"full_name": "owner/repo"}
         pr = {"head": {"ref": "baseline/task-7", "repo": repo, "sha": self.sha},
               "base": {"ref": "main", "repo": repo}, "state": "closed", "merged": True,
-              "number": 8, "merge_commit_sha": "b"*40, "body": "Closes #7"}
+              "number": 8, "merge_commit_sha": "b"*40, "body": "latency < 5 ms\nCloses #7"}
         self.responses.update({"pulls/8": pr, "pulls?state=all": [pr]})
         args = ("finish", "8", "--reviewed", self.sha)
         self.assertEqual(self.execute(*args), 0)
-        for body in ("Closes #70\n```\nCloses #7\n```", "<!--\nCloses #7\n-->"):
+        for body in ("``example\nCloses #7\n``", "Closes #70\n```\nCloses #7\n```", "<!--\nCloses #7\n-->"):
             with patch.dict(pr, {"body": body}):
                 self.assertNotEqual(self.execute(*args), 0)
         for key, value in (("body", "Closes #70"), ("merged", False), ("head", dict(pr["head"], sha="b"*40))):

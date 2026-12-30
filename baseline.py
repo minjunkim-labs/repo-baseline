@@ -23,6 +23,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import MappingProxyType
 from urllib.parse import quote
@@ -6310,14 +6311,18 @@ def cloud_api(path, create=None):
     # No anonymous fallback, retry or forwarding gh diagnostics to an adapter.
     cmd = ["gh", "api", "--hostname", "github.com", path]
     if create is not None:
-        cmd.extend(["--method", "POST", "--include", "--input", "-"])
-    with tempfile.TemporaryFile() as output:
-        subprocess.run(cmd, input=json.dumps(create).encode() if create else None, check=True,
-                       stdout=output, stderr=subprocess.DEVNULL, timeout=30)
-        output.seek(0)
-        data = output.read(MAX_READ * 32 + 1)
-    if len(data) > MAX_READ * 32:
-        raise ValueError
+        cmd.extend(["--method", "POST", "--include", "-f", "ref=" + create["ref"], "-f", "sha=" + create["sha"]])
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        timer = threading.Timer(30, process.kill)
+        timer.start()
+        try:
+            data = process.stdout.read(MAX_READ * 32 + 1)
+            if len(data) > MAX_READ * 32 or process.wait() != 0:
+                raise ValueError
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
     body = data.decode().replace("\r\n", "\n")
     if create is not None:
         headers, _, body = body.partition("\n\n")
@@ -6396,7 +6401,7 @@ def cloud_closes(body, issue):
     for line in body.split("\n"):
         if re.fullmatch(rf"Closes #{issue}[ \t]*\r?", line, re.I):
             return True
-        if "<" in line or "~~~" in line or "```" in line or line.count("`") % 2:
+        if re.search(r"<[a-zA-Z!?/]|~~~|`", line):
             return False
     return False
 
