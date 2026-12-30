@@ -1933,14 +1933,21 @@ class CloudDelegation(unittest.TestCase):
         path = cmd[4].removeprefix("repos/owner/repo/")
         if "POST" in cmd:
             self.writes.append((path, json.loads(kwargs["input"])))
-            return self.create(cmd)
-        key = path.split("&head=")[0].split("?per_page=")[0]
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(self.responses[key]), "")
+            body = self.create(cmd)
+        else:
+            if path.startswith("pulls?state=all"):
+                self.assertEqual(path, "pulls?state=all&head=owner%3Abaseline%2Ftask-7&per_page=100&page=1")
+                key = "pulls?state=all"
+            else:
+                key = path.split("?per_page=")[0]
+            body = json.dumps(self.responses[key])
+        kwargs["stdout"].write(body.encode())
+        return subprocess.CompletedProcess(cmd, 0)
 
     def create(self, cmd):
         self.responses["branches"].append({"name": "baseline/task-7", "commit": {"sha": self.sha}})
         body = {"ref": self.ref, "object": {"sha": self.sha, "type": "commit"}}
-        return subprocess.CompletedProcess(cmd, 0, "HTTP/2 201 Created\n\n"+json.dumps(body), "")
+        return "HTTP/2 201 Created\r\n\r\n" + json.dumps(body)
 
     def test_only_first_claim_succeeds(self):
         self.assertEqual(self.execute(), 0)
@@ -1987,7 +1994,7 @@ class CloudDelegation(unittest.TestCase):
             if outcome == "late":
                 self.responses["pulls?state=all"] = [{"number": 8}]
             if outcome == "ambiguous":
-                response.stdout = response.stdout.replace("201", "200")
+                response = response.replace("201", "200")
             return response
 
         for outcome in ("lost", "conflict", "late", "ambiguous"):
@@ -2006,6 +2013,9 @@ class CloudDelegation(unittest.TestCase):
         self.responses.update({"pulls/8": pr, "pulls?state=all": [pr]})
         args = ("finish", "8", "--reviewed", self.sha)
         self.assertEqual(self.execute(*args), 0)
+        for body in ("Closes #70\n```\nCloses #7\n```", "<!--\nCloses #7\n-->"):
+            with patch.dict(pr, {"body": body}):
+                self.assertNotEqual(self.execute(*args), 0)
         for key, value in (("body", "Closes #70"), ("merged", False), ("head", dict(pr["head"], sha="b"*40))):
             with patch.dict(pr, {key: value}):
                 self.assertNotEqual(self.execute(*args), 0)

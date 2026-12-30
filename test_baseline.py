@@ -40,6 +40,13 @@ def cli(*args, script=ROOT / "baseline.py", cwd=None):
                           cwd=cwd, capture_output=True, text=True)
 
 
+def assert_cloud_installed(case, repo):
+    case.assertIn("cloud claim", (repo / "AGENTS.md").read_text())
+    help_result = cli("cloud", "claim", "--help", script=repo / ".baseline/baseline.py")
+    case.assertEqual(help_result.returncode, 0, help_result.stderr)
+    case.assertIn("--head", help_result.stdout)
+
+
 @slow
 class InitCheckTests(unittest.TestCase):
     def setUp(self):
@@ -105,10 +112,7 @@ class InitCheckTests(unittest.TestCase):
 
     def test_init_writes_the_minimal_core(self):
         self.init()
-        self.assertIn("cloud claim", (self.repo / "AGENTS.md").read_text())
-        help_result = cli("cloud", "claim", "--help", script=self.repo / ".baseline/baseline.py")
-        self.assertEqual(help_result.returncode, 0, help_result.stderr)
-        self.assertIn("--head", help_result.stdout)
+        assert_cloud_installed(self, self.repo)
         import baseline as b
         written = sorted(p.relative_to(self.repo).as_posix() for p in self.repo.rglob("*") if p.is_file())
         skills = sorted(rel for rel in b.MANAGED if rel.startswith(".claude/skills/"))
@@ -1904,10 +1908,7 @@ class UpgradeTests(unittest.TestCase):
 
     def test_upgrade_worktree_copies_the_working_tree_without_the_tag(self):
         code, out = self.run_worktree("v2.0.1", self.b.BASELINE_REPO)
-        self.assertIn("cloud claim", (self.repo / "AGENTS.md").read_text())
-        help_result = cli("cloud", "claim", "--help", script=self.repo / ".baseline/baseline.py")
-        self.assertEqual(help_result.returncode, 0, help_result.stderr)
-        self.assertIn("--head", help_result.stdout)
+        assert_cloud_installed(self, self.repo)
         self.assertEqual(code, 0, out)
         self.assertEqual((self.repo / ".baseline/baseline.py").read_bytes(), self.after_source)
         self.assertIn("고치지 않는다2".encode(), (self.repo / "AGENTS.md").read_bytes())

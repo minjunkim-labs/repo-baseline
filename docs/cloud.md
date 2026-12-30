@@ -15,6 +15,6 @@ python3 -I .baseline/baseline.py cloud claim "$issue" --head "$main_sha"
 - `claim`만 GitHub REST로 `refs/heads/baseline/task-<번호>`를 해당 SHA에 한 번 생성한다. 생성 응답과 직후 재조회까지 확인해 종료 코드 0을 받은 호출만 한 실행을 시작한다. 이 브랜치를 origin에서 가져와 SHA를 대조하고 그대로 구현과 PR에 쓴다. push와 PR 직전에도 기존 작업을 다시 대조한다. [검사·리뷰·병합 절차](../WORKFLOW.md#맡긴-구현을-클라우드에서-끝내기)는 그대로 따른다.
 - 비정상 종료, 시간 초과, 결과 유실 시 담당 요청을 반복하거나 브랜치를 지우거나 가져가서 작업하지 않는다. 요청 뒤 재검증에서 실패해도 브랜치가 남을 수 있다. 읽기만 하고 사용자에게 보고한다. 기기별 대화 식별자와 인증 정보는 전달하거나 게시하지 않는다.
 
-병합 뒤 `python3 -I .baseline/baseline.py cloud finish "$issue" "$pr" --reviewed "$reviewed_sha"`로 확인한다. 같은 저장소의 해당 브랜치에서 main으로 병합한 PR 하나, 본문의 독립된 `Closes #<번호>` 줄, 검토한 head, 병합 SHA, 원격 브랜치 삭제를 확인한다. JSON의 `state`는 Issue 상태다. 열려 있으면 [병합 확인 절차](../WORKFLOW.md#병합을-확인할-때)에 따라 따로 확인한다. 이 명령은 Issue를 닫거나 CI·리뷰를 대신 판정하지 않는다.
+병합 뒤 `python3 -I .baseline/baseline.py cloud finish "$issue" "$pr" --reviewed "$reviewed_sha"`로 확인한다. 같은 저장소의 해당 브랜치에서 main으로 병합한 PR 하나, 본문에서 HTML이나 코드 블록보다 앞에 둔 독립된 `Closes #<번호>` 줄, 검토한 head, 병합 SHA, 원격 브랜치 삭제를 확인한다. JSON의 `state`는 Issue 상태다. 열려 있으면 [병합 확인 절차](../WORKFLOW.md#병합을-확인할-때)에 따라 따로 확인한다. 이 명령은 Issue를 닫거나 CI·리뷰를 대신 판정하지 않는다.
 
 원자적으로 처리되는 부분은 같은 이름의 ref 생성뿐이다. 외부 실행, 번호나 연결이 없는 기존 작업, 조회 지연, PR 없이 수동 삭제한 브랜치는 판별하지 못할 수 있다. 반대로 단순 번호 언급도 시작을 막을 수 있다. 확인이 필요하면 쓰기를 멈춘다.

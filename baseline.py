@@ -6311,11 +6311,14 @@ def cloud_api(path, create=None):
     cmd = ["gh", "api", "--hostname", "github.com", path]
     if create is not None:
         cmd.extend(["--method", "POST", "--include", "--input", "-"])
-    result = subprocess.run(cmd, input=json.dumps(create) if create else None,
-                            check=True, capture_output=True, text=True, timeout=30)
-    body = result.stdout
-    if len(body) > MAX_READ * 32:
+    with tempfile.TemporaryFile() as output:
+        subprocess.run(cmd, input=json.dumps(create).encode() if create else None, check=True,
+                       stdout=output, stderr=subprocess.DEVNULL, timeout=30)
+        output.seek(0)
+        data = output.read(MAX_READ * 32 + 1)
+    if len(data) > MAX_READ * 32:
         raise ValueError
+    body = data.decode().replace("\r\n", "\n")
     if create is not None:
         headers, _, body = body.partition("\n\n")
         if headers.split()[1] != "201":
@@ -6388,6 +6391,16 @@ def cloud_work(repo, number):
             "other_branch": any(name != branch for name in branches), "linked": linked, "prs": history}
 
 
+def cloud_closes(body, issue):
+    # Only accept a plain closing line before any ambiguous Markdown or HTML.
+    for line in body.split("\n"):
+        if re.fullmatch(rf"Closes #{issue}[ \t]*\r?", line, re.I):
+            return True
+        if "<" in line or "~~~" in line or "```" in line or line.count("`") % 2:
+            return False
+    return False
+
+
 def cloud_finished(repo, work, number, reviewed):
     pr = cloud_api(f"repos/{repo}/pulls/{number}")
     issue = work["issue"]
@@ -6397,7 +6410,7 @@ def cloud_finished(repo, work, number, reviewed):
             or pr["head"]["repo"]["full_name"] != repo or pr["base"]["repo"]["full_name"] != repo
             or pr["base"]["ref"] != "main" or pr["merged"] is not True or pr["state"] != "closed"
             or not re.fullmatch("[0-9a-f]{40}", merge) or not re.fullmatch("[0-9a-f]{40}", reviewed)
-            or not re.search(rf"(?im)^Closes #{issue}[ \t]*\r?$", pr["body"])):
+            or not cloud_closes(pr["body"], issue)):
         raise ValueError
     return {"merge": merge, "reviewed": reviewed, "cleaned": True}
 
